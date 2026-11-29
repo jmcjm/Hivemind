@@ -38,7 +38,6 @@ After installation run the smoke test. It should pass **without a single manual 
 
 ```bash
 hive coord                      # -> coord: wN:pM
-# in the coordinator's Claude Code session arm: Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)
 hive spawn testdrone            # -> spawn: testdrone  ws=.. pane=.. model=opus
 hive task testdrone - <<'BRIEF'
 # Brief: testdrone
@@ -49,7 +48,7 @@ BRIEF
                                 # -> task: testdrone <- ... (attempt 1)   <= MUST say "attempt 1"
 ```
 
-Now **do not poll**. Within ~30 s the watcher should bring a notification
+Now **do not poll**. Within ~30 s the mail listener should bring a notification
 `HIVE-MAIL testdrone [finished] finished a turn (report: DONE)` on its own — the prompt stays untouched. Then:
 
 ```bash
@@ -88,7 +87,7 @@ If no notification arrived — see "Diagnostics" below.
 | `~/.herdr-hive/coord/` | the coordinator's working directory (`hive coord-start`) with its own short `CLAUDE.md` |
 | `~/.herdr-hive/rules/` | boundary blocks for the `Rules:` line of a brief (`common.md` + one file per block) |
 | `~/.herdr-hive/.context-guard` | the context guard's state: which session was warned in this epoch |
-| `~/.herdr-hive/.watch-coord`, `.watch-coord.pid`, `.watch-coord.last` | the mail watcher's heartbeat, owner, and the moment the last one stopped |
+| `~/.herdr-hive/.watch-coord`, `.watch-coord.pid`, `.watch-coord.last`, `.watch-coord.for`, `.watch-coord.told` | the mail watcher's heartbeat, owner, the moment the last one stopped, the Claude Code process it listens for, and the letters already announced |
 | `~/.herdr-hive/accounts.conf` | optional, written by you: the accounts drones may take, their order and thresholds |
 | `~/.herdr-hive/usage-cache.json` | the last `/usage` measurement of each listed account |
 | `~/.herdr-hive/usage-cwd/` | the empty directory `/usage` is measured in — the only one a measurement pre-trusts |
@@ -109,8 +108,9 @@ drone closes its tab, never the coordinator's workspace.
 The TUI is read (`hive peek`) strictly for diagnosis.
 
 **Drones call the coordinator, not the other way around.** The `Stop` and `Notification` hooks mail
-the `coord` mailbox. The coordinator keeps `hive watch` armed as a Claude Code `Monitor`, which turns
-every new letter (or burst of letters) into a one-line `HIVE-MAIL` notification in its session; a
+the `coord` mailbox. The coordinator's own hooks keep `hive watch --once` waiting in the background
+(`coord-mail-wake.sh`, an `asyncRewake` hook), and every new letter (or burst of letters) wakes its
+session with a one-line `HIVE-MAIL`; the next hook arms it again, with nothing to expire; a
 turn a drone ended without a report stays quiet (see "The coordinator session"). Nothing is typed into the
 coordinator's prompt, so the human can keep talking to it while drones report in — and zero polling
 on the coordinator's side.
@@ -119,12 +119,12 @@ on the coordinator's side.
 coordinator: no desktop notification from the drone hooks, no `PushNotification` tool, and Claude
 Code's own notifications off in `drone-settings.json`. The human hears from hive only when nobody
 hears the swarm: coord mail with no live watcher for `HIVE_UNWATCHED_GRACE` (default 5 min — a
-monitor re-arm is seconds), or mail unread past `HIVE_MAIL_OVERDUE` (default 30 min) while the
+re-arm is seconds), or mail unread past `HIVE_MAIL_OVERDUE` (default 30 min) while the
 coordinator is not working. Before that the watcher reminds the coordinator itself
 (`HIVE_MAIL_REMIND`, default 10 min). A coordinator mid-turn keeps the overdue alert quiet only
 until that mail is `HIVE_MAIL_OVERDUE_BUSY` old (default 2 h): a pane "working" that long over
 waiting mail is stuck. The grace is a trade-off — it ignores what the coordinator is doing, so a
-blocking call that outlasts it after the monitor expired can still ping you, and a longer grace
+blocking call that outlasts it right after a wake-up can still ping you, and a longer grace
 notices a dead coordinator later. All four are set in whole seconds. The alert goes through the
 desktop notifier: `notify-send`, then `osascript` when the first is missing or fails. Only a
 machine with neither gets a herdr toast instead, and herdr reports that as shown once a client has
@@ -169,12 +169,13 @@ Each of these points comes from a burnt drone or a hung coordinator. Do not "sim
    brief, drones improvised and used `hive say` instead of `hive send`, bypassing the mailbox and the safeguards.
 9. **One drone wake-up per batch** (the `.wake-<who>` marker) + `flock`. Without it, five drones finishing
    at once all type into one prompt simultaneously and the result is mush.
-10. **The coordinator hears mail through a Monitor, not its prompt.** Typing `HIVE-MAIL` into the
+10. **The coordinator hears mail through a hook, not its prompt.** Typing `HIVE-MAIL` into the
     coordinator's prompt fought the human for it: while drones reported in, the human could not talk
-    to the coordinator. `hive watch` prints a pointer line per letter (never the body, to save context)
+    to the coordinator. `hive watch --once` prints a pointer line per letter (never the body, to save context)
     and consumes nothing — `hive inbox` still reads and archives, so a lost notification never loses a
-    letter. Monitors expire after 30 minutes, so re-arming is part of the coordinator's creed, and the
-    Stop hook plus the unwatched-mail alert catch a coordinator that forgot.
+    letter. It used to run as a `Monitor`, which dies after 30 minutes and has to be re-armed by
+    the model; an `asyncRewake` hook (exit code 2 wakes the session) is armed by Claude Code itself.
+    The Stop hook plus the unwatched-mail alert catch a listener that is gone.
 
 ## herdr 0.8.x / 0.9.x technicalities
 
@@ -410,7 +411,7 @@ drone lands on" in `skill/SKILL.md`.
 | Symptom | Cause | Move |
 |---|---|---|
 | every drone `dead` right after a herdr update | new client, old server (`protocol_mismatch`) | `herdr status` → `restart_needed: yes`; stop the old server when no drone works, start `herdr` |
-| no `HIVE-MAIL` notifications | watcher not armed or expired | `hive status` → `watch: NOT ARMED`; arm `Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)`, then `hive inbox` |
+| no `HIVE-MAIL` notifications | the pane is not registered, or the `coord-mail-wake.sh` hooks are missing | `hive status` → `watch: NOT LISTENING`; `hive coord`, rerun `install.sh` if the hooks are missing from `settings.json`, restart the session, then `hive inbox` |
 | unwatched-mail alert never shows | no desktop notifier (`notify-send` / `osascript`), so the alert is a herdr toast that herdr drops or keeps inside the terminal; or the notifier cannot reach a desktop session | install `libnotify` (`notify-send`); the alert also waits `HIVE_UNWATCHED_GRACE` (5 min) before it fires. `journalctl --user -u hive-sweep` shows each alert the sweep raised and its channel, `NOT delivered` when the notifier failed. A sweep run from cron has no session bus: give it `DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/<uid>/bus` |
 | a desktop ping for every drone turn | herdr's own toasts or sounds for background agents | `[ui.toast] delivery = "off"` and `[ui.sound] enabled = false` in `~/.config/herdr/config.toml`, then `herdr server reload-config` — a running server keeps the config it started with |
 | `hive task` says the drone did not start | drone hanging on a dialog | `hive peek <drone>` |

@@ -13,8 +13,7 @@ needs their decision. Load the `hivemind` skill for the full doctrine and the he
 
 ## Session start (also after /clear)
 
-1. Arm the mail watcher: `Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)`.
-   Re-arm it the moment its expiry notice arrives — without it you hear no drone.
+1. Nothing to arm: the session's hooks listen for swarm mail and wake you (`hive status` shows it).
 2. Read back the coordinator state from where you keep it (see below).
 3. `hive status`, then `hive inbox`.
 

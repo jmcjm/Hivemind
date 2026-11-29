@@ -3,9 +3,9 @@
 # global Claude Code settings by install.sh).
 #
 # Blocks ending a turn while unread swarm mail sits in the coordinator's mailbox, so the
-# coordinator answers waiting drones before going silent. The mail watcher's notifications
-# (`hive watch` in a Monitor) cover the happy path; this is the level-triggered backstop for
-# every way they get missed: an expired or unarmed watcher, a coordinator busy with a long
+# coordinator answers waiting drones before going silent. The mail listener's wake-ups
+# (coord-mail-wake.sh) cover the happy path; this is the level-triggered backstop for
+# every way they get missed: a listener that is gone, a coordinator busy with a long
 # inline task, mail read without `hive inbox`.
 #
 # Scoping: fires ONLY in a registered coordinator session, and counts only the mail of its own

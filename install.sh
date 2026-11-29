@@ -44,7 +44,7 @@ fi
 
 echo "== 2/9 Skill files =="
 mkdir -p "$SKILL_DST"
-for f in hive drone-ping.sh coord-mail-check.sh coord-scope.sh coord-creed-inject.sh \
+for f in hive drone-ping.sh coord-mail-check.sh coord-mail-wake.sh coord-scope.sh coord-creed-inject.sh \
          coord-compact-brief.sh coord-context-guard.sh coord-creed.md drone-settings.json \
          coord-settings.json coord-CLAUDE.md accounts.conf.example SKILL.md \
          clickup.sh clickup-sync.sh clickup.conf.example taxonomy.tsv.example; do
@@ -54,7 +54,7 @@ for f in hive drone-ping.sh coord-mail-check.sh coord-scope.sh coord-creed-injec
   fi
   cp "$SRC/skill/$f" "$SKILL_DST/$f"
 done
-chmod +x "$SKILL_DST/hive" "$SKILL_DST/drone-ping.sh" "$SKILL_DST/coord-mail-check.sh" \
+chmod +x "$SKILL_DST/hive" "$SKILL_DST/drone-ping.sh" "$SKILL_DST/coord-mail-check.sh" "$SKILL_DST/coord-mail-wake.sh" \
          "$SKILL_DST/coord-creed-inject.sh" "$SKILL_DST/coord-compact-brief.sh" \
          "$SKILL_DST/coord-context-guard.sh" "$SKILL_DST/clickup-sync.sh"
 ok "skill in $SKILL_DST"
@@ -111,10 +111,12 @@ else
 fi
 
 echo "== 6/9 Coordinator hooks =="
-# Three hooks, all self-scoping to the registered coordinator session (drones and unrelated
+# Four hooks, all self-scoping to the registered coordinator session (drones and unrelated
 # sessions exit instantly), so they are safe to install into the user's global settings:
 #   Stop         - cannot end a turn while unread mail sits in mail/coord
 #   SessionStart - after a compaction, re-injects the creed and the board read from disk
+#   Stop, StopFailure, UserPromptSubmit, PostToolUse, PostToolUseFailure, SessionStart
+#                - the mail listener: waits in the background and wakes the session for a letter
 #   PreCompact   - tells the summarizer which coordination state must survive
 SETTINGS="$HOME/.claude/settings.json"
 [ -f "$SETTINGS" ] && cp "$SETTINGS" "$SETTINGS.bak-hook-$STAMP"
@@ -131,6 +133,14 @@ WANTED = [
     ("SessionStart", "compact|resume|clear|fork", cmd("coord-creed-inject.sh"),  10),
     ("PreCompact",   "auto|manual",              cmd("coord-compact-brief.sh"), 10),
 ]
+# The mail listener runs in the background until a letter comes (asyncRewake), so its timeout is a
+# week: one that runs out is re-armed by the next event.
+WAKE = cmd("coord-mail-wake.sh")
+WANTED = [w + ({},) for w in WANTED] + [
+    (event, matcher, WAKE, 604800, {"asyncRewake": True})
+    for event, matcher in (("Stop", "*"), ("StopFailure", "*"), ("UserPromptSubmit", "*"),
+                           ("PostToolUse", "*"), ("PostToolUseFailure", "*"), ("SessionStart", "startup|resume|clear|compact|fork"))
+]
 
 data = {}
 if os.path.exists(path):
@@ -139,13 +149,13 @@ if os.path.exists(path):
 
 added, present = [], []
 hooks = data.setdefault("hooks", {})
-for event, matcher, command, timeout in WANTED:
+for event, matcher, command, timeout, extra in WANTED:
     entries = hooks.setdefault(event, [])
     if any(h.get("command") == command for grp in entries for h in grp.get("hooks", [])):
         present.append(event)
         continue
     entries.append({"matcher": matcher,
-                    "hooks": [{"type": "command", "timeout": timeout, "command": command}]})
+                    "hooks": [dict({"type": "command", "timeout": timeout, "command": command}, **extra)]})
     added.append(event)
 
 if added:
@@ -190,10 +200,10 @@ CMD_FILE="$HOME/.claude/CLAUDE.md"
 MARKER="## Hivemind — commanding a swarm of agents in herdr"
 MARKER_PL="## Hivemind — dowodzenie rojem agentów w herdr"   # pre-translation installs
 if [ -f "$CMD_FILE" ] && { grep -qF "$MARKER" "$CMD_FILE" || grep -qF "$MARKER_PL" "$CMD_FILE"; }; then
-  if grep -qF "hive watch" "$CMD_FILE"; then
+  if ! grep -qF 'Monitor(command: "hive watch"' "$CMD_FILE"; then
     ok "Hivemind section already present — skipping"
   else
-    warn "the Hivemind section in $CMD_FILE predates the mail watcher — update it from CLAUDE-md-snippet.md (install.sh never rewrites it)"
+    warn "the Hivemind section in $CMD_FILE still arms a Monitor, which is no longer needed — update it from CLAUDE-md-snippet.md (install.sh never rewrites it)"
   fi
 else
   [ -f "$CMD_FILE" ] && cp "$CMD_FILE" "$CMD_FILE.bak-$STAMP"
@@ -204,6 +214,7 @@ fi
 echo "== 9/9 Verification =="
 bash -n "$SKILL_DST/hive"                || die "hive: syntax error"
 bash -n "$SKILL_DST/drone-ping.sh"       || die "drone-ping.sh: syntax error"
+bash -n "$SKILL_DST/coord-mail-wake.sh"     || die "coord-mail-wake.sh: syntax error"
 bash -n "$SKILL_DST/coord-mail-check.sh"    || die "coord-mail-check.sh: syntax error"
 bash -n "$SKILL_DST/coord-scope.sh"         || die "coord-scope.sh: syntax error"
 bash -n "$SKILL_DST/coord-creed-inject.sh"  || die "coord-creed-inject.sh: syntax error"
@@ -213,6 +224,11 @@ python3 -c "import json;json.load(open('$SKILL_DST/drone-settings.json'))" || di
 python3 -c "import json;json.load(open('$SKILL_DST/coord-settings.json'))" || die "coord-settings.json: invalid JSON"
 "$SKILL_DST/hive" >/dev/null        || die "hive does not start"
 ok "syntax and JSON valid"
+# Homes written before the mail listener tell the coordinator to arm a Monitor. They are the user's.
+for f in "$HOME/.herdr-hive/coord/CLAUDE.md" "$HOME"/.herdr-hive/coord/*/CLAUDE.md; do
+  [ -f "$f" ] && grep -q 'Monitor(command: "hive' "$f" \
+    && warn "$f still tells the coordinator to arm a Monitor for mail — remove those lines, mail wakes it by itself now"
+done
 mkdir -p "$HOME/.herdr-hive/drones" "$HOME/.herdr-hive/mail" "$HOME/.herdr-hive/rules" "$HOME/.herdr-hive/coord"
 ok "swarm directories ready"
 # The coordinator's own directory (hive coord-start) gets a short CLAUDE.md to start from — once:
@@ -229,7 +245,6 @@ cat <<EOF
 Installed. Smoke test (requires a running herdr server):
 
   hive coord
-  # in the coordinator's Claude Code session arm: Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)
   hive spawn testdrone
   hive task testdrone - <<'BRIEF'
   # Brief: testdrone
@@ -237,7 +252,7 @@ Installed. Smoke test (requires a running herdr server):
   ## Boundaries
   Read-only: change nothing.
   BRIEF
-  # do not poll — wait for the watcher's HIVE-MAIL notification, then:
+  # do not poll — wait for the HIVE-MAIL wake-up, then:
   hive inbox && hive report testdrone && hive kill testdrone --purge
 
 For daily use start the coordinator itself with 'hive coord-start' in a plain herdr pane: its own
