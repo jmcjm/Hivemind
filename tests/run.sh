@@ -7,8 +7,8 @@ set -uo pipefail
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 HIVE="$ROOT/skill/hive"
 FAILED=0
-# The copy-paste form every arm instruction must use (the Monitor tool requires a description).
-ARM='Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)'
+# What a coordinator without a listener is told: nothing to arm by hand.
+ARM="it arms itself through the coordinator's hooks"
 
 # --- harness ---------------------------------------------------------------
 
@@ -187,7 +187,7 @@ t_watch_exits_when_reader_gone() {
       exec timeout 20 "$HIVE" watch > "$T/fifo-$mode" 2>/dev/null 7>&- ) &
     w=$!; WATCH_PIDS+=("$w")
     sleep 1.5
-    exec 7>&-                           # the reader goes away, like an expired Monitor
+    exec 7>&-                           # the reader goes away, like a killed hook
     send_coord kafka msg "nobody reads this ($mode)"
     for i in 1 2 3 4 5 6 7 8 9 10; do kill -0 "$w" 2>/dev/null || break; sleep 0.5; done
     kill -0 "$w" 2>/dev/null && fail "SIGPIPE $mode: watcher still running with nobody reading its output"
@@ -284,13 +284,13 @@ t_send_unwatched_notifies_once_never_prompts() {
   send_coord sql decision "second"
   assert_not_contains "$FAKE_HERDR_LOG" "agent prompt"
   assert_count "$FAKE_HERDR_LOG" "notify-send -a hive Swarm mail: no coordinator is listening" 1
-  assert_contains "$FAKE_HERDR_LOG" "arm Monitor(hive watch)"
+  assert_contains "$FAKE_HERDR_LOG" "In the coordinator session run: hive coord"
   [ "$(alerts)" = 1 ] || fail "$(alerts) pings for one alert"
   [ "$(letters)" = 2 ] || fail "expected 2 letters, found $(letters)"
 }
 
 t_send_in_rearm_gap_is_silent() {
-  # The Monitor expired a moment ago and the coordinator is re-arming it — a letter landing in
+  # The watcher ended a moment ago and the next hook is re-arming it — a letter landing in
   # that gap is no reason to ping the human.
   touch -d '-1 hour' "$HIVE_DIR/coord.pane"
   start_watch "$T/out"
@@ -614,10 +614,10 @@ SETTINGSPY
 
 t_status_shows_watcher() {
   "$HIVE" status > "$T/off"
-  assert_contains "$T/off" "watch: NOT ARMED — arm $ARM"
+  assert_contains "$T/off" "watch: NOT LISTENING — $ARM"
   start_watch "$T/out"
   "$HIVE" status > "$T/on"
-  assert_contains "$T/on" "watch: a watcher is live — if this session has no hive watch monitor, arm one: $ARM"
+  assert_contains "$T/on" "watch: listening"
 }
 
 t_status_quiet_for_remote_coord() {
@@ -627,14 +627,11 @@ t_status_quiet_for_remote_coord() {
   assert_not_contains "$T/out" "watch:"
 }
 
-t_coord_prints_arm_instruction() {
+t_coord_asks_for_no_monitor() {
   "$HIVE" coord > "$T/out"
-  assert_contains "$T/out" "coord: arm the mail watcher — $ARM"
+  assert_contains "$T/out" "coord: the mail listener — $ARM"
+  assert_not_contains "$T/out" "Monitor"
   [ "$(cat "$HIVE_DIR/coord.pane")" = "w1:p1" ] || fail "coord.pane not registered"
-  # A fresh heartbeat proves SOME watcher lives, not that this session has one.
-  touch "$HIVE_DIR/.watch-coord"
-  "$HIVE" coord > "$T/live"
-  assert_contains "$T/live" "coord: arm the mail watcher — $ARM"
 }
 
 # --- Claude Code accounts ----------------------------------------------------
@@ -888,13 +885,177 @@ t_stop_hook_still_blocks_with_unread_mail() {
 t_board_reports_watcher_state() {
   echo '{"session_id":"S1","source":"compact"}' \
     | FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/off"
-  assert_contains "$T/off" "Mail watcher: NOT ARMED — you hear no drone until you arm it: $ARM."
-  assert_contains "$T/off" "Keep the mail watcher armed"
-  assert_count "$T/off" "$ARM" 2                          # the board line and creed rule 9
+  assert_contains "$T/off" "Mail watcher: not listening yet — $ARM"
+  assert_contains "$T/off" "Mail wakes you by itself; arm no Monitor for it"
   touch "$HIVE_DIR/.watch-coord"
   echo '{"session_id":"S1","source":"compact"}' \
     | FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/on"
-  assert_contains "$T/on" "Mail watcher: a watcher is live — if this session has no hive watch monitor, arm one: $ARM."
+  assert_contains "$T/on" "Mail watcher: listening."
+}
+
+# --- the mail listener (coord-mail-wake.sh, hive watch --once) -----------------
+
+# wake <outfile> <event> [extra json] — the hook in the background, as Claude Code runs it; its exit
+# code lands in <outfile>.rc. The test's own shell stands in for Claude Code.
+wake() {
+  local out="$1" event="$2" extra="${3:-}"
+  ( echo "{\"session_id\":\"S1\",\"hook_event_name\":\"$event\"$extra}" \
+      | HERDR_PANE_ID="${HERDR_PANE_ID:-w1:p1}" HIVE_WAKE_FOR="${WAKE_FOR:-$$}" FAKE_SESSION_ID="${WAKE_SESSION:-S1}" bash "$ROOT/skill/coord-mail-wake.sh" > "$out.stdout" 2> "$out"
+    echo $? > "$out.rc" ) &
+  WATCH_PIDS+=($!)
+}
+wake_done() {  # wake_done <outfile> — waits for the hook, at most 12 s
+  local i; for i in $(seq 48); do [ -s "$1.rc" ] && return 0; sleep 0.25; done
+  fail "$(basename "$1"): the hook is still waiting"; return 1
+}
+
+t_wake_letter_exits_2_with_pointer() {
+  wake "$T/w" Stop; sleep 2
+  "$HIVE" _watched || fail "no heartbeat while the hook waits"
+  send_coord kafka msg "need a decision" "secret body"
+  wake_done "$T/w"
+  [ "$(cat "$T/w.rc")" = 2 ] || fail "exit $(cat "$T/w.rc"), expected 2"
+  assert_contains "$T/w" "HIVE-MAIL kafka [message] need a decision"
+  assert_not_contains "$T/w" "secret body"
+  [ "$(letters)" = 1 ] || fail "the listener consumed the letter"
+}
+
+t_wake_announced_letter_is_not_news_again() {
+  wake "$T/a" Stop; sleep 2
+  send_coord kafka msg "first"; wake_done "$T/a"
+  wake "$T/b" PostToolUse; sleep 3
+  [ -e "$T/b.rc" ] && fail "an announced, unread letter woke the session again: $(cat "$T/b")"
+  send_coord sql msg "second"; wake_done "$T/b"
+  assert_contains "$T/b" "HIVE-MAIL sql [message] second"
+  assert_not_contains "$T/b" "first"
+}
+
+t_wake_letter_between_listeners_is_announced() {
+  wake "$T/a" Stop; sleep 2
+  send_coord kafka msg "first"; wake_done "$T/a"
+  send_coord sql msg "in the gap"
+  wake "$T/b" PostToolUse; wake_done "$T/b"
+  assert_contains "$T/b" "HIVE-MAIL backlog: 1 unread"
+}
+
+t_wake_reminds_of_announced_mail() {
+  HIVE_MAIL_REMIND=4 wake "$T/a" Stop; sleep 2
+  send_coord kafka msg "first"; wake_done "$T/a"
+  touch -d '-20 minutes' "$HIVE_DIR"/mail/coord/*.json
+  export HIVE_MAIL_REMIND=4; wake "$T/b" Stop
+  local i; for i in 1 2 3 4; do [ -s "$T/b.rc" ] || sleep 3; done
+  wake_done "$T/b"
+  assert_contains "$T/b" "HIVE-MAIL reminder: 1 unread, oldest 20 min"
+}
+
+t_wake_second_hook_leaves_the_listener_alone() {
+  wake "$T/a" Stop; sleep 2
+  local owner; owner=$(cat "$HIVE_DIR/.watch-coord.pid")
+  wake "$T/b" UserPromptSubmit; wake_done "$T/b"
+  [ "$(cat "$T/b.rc")" = 0 ] || fail "the second hook exited $(cat "$T/b.rc")"
+  [ -s "$T/b" ] && fail "the second hook spoke"
+  [ "$(cat "$HIVE_DIR/.watch-coord.pid")" = "$owner" ] || fail "the second hook took over"
+  [ -e "$T/a.rc" ] && fail "the first listener ended"
+}
+
+t_wake_simultaneous_hooks_leave_one_listener() {
+  wake "$T/a" Stop; wake "$T/b" PostToolUse; wake "$T/c" UserPromptSubmit; sleep 4
+  local n=0 f; for f in a b c; do [ -e "$T/$f.rc" ] || n=$((n+1)); done
+  [ "$n" = 1 ] || fail "$n listeners, expected 1"
+}
+
+t_wake_new_session_replaces_and_hears_the_backlog() {
+  wake "$T/a" Stop; sleep 2
+  send_coord kafka msg "first"; wake_done "$T/a"
+  wake "$T/b" Stop; sleep 2
+  wake "$T/c" SessionStart; wake_done "$T/c"
+  assert_contains "$T/c" "HIVE-MAIL backlog: 1 unread"
+  wake_done "$T/b"
+  [ "$(cat "$T/b.rc")" = 0 ] || fail "the replaced listener woke the session (exit $(cat "$T/b.rc"))"
+}
+
+t_wake_quiet_letter_wakes_nobody() {
+  wake "$T/a" Stop; sleep 2
+  send_coord kafka done "finished a turn (report: no report)"; sleep 3
+  [ -e "$T/a.rc" ] && fail "a quiet letter ended the listener"
+}
+
+t_wake_only_the_coordinator() {
+  WAKE_SESSION=OTHER wake "$T/other" Stop; wake_done "$T/other"
+  HIVE_DRONE=kafka wake "$T/drone" Stop; wake_done "$T/drone"
+  HERDR_PANE_ID=w7:p7 wake "$T/pane" PostToolUse; wake_done "$T/pane"
+  wake "$T/sub" PostToolUse ',"agent_id":"a1"'; wake_done "$T/sub"
+  local f; for f in other drone pane sub; do
+    [ "$(cat "$T/$f.rc")" = 0 ] || fail "$f: exit $(cat "$T/$f.rc")"
+    [ -s "$T/$f" ] && fail "$f: the hook spoke"
+  done
+  [ -e "$HIVE_DIR/.watch-coord.pid" ] && fail "a listener was armed for a session that coordinates nothing"
+}
+
+t_wake_killed_hook_takes_its_listener_along() {
+  local sig; for sig in TERM KILL; do
+    rm -f "$T"/a*
+    wake "$T/a" Stop; sleep 2
+    pkill -"$sig" -P "${WATCH_PIDS[${#WATCH_PIDS[@]}-1]}" -f coord-mail-wake
+    sleep 2.5
+    "$HIVE" _watched && fail "$sig: a heartbeat with no hook behind it"
+    wake "$T/b" Stop; sleep 2
+    send_coord kafka msg "after $sig"; wake_done "$T/b"
+    [ "$(cat "$T/b.rc")" = 2 ] || fail "$sig: the next hook exited $(cat "$T/b.rc")"
+    rm -f "$T"/b*; "$HIVE" inbox >/dev/null
+  done
+}
+
+t_wake_listener_is_not_retired_by_a_monitor() {
+  wake "$T/a" Stop; sleep 2
+  timeout 5 "$HIVE" watch > "$T/mon" || fail "plain watch did not end by itself"
+  assert_contains "$T/mon" "hooks listen already"
+  [ -e "$T/a.rc" ] && fail "the hook's listener ended"
+}
+
+t_wake_nested_session_id_does_not_deafen_the_coordinator() {
+  wake "$T/a" Stop; sleep 2
+  send_coord kafka msg "first"; wake_done "$T/a"
+  WAKE_SESSION=NESTED wake "$T/b" PostToolUse; sleep 2      # herdr now holds another id for the pane
+  [ -e "$T/b.rc" ] && fail "the coordinator could not re-arm"
+  "$HIVE" _watched || fail "nobody listens"
+}
+
+t_unheard_is_quiet_while_a_woken_coordinator_works() {
+  coord_gone; echo $$ > "$HIVE_DIR/.watch-coord.for"
+  FAKE_AGENT_STATUS=working send_coord kafka msg "first"
+  [ "$(alerts)" = 0 ] || fail "alerted about a working coordinator"
+  FAKE_AGENT_STATUS=idle send_coord kafka msg "second"
+  [ "$(alerts)" = 1 ] || fail "an idle deaf coordinator raised $(alerts) alerts"
+}
+
+t_wake_nested_claude_gets_no_listener() {
+  # python3 stands in for a Claude Code: a process that is no shell, below this one.
+  cat > "$T/fakeclaude.py" <<'PY'
+import os, subprocess, sys
+p = subprocess.Popen(["bash", sys.argv[1]], stdin=subprocess.PIPE)
+p.stdin.write(b'{"session_id":"S1","hook_event_name":"SessionStart"}'); p.stdin.close()
+try: sys.exit(p.wait(4))
+except subprocess.TimeoutExpired: p.kill(); sys.exit(99)
+PY
+  export HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S1
+  echo $$ > "$HIVE_DIR/.watch-coord.for"                 # this shell's listener: the outer coordinator
+  python3 -I "$T/fakeclaude.py" "$ROOT/skill/coord-mail-wake.sh"
+  [ $? = 0 ] || fail "a nested session armed a listener"
+  [ -e "$HIVE_DIR/.watch-coord.pid" ] && fail "a nested session took the watch over"
+  rm -f "$HIVE_DIR/.watch-coord.for"
+  python3 -I "$T/fakeclaude.py" "$ROOT/skill/coord-mail-wake.sh"
+  [ $? = 99 ] || fail "the same session on its own armed no listener"
+}
+
+t_watch_once_ends_with_the_session() {
+  sleep 60 & local session=$!
+  "$HIVE" watch --once --for "$session" > "$T/out" 2>&1 & local w=$!
+  WATCH_PIDS+=("$w"); sleep 2
+  kill "$session"; wait "$session" 2>/dev/null
+  local i; for i in 1 2 3 4 5 6 7 8; do kill -0 "$w" 2>/dev/null || break; sleep 0.5; done
+  kill -0 "$w" 2>/dev/null && fail "the listener outlived its session"
+  [ -s "$T/out" ] && fail "it spoke: $(cat "$T/out")"
 }
 
 # --- fronts --------------------------------------------------------------------
@@ -927,7 +1088,7 @@ t_front_add_creates_front_and_home() {
   [ -d "$HIVE_DIR/fronts/wms/drones" ] && [ -d "$HIVE_DIR/fronts/wms/mail" ] || fail "front directories missing"
   assert_contains "$HIVE_DIR/fronts/wms/description" "Warehouse: scanners, receiving, put-away"
   assert_contains "$HIVE_DIR/coord/wms/CLAUDE.md" "# Front: wms"
-  assert_contains "$HIVE_DIR/coord/wms/CLAUDE.md" 'Monitor(command: "hive --front wms watch", description: "swarm mail (wms)", timeout_ms: 1800000)'
+  assert_not_contains "$HIVE_DIR/coord/wms/CLAUDE.md" 'Monitor('
   assert_contains "$T/out" "hive --front wms coord-start"
   "$HIVE" front add wms > /dev/null 2>&1 && fail "a second 'front add wms' was accepted"
   "$HIVE" front add default > /dev/null 2>&1 && fail "'default' was accepted as a front name"
@@ -983,7 +1144,7 @@ t_coord_register_takes_the_pane_from_another_front() {
   [ "$(cat "$HIVE_DIR/fronts/wms/coord.pane" 2>/dev/null)" = "w1:p1" ] || fail "wms did not get the pane"
   [ -e "$HIVE_DIR/coord.pane" ] && fail "the pane still coordinates the default front too"
   assert_contains "$T/err" "coord: pane w1:p1 leaves front default — front default has no coordinator now"
-  assert_contains "$T/out" 'coord: arm the mail watcher — Monitor(command: "hive --front wms watch", description: "swarm mail (wms)", timeout_ms: 1800000)'
+  assert_contains "$T/out" "coord: the mail listener — $ARM"
 }
 
 t_spawn_into_another_front_keeps_both_coordinators() {
@@ -1076,7 +1237,7 @@ t_board_is_the_fronts_own() {
   echo '{"session_id":"S1","source":"compact"}' \
     | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/board"
   assert_contains "$T/board" "You coordinate front 'wms'"
-  assert_contains "$T/board" 'Mail watcher: NOT ARMED — you hear no drone until you arm it: Monitor(command: "hive --front wms watch", description: "swarm mail (wms)", timeout_ms: 1800000).'
+  assert_contains "$T/board" "Mail watcher: not listening yet — $ARM"
   assert_contains "$T/board" "picker"
   assert_not_contains "$T/board" "homebody"
   echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-compact-brief.sh" > "$T/brief"

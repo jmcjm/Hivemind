@@ -1,5 +1,8 @@
 # Proposal: coordinator mail through a watched mailbox, not the prompt
 
+Superseded in one respect: the watcher no longer runs as a `Monitor` but from the coordinator's
+`asyncRewake` hooks (`skill/coord-mail-wake.sh`); everything about arming below is history.
+
 Status: **implemented.** Replaces the coordinator's prompt wake-up.
 
 Out of date in one respect since PR #5: the fallback for mail nobody watches (sections 3.2, 3.4

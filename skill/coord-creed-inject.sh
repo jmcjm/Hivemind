@@ -134,14 +134,13 @@ if [ "${letters:-0}" -gt 0 ]; then
 else
   echo "Unread coordinator mail: none."
 fi
-# A live heartbeat is information, not permission: it proves some watcher runs, not that this
-# rebuilt session still has its monitor.
+# The listener arms itself (coord-mail-wake.sh, on this very event); the board only says how it stands.
 arm=$(HIVE_FRONT="$front" "$SKILL_DIR/hive" _arm 2>/dev/null)
-[ -n "$arm" ] || arm='Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)'
+[ -n "$arm" ] || arm="it arms itself through the coordinator's hooks at the next tool call or turn end"
 if HIVE_FRONT="$front" "$SKILL_DIR/hive" _watched 2>/dev/null; then
-  echo "Mail watcher: a watcher is live — if this session has no hive watch monitor, arm one: $arm."
+  echo "Mail watcher: listening."
 else
-  echo "Mail watcher: NOT ARMED — you hear no drone until you arm it: $arm."
+  echo "Mail watcher: not listening yet — $arm."
 fi
 if [ "${n_inflight:-0}" -gt 0 ]; then
   echo "Drones with a task in flight (brief, no report): $n_inflight"

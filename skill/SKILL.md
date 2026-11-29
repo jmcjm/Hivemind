@@ -22,7 +22,7 @@ hive say    <name> <text>          ad-hoc message
 hive clear  <name>                 clear the drone's input field
 hive send   <to> <subject> [--body T] swarm mail (to: coord | drone | all | <front>:coord | <front>:<drone>) + drone wake-up / watcher notice (coord)
 hive inbox  [who] [--keep]         read and consume a mailbox (own by default)
-hive watch                         the mail watcher — arm it as a Monitor; one line per burst of letters
+hive watch [--once]                the mail watcher, run by your hooks; one line per burst of letters
 hive coord                         register the current pane as the coordinator pane
 hive coord --remote <ssh-host>     the coordinator lives on another machine — forward coord mail over ssh
 hive coord-start [--dry-run] [-- ARGS]  start the coordinator in THIS pane: own directory, auto-compaction
@@ -89,11 +89,13 @@ else: `drone-ping.sh` only mails `coord`, a drone has no `PushNotification` tool
 `inputNeededNotifEnabled`, `agentPushNotifEnabled`). The user hears from the swarm only when
 nobody hears it (the alerts below) — everything else reaches them through you.
 
-You hear that mail through **the mail watcher**. Right after `hive coord`, arm it:
-
-```
-Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)
-```
+You hear that mail through **the mail listener**, and there is nothing to arm: the `coord-mail-wake.sh`
+hook waits in the background (`hive watch --once`, an `asyncRewake` hook) and wakes your session, idle
+or mid-turn, when a letter lands. It shows as hook feedback. Each wake-up ends that listener, and the
+next turn end, prompt or tool call arms another (`hive inbox` is one, so a long turn keeps hearing). It has
+no 30-minute limit. Waiting, it survives an Esc; a turn you were woken into and that is interrupted before
+its first tool call leaves you deaf until the next prompt (the unwatched-mail alert covers it). A letter announced but not read comes up again only as a reminder.
+Do not arm a Monitor for mail.
 
 Every new letter becomes one notification: `HIVE-MAIL <from> [<kind>] <subject>` — a pointer, never
 the body. Letters that land within a few seconds of each other (`HIVE_WATCH_COALESCE`, default 3 s,
@@ -106,9 +108,7 @@ once. Everything else is loud: messages, decisions, a turn ended with a report, 
 mail from outside the swarm. `HIVE_WATCH_ALL=1` turns the filter off. A letter hive cannot read (cut
 short, another format) is loud too, and `hive inbox` shows it as `unreadable letter` instead of skipping
 it. **Nothing is ever typed into your prompt**: it belongs to the user, who keeps talking to you
-while drones report in. A monitor lives at most 30 minutes; when its expiry notice arrives, re-arm it
-at once. The last armed watcher wins — a second arm, or a new coordinator session, retires the old one
-(`HIVE-WATCH: taken over`).
+while drones report in. A front has one listener: a new coordinator session retires the old one.
 
 When a `HIVE-MAIL` notification arrives — triage in this order, always to the end:
 1. `hive inbox` — the whole mailbox; one notification can cover several letters.
@@ -135,7 +135,7 @@ Four safeguards guard that, all in `wake_recipient`:
 - **marker TTL** (`HIVE_WAKE_TTL`, default 900 s) — a marker older than the TTL counts as a lost
   wake-up and the next letter retries it
 
-The watcher can be gone — the monitor expired and was not re-armed, the session restarted. The
+The listener can be gone — its hooks are missing, the session ended. The
 reliability net behind the happy path:
 - **Stop-hook backstop** — `coord-mail-check.sh` (installed globally by `install.sh`) refuses to
   let the REGISTERED coordinator session end a turn while unread LOUD mail sits in `mail/coord`.
@@ -143,12 +143,12 @@ reliability net behind the happy path:
 - **Unwatched-mail alert** — coord mail when nobody has listened for `HIVE_UNWATCHED_GRACE`
   (default 300 s, counted from the last live heartbeat, the last watcher's stop, or `hive coord`
   and spawn, whichever is latest) pings the user, rate-limited. The grace keeps the routine
-  re-arm silent: a letter that lands between a monitor's expiry and your re-arm reaches you as
+  re-arm silent: a letter that lands between a wake-up and the next hook reaches you as
   the new watcher's backlog line. The grace does not look at what you are doing: stay inside one
-  blocking call for longer than the grace after your monitor expired (`hive wait` defaults to
+  blocking call for longer than the grace right after a wake-up (`hive wait` defaults to
   the same 300 s) and a letter that arrives meanwhile pings the user although you are alive. A
   longer grace closes that gap at the price of noticing a coordinator that is really gone that
-  much later. Arming a watcher ends the incident: the next one is alerted without waiting out
+  much later. A watcher that starts ends the incident: the next one is alerted without waiting out
   the old rate limit. The ping goes through the desktop notifier: `notify-send`, then
   `osascript` when the first is missing or fails. Only a machine with neither gets a herdr toast
   instead, which herdr may not display (see "herdr technicalities"). hive never turns herdr
@@ -254,7 +254,7 @@ asked for.
 whose coordinator is registered in the calling pane (herdr's `HERDR_PANE_ID`, set in every pane by
 herdr 0.9; without it, name the front), else the default front.
 `coord-start` exports `HIVE_FRONT` into the coordinator session, so its commands, its hooks and its
-Monitor stay on its front; `spawn` gives every drone its front the same way. A coordinator registered
+listener stay on its front; `spawn` gives every drone its front the same way. A coordinator registered
 by hand (`hive --front wms coord`) is found through its pane. A front that does not exist is refused
 everywhere but `hive front add` — a typo never creates one.
 
@@ -280,7 +280,7 @@ written there, once.
 
 **What keeps them apart:**
 - One pane coordinates one front. `hive coord` or `coord-start` in a pane registered for another front
-  takes the pane over, says so, and retires that front's watcher (`HIVE-WATCH: the pane of front <f> now
+  takes the pane over, says so, and retires that front's watcher (a hand-run one says `HIVE-WATCH: the pane of front <f> now
   coordinates another front`), so the front left without a coordinator is alerted about like any other.
   A session `coord-start` pinned to one front refuses `hive --front <other> coord`: its environment, and
   so its hooks, would stay on the first front — start the other front's coordinator in a pane of its own.
@@ -490,7 +490,7 @@ what replaced each:
 registers that pane as the coordinator's (like `hive coord`), enters `$HIVE_COORD_DIR`
 (`~/.herdr-hive/coord`) and execs `claude --dangerously-skip-permissions --model opus --settings
 ~/.claude/skills/hivemind/coord-settings.json` (`HIVE_COORD_MODEL` picks another model). In the new
-session: arm the watcher, read back your saved state, `hive status`, `hive inbox`.
+session: read back your saved state, `hive status`, `hive inbox`.
 **Restarting the coordinator goes through `coord-start` too**: `hive coord-start -- --continue` (or
 `-- --resume <session id>`). A bare `claude --resume` in `~/.herdr-hive/coord` comes back without
 `coord-settings.json` — whatever window the environment carries, no auto-compaction, no context guard.
@@ -523,7 +523,7 @@ make it yours — where you keep the coordinator state, which accounts and repos
 1. In the old session: save the coordinator state, let it finish its turn.
 2. Open a new herdr pane (plain shell) and run `hive coord-start`. The pane is registered at once;
    the old session's hooks stop treating it as the coordinator.
-3. In the new session: arm the watcher, read the saved state back, `hive status`, `hive inbox`, then
+3. In the new session: read the saved state back, `hive status`, `hive inbox`, then
    delete any session crons it recreated from memory whose work a timer now does.
 4. Close the old session when its last turn is over (`/exit`). Its own crons die with it. Leave its
    workspace open while drones live in its tabs — closing it would end them all; close the old
@@ -788,16 +788,15 @@ nothing. A comment that fails after its status was set is printed in the `FAILED
 
 ## Typical flow
 
-**At session start run `hive coord`, then arm the mail watcher.** `hive coord` registers your pane
+**At session start run `hive coord`.** `hive coord` registers your pane
 as the `coord` address (the Stop-hook backstop scopes itself by it); `hive spawn` does it as a side
-effect. The watcher (`Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)`)
+effect. The mail listener, which arms itself from then on,
 is how drone mail reaches you at all. `hive coord` also prints the backlog stranded by a dead
 predecessor — when it reports unread letters, `hive inbox` is your first move of the shift.
 
 ```bash
 H=~/.claude/skills/hivemind/hive
 $H coord                      # I am the coordinator of this shift
-# arm: Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)
 $H spawn kafka --cwd ~/repos/service-a
 $H spawn sql   --cwd ~/repos/service-b
 
@@ -865,10 +864,9 @@ switches it to `--dangerously-skip-permissions`, so the boundaries must be hard 
 | trust dialog on a new `--cwd` | folder untrusted in `~/.claude.json` | `hive spawn` pre-seeds trust in the config so it never shows; if it slips through, `hive unblock` answers it (its default button is "No, exit" — never blind-Enter it) |
 | first-run dialog in swarm mode | first spawn on a fresh machine | `hive spawn` handles it itself, like the trust dialog |
 | swarm stands still, no mail at all | drone hook failed, or drone hung/died mid-turn | the sweep mails coord within ~5 min (`SWEEP: ...`); impatient? `hive sweep` by hand, then `hive peek` |
-| no `HIVE-MAIL` notifications at all | watcher not armed or expired | `hive status` → `watch: NOT ARMED`; arm `Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)`, then `hive inbox` |
+| no `HIVE-MAIL` notifications at all | the pane is not registered, or the `coord-mail-wake.sh` hooks are missing | `hive status` → `watch: NOT LISTENING`; `hive coord`, and tell the user to rerun `install.sh` when the hooks are missing from `settings.json`; then `hive inbox` |
 | the user gets a desktop ping for every drone turn | herdr's own toasts or sounds for background agents (`[ui.toast] delivery` on, `[ui.sound]` on) — herdr cannot limit them to your pane | tell the user: `delivery = "off"` and `[ui.sound] enabled = false` in the herdr config silence them, after `herdr server reload-config` when the server is running; hive's own alerts use the desktop notifier and do not need them |
-| `HIVE-WATCH: taken over by another watcher` | armed twice, or another session took the watch | nothing to do if that was you; otherwise `hive coord` + re-arm in the session that should coordinate |
-| a front's coordinator sees another front's drones, or `hive status` says `front: default` | the session carries no `HIVE_FRONT` and its pane is not registered for its front | `hive --front <front> coord` in that session and re-arm the watcher it prints. A conversation cannot move into the front's home (`--continue`/`--resume` look in the directory a session ran in): for the auto-compaction settings, save the state and start a fresh `hive --front <front> coord-start` |
+| a front's coordinator sees another front's drones, or `hive status` says `front: default` | the session carries no `HIVE_FRONT` and its pane is not registered for its front | `hive --front <front> coord` in that session. A conversation cannot move into the front's home (`--continue`/`--resume` look in the directory a session ran in): for the auto-compaction settings, save the state and start a fresh `hive --front <front> coord-start` |
 | `drone X belongs to front Y` on spawn | drone names are unique across fronts (herdr agent names are machine-wide) | another name, or `hive move X <front>` |
 
 ## Corpses and cleanup

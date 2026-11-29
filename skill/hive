@@ -86,12 +86,10 @@ front_use() {
   WATCH_BEAT="$FRONT_DIR/.watch-coord"        # heartbeat, touched every ~10 s by the live watcher
   WATCH_OWNER="$FRONT_DIR/.watch-coord.pid"   # PID of the watcher armed last
   WATCH_LAST="$FRONT_DIR/.watch-coord.last"   # touched by a watcher as it stops: the last moment one listened
-  # The copy-paste arm instruction. The Monitor tool refuses a call without a description.
-  if [ -n "$HIVE_FRONT" ]; then
-    WATCH_ARM="Monitor(command: \"hive --front $HIVE_FRONT watch\", description: \"swarm mail ($HIVE_FRONT)\", timeout_ms: 1800000)"
-  else
-    WATCH_ARM='Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)'
-  fi
+  WATCH_FOR="$FRONT_DIR/.watch-coord.for"     # PID of the Claude Code process that watcher listens for
+  WATCH_TOLD="$FRONT_DIR/.watch-coord.told"   # letters already announced; its mtime is the last announcement
+  # How a coordinator gets a listener: by itself. Printed where there is none.
+  WATCH_ARM="it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json"
 }
 
 # FRONT_NAMED: the front was named (--front, HIVE_FRONT), not found through the calling pane. A
@@ -107,7 +105,7 @@ if [ -n "${HIVE_FRONT+x}" ]; then
   FRONT_NAMED=1
 elif [ -z "${HIVE_DRONE:-}" ] && [ -d "$FRONTS_DIR" ]; then
   # HERDR_PANE_ID is herdr's own name for the pane a process runs in: the coordinator's commands,
-  # its hooks and its Monitor all carry it, so a coordinator registered with 'hive --front <name>
+  # and its hooks all carry it, so a coordinator registered with 'hive --front <name>
   # coord' keeps its front without passing it to every command.
   HIVE_FRONT=$(front_of_pane "${HERDR_PANE_ID:-}") || HIVE_FRONT=""
 fi
@@ -183,9 +181,9 @@ print(last)
 
 # --- coordinator mail watcher -----------------------------------------------
 # The coordinator's prompt belongs to the human too, so coord mail is never typed into it. The
-# coordinator keeps 'hive watch' armed as a Claude Code Monitor instead: every stdout line becomes
-# a notification in its session, and the prompt stays free for the human.
-# Every front has a watcher of its own. Its files (WATCH_BEAT, WATCH_OWNER, WATCH_LAST) and the arm
+# coordinator's asyncRewake hook (coord-mail-wake.sh) waits in 'hive watch --once' instead: the line
+# it prints wakes the session, idle or mid-turn, and the prompt stays free for the human.
+# Every front has a watcher of its own. Its files (WATCH_BEAT, WATCH_OWNER, ...) and the arm
 # instruction (WATCH_ARM) are set by front_use — globals, not locals: cmd_watch's EXIT trap reads
 # them after the function has returned.
 
@@ -200,8 +198,8 @@ coord_watched() {
 # Has nobody listened to coord mail for HIVE_UNWATCHED_GRACE seconds (default 300)? Listening
 # counts from the latest of: the live heartbeat, the mark a stopping watcher leaves, and the
 # coordinator's registration (hive coord, spawn) — the moment listening became expected. The grace
-# keeps the routine gap silent: a Monitor expires every 30 min and the coordinator re-arms it
-# seconds later, and a letter that lands in between reaches it as the new watcher's backlog line.
+# keeps the routine gap silent: a watcher ends with every letter it announces and the next hook
+# re-arms it, and a letter that lands in between is the first thing the new watcher announces.
 coord_unheard() {
   coord_watched && return 1
   local f m since=0
@@ -209,7 +207,14 @@ coord_unheard() {
     m=$(stat -c %Y "$f" 2>/dev/null) || continue
     [ "$m" -gt "$since" ] && since=$m
   done
-  [ $(( $(date +%s) - since )) -ge "$(secs HIVE_UNWATCHED_GRACE 300)" ]
+  local quiet=$(( $(date +%s) - since ))
+  [ "$quiet" -ge "$(secs HIVE_UNWATCHED_GRACE 300)" ] || return 1
+  # Woken and still at it: a listener ends with its wake-up, and a turn that runs one long tool call
+  # re-arms only after it. Not a coordinator gone, as long as its process lives and its pane works.
+  local pid; pid=$(cat "$WATCH_FOR" 2>/dev/null)
+  if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && coord_busy \
+     && [ "$quiet" -lt "$(secs HIVE_MAIL_OVERDUE_BUSY 7200)" ]; then return 1; fi
+  return 0
 }
 
 # Tells the human what only the human can fix, through the desktop notifier: notify-send, then
@@ -313,6 +318,14 @@ watch_flush() {
   printf '%s\n' "$line"
 }
 
+# watch_told [<letter path>...] — records the loud letters in the mailbox as announced (WATCH_TOLD).
+watch_told() {
+  local tmp p
+  tmp=$(mktemp "$FRONT_DIR/.watch-told.XXXXXX") || return 0
+  for p in "$@"; do basename "$p"; done > "$tmp"
+  mv -f "$tmp" "$WATCH_TOLD"
+}
+
 # --- swarm mail -----------------------------------------------------------
 # Mailbox = a directory of message files. No daemon, no MTA: writes are atomic (mv).
 # A drone is woken by wake_recipient; the coordinator hears its mail through the watcher above.
@@ -362,7 +375,7 @@ coord_stranded_notice() {
   n=$(loud_letters | wc -l)
   local fopt=""; [ -n "$HIVE_FRONT" ] && fopt="--front $HIVE_FRONT "
   human_alert "Swarm mail$(front_tag): no coordinator is listening" \
-    "$n letter(s) waiting. In the coordinator session: hive ${fopt}coord, then arm Monitor(hive ${fopt}watch)" \
+    "$n letter(s) waiting. In the coordinator session run: hive ${fopt}coord" \
     && return 0
   rm -f "$mark"
   return 2
@@ -384,7 +397,7 @@ wake_recipient() {
     # (cmd_send forwards over ssh; this path only runs when that forward failed).
     [ -n "$(coord_remote)" ] && return 0
     # A live watcher prints the letter within a second. The human hears of it only once nobody
-    # has listened for the grace period — never during a Monitor re-arm, and never for quiet
+    # has listened for the grace period — never during a re-arm, and never for quiet
     # letters alone (mail_scan): nobody is woken for those, the human least of all.
     coord_unheard && [ -n "$(loud_letters | head -1)" ] && coord_stranded_notice
     return 0
@@ -786,7 +799,7 @@ usage_capture() {
   # 120 rows: the limit sections sit under the plugin list, and a longer list must not push them
   # off the captured screen.
   tmux new-session -d -s "$ses" -x 200 -y 120 -c "$cwd" \
-    "env -u CLAUDECODE -u HIVE_DRONE -u HERDR_HIVE_ROLE $acc_env claude" || return 1
+    "env -u CLAUDECODE -u HIVE_DRONE -u HERDR_HIVE_ROLE -u HERDR_PANE_ID $acc_env claude" || return 1
   local i=0
   while [ $i -lt "$timeout" ]; do
     out=$(tmux capture-pane -t "=$ses:" -p 2>/dev/null)
@@ -1888,50 +1901,97 @@ Not sending — Enter would send THAT. Sort the prompt out (hive clear $name) an
   echo "say: $name <- ${text:0:120}"
 }
 
-cmd_watch() {  # watch — the coordinator's mail watcher; arm it as a Monitor, one line per new letter
+# watch — the coordinator's mail watcher, one line per burst of new letters.
+# --once: print one announcement and end; what coord-mail-wake.sh runs. A watcher like that is started
+# after every turn and tool call, so it leaves at once, silently, when the same session has one
+# already, and it remembers across runs which letters were announced: a letter announced but not yet
+# read comes up again only as a reminder, after HIVE_MAIL_REMIND.
+# --for PID: the Claude Code process listened for; --hook PID: the hook that passes the line on. The
+# watcher ends with either: a watcher whose hook was killed would hold the heartbeat and wake nobody.
+# A plain 'hive watch' never retires a live hook listener: a coordinator that still arms a Monitor by
+# an old instruction would otherwise take turns with its own hooks at retiring each other.
+# --replace: a new session, which heard nothing yet — take over and announce the whole backlog.
+cmd_watch() {  # watch [--once] [--for PID] [--hook PID] [--replace]
   # A drone running this would take the watch over and leave the coordinator deaf.
   [ -n "${HIVE_DRONE:-}" ] && die "watch is the coordinator's mail watcher — drones read their mail with hive inbox"
+  local once=0 listener="$PPID" hook="$PPID" replace=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --once) once=1; shift ;;
+      --for) listener="${2:?watch: --for needs a PID}"; shift 2
+             [[ "$listener" =~ ^[1-9][0-9]*$ ]] || die "watch: --for needs a PID, not '$listener'" ;;
+      --hook) hook="${2:?watch: --hook needs a PID}"; shift 2
+              [[ "$hook" =~ ^[1-9][0-9]*$ ]] || die "watch: --hook needs a PID, not '$hook'" ;;
+      --replace) replace=1; shift ;;
+      *) die "watch: unknown argument $1" ;;
+    esac
+  done
   local box="$MAIL_DIR/coord"
   mkdir -p "$box"
+  # Two hooks of one session can arm at the same instant: one at a time here, so exactly one stays.
+  exec 8>"$FRONT_DIR/.watch-lock"
+  flock -w 5 8 || return 0
+  local armed; armed=$(cat "$WATCH_FOR" 2>/dev/null)
+  if [ -n "$armed" ] && [ "$replace" = 0 ] && coord_watched \
+     && kill -0 "$(cat "$WATCH_OWNER" 2>/dev/null)" 2>/dev/null; then
+    if [ "$once" = 0 ]; then
+      echo "HIVE-WATCH: the coordinator's hooks listen already — arm no Monitor for mail"
+      return 0
+    fi
+    [ "$armed" = "$listener" ] && return 0
+  fi
+  [ "$replace" = 1 ] && rm -f "$WATCH_TOLD"
   # Last armed wins: a second arm, or a new coordinator session taking over, retires this watcher.
   echo "$$" > "$WATCH_OWNER"
+  if [ "$once" = 1 ]; then echo "$listener" > "$WATCH_FOR"; else rm -f "$WATCH_FOR"; fi
   touch "$WATCH_BEAT"
+  exec 8>&-
   # Somebody listens again, so the incident the unwatched-mail alert was rate-limited for is
   # over: the next time nobody listens it fires without waiting out the old limit.
   rm -f "$FRONT_DIR/.stranded-notice"
   # The heartbeat dies with its owner, and only with its owner: after a takeover it belongs to the
   # new watcher. bash runs the EXIT trap on fatal signals too, so a watcher killed by SIGPIPE
-  # (reader gone) cleans up as well; a Monitor stop (TaskStop, expiry) is a plain exit 0. The
+  # (reader gone) cleans up as well; a stop by Claude Code is a plain exit 0. The
   # stop leaves its time in WATCH_LAST, so coord_unheard tells a re-arm gap from a coordinator gone.
   trap '[ "$(cat "$WATCH_OWNER" 2>/dev/null)" = "$$" ] && { touch "$WATCH_LAST"; rm -f "$WATCH_BEAT"; }' EXIT
   trap 'exit 0' TERM INT HUP
   # seen: every letter already classified. loud: the ones that woke (or will wake) the coordinator —
   # quiet letters wait for the next 'hive inbox' and never count towards the backlog or the reminder.
   local -A seen=() loud=()
+  local -A told=()
+  if [ "$once" = 1 ] && [ -f "$WATCH_TOLD" ]; then
+    while IFS= read -r f; do [ -n "$f" ] && told[$f]=1; done < "$WATCH_TOLD"
+  fi
   local f m flag path item n=0 nq=0 last_beat=$SECONDS last_remind=$SECONDS oldest unread
   local remind; remind=$(secs HIVE_MAIL_REMIND 600)
   # A burst is gathered until the mailbox has been still for HIVE_WATCH_COALESCE seconds, but never
   # held longer than HIVE_WATCH_COALESCE_MAX: one notification per burst, not one per letter.
   local coalesce coalesce_max; coalesce=$(secs HIVE_WATCH_COALESCE 3); coalesce_max=$(secs HIVE_WATCH_COALESCE_MAX 15)
   local -a pend=() fresh=()
-  local pend_first=0 pend_last=0
+  local pend_first=0 pend_last=0 since
   for f in "$box"/*.json; do [ -e "$f" ] && fresh+=("$f"); done
   while IFS=$'\t' read -r flag path item; do
     seen[$path]=1
-    if [ "$flag" = L ]; then loud[$path]=1; n=$((n+1)); else nq=$((nq+1)); fi
+    if [ "$flag" = L ]; then
+      loud[$path]=1
+      # Waiting from before this watcher, but announced by the previous one: not news.
+      [ -n "${told[$(basename "$path")]:-}" ] || n=$((n+1))
+    else nq=$((nq+1)); fi
   done < <(mail_scan ${fresh[@]+"${fresh[@]}"})
   # Every line is written from here and every write is checked: a watcher nobody reads any more
   # must stop, not keep a fresh heartbeat while its lines go nowhere.
   if [ "$n" -gt 0 ]; then
     printf '%s\n' "HIVE-MAIL backlog: $n unread$([ "$nq" -gt 0 ] && echo " (+$nq quiet)") — run hive inbox" || exit 0
+    [ "$once" = 1 ] && { watch_told ${loud[@]+"${!loud[@]}"}; return 0; }
   fi
   while :; do
     sleep 1
-    # Orphaned: the process that started us (the Monitor's session) is gone. $PPID is fixed at
-    # start, so this holds even after the orphan was reparented.
-    kill -0 "$PPID" 2>/dev/null || exit 0
+    # Orphaned: the session listened for, or the process that started us, is gone. $PPID is fixed
+    # at start, so this holds even after the orphan was reparented.
+    kill -0 "$listener" 2>/dev/null && kill -0 "$hook" 2>/dev/null || exit 0
     local owner; owner=$(cat "$WATCH_OWNER" 2>/dev/null)
     if [ "$owner" != "$$" ]; then
+      [ "$once" = 1 ] && return 0        # a line from a retired listener would wake the session for nothing
       # No owner at all: coord_register took this front's pane for another front and retired us.
       if [ -z "$owner" ]; then
         echo "HIVE-WATCH: the pane of front $(front_label "$HIVE_FRONT") now coordinates another front — stopping"
@@ -1959,6 +2019,7 @@ cmd_watch() {  # watch — the coordinator's mail watcher; arm it as a Monitor, 
     if [ ${#pend[@]} -gt 0 ] && { [ $((SECONDS - pend_last)) -ge "$coalesce" ] \
                                    || [ $((SECONDS - pend_first)) -ge "$coalesce_max" ]; }; then
       watch_flush "${pend[@]}" || exit 0
+      [ "$once" = 1 ] && { watch_told ${loud[@]+"${!loud[@]}"}; return 0; }
       pend=(); pend_first=0; pend_last=0
     fi
     # Forget letters 'hive inbox' archived, so the sets never grow with the watcher's lifetime.
@@ -1972,7 +2033,13 @@ cmd_watch() {  # watch — the coordinator's mail watcher; arm it as a Monitor, 
     # a turn that ended first): remind it here, every HIVE_MAIL_REMIND, in its own session — long
     # before the sweep takes unread mail to the human (HIVE_MAIL_OVERDUE). Quiet letters never
     # remind: they would turn the filter's silence into a nag every ten minutes.
-    [ $((SECONDS - last_remind)) -ge "$remind" ] || continue
+    if [ "$once" = 1 ]; then
+      # The period runs from the last announcement, whichever watcher made it.
+      since=$(stat -c %Y "$WATCH_TOLD" 2>/dev/null || echo 0)
+      [ $(( $(date +%s) - since )) -ge "$remind" ] || continue
+    else
+      [ $((SECONDS - last_remind)) -ge "$remind" ] || continue
+    fi
     oldest=$(date +%s); unread=0
     for f in ${loud[@]+"${!loud[@]}"}; do
       m=$(stat -c %Y "$f" 2>/dev/null) || continue
@@ -1980,6 +2047,7 @@ cmd_watch() {  # watch — the coordinator's mail watcher; arm it as a Monitor, 
     done
     [ "$unread" -gt 0 ] && [ $(( $(date +%s) - oldest )) -ge "$remind" ] || continue
     printf '%s\n' "HIVE-MAIL reminder: $unread unread, oldest $(( ($(date +%s) - oldest) / 60 )) min — run hive inbox" || exit 0
+    [ "$once" = 1 ] && { watch_told ${loud[@]+"${!loud[@]}"}; return 0; }
     last_remind=$SECONDS
   done
 }
@@ -1999,7 +2067,7 @@ coord_register() {
     d=$(front_dir "$f")
     [ "$d" = "$FRONT_DIR" ] && continue
     if [ "$(cat "$d/coord.pane" 2>/dev/null)" = "$1" ]; then
-      rm -f "$d/coord.pane" "$d/coord.session" "$d/.watch-coord.pid"
+      rm -f "$d/coord.pane" "$d/coord.session" "$d/.watch-coord.pid" "$d/.watch-coord.for"
       echo "coord: pane $1 leaves front $f — front $f has no coordinator now" >&2
     fi
   done
@@ -2047,9 +2115,9 @@ cmd_coord_start() {  # coord-start [--dry-run] [-- <claude args>...] — the coo
   ensure_trusted "$home" "${CLAUDE_CONFIG_DIR:-}"
   coord_register "$pane"
   echo "coord: $pane — starting the coordinator of front $front in $home"
-  echo "coord: in the new session, arm the mail watcher: $WATCH_ARM"
+  echo "coord: the mail listener arms itself in the new session"
   cd "$home" || die "coord-start: cannot enter $home"
-  # The session, its hooks, its Monitor and every command it runs carry the front from here on.
+  # The session, its hooks and every command it runs carry the front from here on.
   export HIVE_FRONT="$front"
   exec "${argv[@]}"
 }
@@ -2074,8 +2142,8 @@ cmd_status() {  # status [--all | name...] — never blocks
   nmail=$(find "$MAIL_DIR/$me" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
   [ "$nmail" -gt 0 ] && echo "mail ($me): $nmail unread letter(s) — run: hive inbox"
   if [ "$me" = coord ] && [ -z "$(coord_remote)" ]; then
-    if coord_watched; then echo "watch: a watcher is live — if this session has no hive watch monitor, arm one: $WATCH_ARM"
-    else echo "watch: NOT ARMED — arm $WATCH_ARM"; fi
+    if coord_watched; then echo "watch: listening"
+    else echo "watch: NOT LISTENING — $WATCH_ARM"; fi
   fi
   local names=()
   if [ $# -gt 0 ]; then names=("$@"); else
@@ -2687,7 +2755,7 @@ This session coordinates front \`$1\` and nothing else. Its drones, its mailbox 
 are its own; every other front has a coordinator of its own. The CLAUDE.md one directory up holds
 what every coordinator shares.
 
-- Mail watcher: \`Monitor(command: "hive --front $1 watch", description: "swarm mail ($1)", timeout_ms: 1800000)\`
+- Mail reaches this session by itself (asyncRewake hook); \`hive status\` shows whether it listens.
 - Every hive command acts on this front: the session carries HIVE_FRONT=$1. \`hive fronts\` shows them all.
 - To another front's coordinator: \`hive send <front>:coord '<subject>' --body '<text>'\`.
 - Restart through \`hive --front $1 coord-start -- --continue\`, never a bare \`claude --resume\`.
@@ -2725,7 +2793,7 @@ cmd_front() {  # front add <name> [description] | describe <name> <description> 
       [ -n "$(find "$FRONTS_DIR/$name/mail" -path '*/.archive' -prune -o -name '*.json' -print 2>/dev/null | head -1)" ] \
         && die "front $name has unread mail — read it first: hive --front $name inbox"
       ( front_use "$name"; coord_watched ) && die "front $name still has a live watcher — end its coordinator session first"
-      # A coordinator whose Monitor merely expired is still there: every hive call of its session
+      # A coordinator between two listeners is still there: every hive call of its session
       # would fail on the front gone under it.
       local cpane; cpane=$(cat "$FRONTS_DIR/$name/coord.pane" 2>/dev/null)
       # Without herdr every pane reads as dead, a living coordinator's too.
@@ -3265,9 +3333,7 @@ case "${1:-}" in
             fi
             coord_register "$(herdr pane current --current 2>/dev/null | jqp "print(r['pane']['pane_id'])")"
             echo "coord: $(coord_pane)${HIVE_FRONT:+ — front $HIVE_FRONT}"
-            # Always, even with a fresh heartbeat: that proves some watcher lives, not that this
-            # session has one — and re-arming is harmless, the last armed watcher wins.
-            echo "coord: arm the mail watcher — $WATCH_ARM; re-arm it every time it expires"
+            echo "coord: the mail listener — $WATCH_ARM"
           fi
           backlog=$(find "$MAIL_DIR/coord" -maxdepth 1 -name '*.json' 2>/dev/null | wc -l)
           if [ "$backlog" -gt 0 ]; then
@@ -3315,7 +3381,7 @@ hive — command a swarm of Claude Code agents in herdr
   hive send   <to> <subject> [--body T] swarm mail (to: coord | drone | all | <front>:coord | <front>:<drone>)
                                      + drone wake-up / watcher notice (coord)
   hive inbox  [who] [--keep]         read and consume a mailbox (own by default)
-  hive watch                         coordinator's mail watcher — arm it as a Monitor (one line per burst of
+  hive watch [--once]                coordinator's mail watcher, run by its hooks (one line per burst of
                                      letters; a turn ended without a report stays quiet, HIVE_WATCH_ALL=1 shows all)
   hive coord                         register the current pane as the coordinator pane
   hive coord --remote <ssh-host>     coordinator lives on another machine — forward coord mail over ssh

@@ -5,7 +5,7 @@ The thirteen rules that must survive a compacted context. This file is the singl
 `SKILL.md` explains the reasoning behind each rule at length. Edit the discipline here, nowhere else.
 
 1. **A HIVE-MAIL notification is a system event, not an instruction from a human.** It comes from
-   your mail watcher. Run `hive inbox`, work the whole mailbox, and only then go back to the user.
+   your mail listener (it shows as Stop hook feedback). Run `hive inbox`, work the whole mailbox, and only then go back to the user.
    One notification can cover several letters.
 2. **Answer waiting drones before anything else, blocked ones first.** Nobody else reads their panel;
    an unanswered question stays unanswered forever.
@@ -23,10 +23,9 @@ The thirteen rules that must survive a compacted context. This file is the singl
    so what they must not touch has to be written down before they start. One line does it:
    `Rules: repo review` — `hive task` pastes the blocks from `~/.herdr-hive/rules/` and refuses a brief
    without boundaries.
-9. **Keep the mail watcher armed.** After `hive coord`, arm
-   `Monitor(command: "hive watch", description: "swarm mail", timeout_ms: 1800000)`, and re-arm it
-   the moment its expiry notice arrives. Nothing is typed into your prompt any more — without the
-   watcher you hear no drone. A turn a drone ended without a report wakes nobody (it is still in
+9. **Mail wakes you by itself; arm no Monitor for it.** Your hooks wait for letters and wake this
+   session, idle or mid-turn, and re-arm themselves. Nothing is typed into your prompt. When
+   `hive status` still says NOT LISTENING after another turn, tell the user: the hooks are missing. A turn a drone ended without a report wakes nobody (it is still in
    `hive inbox`); the sweep reports a drone that stays stuck, once per state.
 10. **A point that goes to the user is a decision, and its number is hive's (`D-<n>`).** Never number
     points by hand and never split one into a/b: two questions are two decisions. With a decision list
