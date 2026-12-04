@@ -33,7 +33,12 @@ CU_SYNC_RETRY="$CU_DIR/sync.retry"
 CU_DECISION_INFO="$CU_DIR/decision-info.state"
 # The start writes of a brief let through while ClickUp was down, one file each; clickup-sync replays them.
 CU_STARTS="$CU_DIR/starts"
-CU_COMMENT_MAX=8000                  # ClickUp takes 40000 characters; a report comment stays readable
+CU_TLDR_MAX=600                      # a report comment carries at most this much of the report: the rest is at its path
+# The sections a task's description is written in ('hive ct new' refuses a task without one).
+CU_DESC_TEMPLATE='## Problem
+## Findings
+## Next step
+## Report'
 CU_REGISTRY_TTL=600                  # 'ct find' refreshes a cache older than this, clickup-sync one not fully refreshed for this long
 CU_REGISTRY_STALE=3600               # 'hive task' refreshes the whole cache, not only its changed tasks, once its last full refresh is older
 CU_REGISTRY_OVERLAP=120              # the changed tasks are those updated since the last refresh began, less this (clock skew)
@@ -789,10 +794,10 @@ cu_start_publish() {
 
 # cu_start_apply <file> [task-json] — the start writes of a queued brief: the brief's modules the task
 # lacks are added to it, an early status moves to status_start, the task gets a start comment (marked
-# hive-start:<drone>:<time>: a replay never doubles it) naming every settled collision, and each task
-# collided with a comment of its own (marked hive-collision:<drone>:<task>). The task is read from
-# ClickUp unless given. 0 done, 2 when ClickUp failed on a write (worth a retry), 1 when the task
-# cannot be read and 4 when the record is unreadable (nothing to retry).
+# hive-start:<drone>:<time>: a replay never doubles it) counting the settled collisions on one line,
+# and each task collided with a comment of its own (marked hive-collision:<drone>:<task>). The task
+# is read from ClickUp unless given. 0 done, 2 when ClickUp failed on a write (worth a retry), 1 when
+# the task cannot be read and 4 when the record is unreadable (nothing to retry).
 cu_start_apply() {
   local drone front id title mods impact at settled json=${2:-} st m add="" cid reason shared marker notes rc=0
   IFS=$'\037' read -r drone front id title mods impact at \
@@ -815,7 +820,9 @@ cu_start_apply() {
       || { [ "$?" = 2 ] && rc=2; cu_say "could not move $id to '$(cu_statuses start | head -1)'"; }
   fi
   marker="hive-start:$drone:$at"
-  notes=$(awk -F'\t' '$1 != "" { gsub(",", ", ", $3); printf "\ncollision checked with %s (modules %s): %s", $1, $3, $2 }' <<<"$settled")
+  # One line however many collisions were settled: the brief keeps each one's reason.
+  notes=$(awk -F'\t' '$1 != "" { n++; k = split($3, m, ","); for (i = 1; i <= k; i++) if (!(m[i] in seen)) { seen[m[i]]; mods = mods (mods == "" ? "" : ", ") m[i] } }
+                      END { if (n) printf "\ncollisions checked: %d task%s (modules %s)", n, (n == 1 ? "" : "s"), mods }' <<<"$settled")
   cu_spent && return 2   # the budget is gone: clickup-sync makes the rest, a replay doubles nothing
   cu_comment_once "$id" "🤖 drone $drone (front $front) start: $title; modules: ${mods//,/, }; impact: ${impact:-none}$notes"$'\n'"$marker" "$marker" \
     || { [ "$?" = 2 ] && rc=2; cu_spent || cu_say "could not comment on $id"; }
@@ -851,8 +858,20 @@ ct_find() {  # find <words> [--module M] [--area A] [--front F] [--closed]
   cu_print_header; printf '%s\n' "$rows" | cu_print_rows
 }
 
-ct_new() {  # new --area A --module M[,M] --name N [--type T] [--parent ID] [--desc FILE] [--status S] [--not-dup ID,...]
-  local area="" mods="" type="" name="" parent="" desc="" status="" notdup="" front dups list body json id tags epic
+# cu_desc <file> <text> — the description given with --desc FILE or --desc-text TEXT, on stdout. Fails
+# (call it as $(cu_desc …) || exit 1) when both or neither are given or it is blank, naming the sections
+# a description is written in: a task nobody can read without its comments is no task.
+cu_desc() {
+  local d
+  [ -z "$1" ] || [ -z "$2" ] || cu_die "--desc and --desc-text: give one of them"
+  if [ -n "$1" ]; then d=$(cat -- "$1") || cu_die "cannot read $1"; else d=$2; fi
+  [[ "$d" =~ [^[:space:]] ]] \
+    || cu_die "a task needs a description (--desc FILE or --desc-text TEXT), in these sections:"$'\n'"$CU_DESC_TEMPLATE"
+  printf '%s\n' "$d"
+}
+
+ct_new() {  # new --area A --module M[,M] --name N --desc FILE|--desc-text T [--type T] [--parent ID] [--status S] [--not-dup ID,...]
+  local area="" mods="" type="" name="" parent="" descf="" desct="" desc status="" notdup="" front dups list body json id tags epic
   while [ $# -gt 0 ]; do
     case "$1" in
       --area) area=$(cu_tag area "${2:?--area needs a value}") || exit 1; shift 2 ;;
@@ -860,15 +879,16 @@ ct_new() {  # new --area A --module M[,M] --name N [--type T] [--parent ID] [--d
       --type) type=$(cu_tag type "${2:?--type needs a value}") || exit 1; shift 2 ;;
       --name) name=${2:?--name needs a value}; shift 2 ;;
       --parent) parent=${2:?--parent needs a value}; shift 2 ;;
-      --desc) desc=${2:?--desc needs a file}; shift 2 ;;
+      --desc) descf=${2:?--desc needs a file}; shift 2 ;;
+      --desc-text) desct=${2?--desc-text needs a text}; shift 2 ;;
       --status) status=$(cu_norm_status "${2:?--status needs a value}"); shift 2 ;;
       --not-dup) notdup=${2:?--not-dup needs task ids}; shift 2 ;;
       *) cu_die "ct new: unknown argument '$1'" ;;
     esac
   done
   [ -n "$area" ] && [ -n "$mods" ] && [ -n "$name" ] \
-    || cu_die "usage: hive ct new --area A --module M[,M] --name \"...\" [--type T] [--parent ID] [--desc FILE] [--status S] [--not-dup ID,...]"
-  [ -z "$desc" ] || [ -r "$desc" ] || cu_die "cannot read $desc"
+    || cu_die "usage: hive ct new --area A --module M[,M] --name \"...\" --desc FILE|--desc-text TEXT [--type T] [--parent ID] [--status S] [--not-dup ID,...]"
+  desc=$(cu_desc "$descf" "$desct") || exit 1
   front=$(cu_front_tag "$(front_label "${HIVE_FRONT:-}")") || exit 1
   cu_need
   cu_registry_refresh || cu_die "cannot search for duplicates — not creating"
@@ -887,9 +907,9 @@ ct_new() {  # new --area A --module M[,M] --name N [--type T] [--parent ID] [--d
   if [ -n "$status" ]; then cu_status_valid "$list" "$status" || exit 1; fi
   tags=$(printf '%s\n' "$front" "$area" $(cu_tag_list module "$mods") ${type:+"$type"})
   while IFS= read -r id; do cu_ensure_tag "$id" || cu_die "cannot create the tag '$id' in the space"; done <<<"$tags"
-  body=$(jq -nc --arg n "$name" --arg t "$tags" --arg p "$parent" --arg s "$status" --rawfile d "${desc:-/dev/null}" \
-           '{name: $n, tags: ($t | split("\n") | map(select(. != "")))} + (if $p != "" then {parent: $p} else {} end)
-            + (if $s != "" then {status: $s} else {} end) + (if $d != "" then {markdown_content: $d} else {} end)')
+  body=$(jq -nc --arg n "$name" --arg t "$tags" --arg p "$parent" --arg s "$status" --arg d "$desc" \
+           '{name: $n, tags: ($t | split("\n") | map(select(. != ""))), markdown_content: $d}
+            + (if $p != "" then {parent: $p} else {} end) + (if $s != "" then {status: $s} else {} end)')
   json=$(cu_api POST "/list/$list/task" "$body") || cu_die "task not created"
   id=$(jq -r .id <<<"$json")
   [ -z "$notdup" ] || cu_comment "$id" "🤖 checked before creating, not duplicates of this task: ${notdup//,/, }" || cu_say "could not record --not-dup on $id"
@@ -938,13 +958,15 @@ cu_module_changes() {
   printf '%s--\n%s' "$add" "$del"
 }
 
-ct_set() {  # set <id> [--status S] [--comment TEXT|@FILE] [--area A] [--module +M,-M] [--type T|none] [--parent ID] [--front F]
-  local id=${1:?usage: hive ct set <id> [--status S] [--comment TEXT|@FILE] [--area A] [--module +M,-M] [--type T|none] [--parent ID] [--front F]}; shift
-  local status="" comment="" area="" modch="" type="" settype=0 parent="" front="" json
+ct_set() {  # set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text T] [--area A] [--module +M,-M] [--type T|none] [--parent ID] [--front F]
+  local id=${1:?usage: hive ct set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text TEXT] [--area A] [--module +M,-M] [--type T|none] [--parent ID] [--front F]}; shift
+  local status="" comment="" area="" modch="" type="" settype=0 parent="" front="" json descf="" desct="" setdesc=0 desc=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --status) status=${2:?--status needs a value}; shift 2 ;;
       --comment) comment=${2:?--comment needs a text}; shift 2 ;;
+      --desc) setdesc=1; descf=${2:?--desc needs a file}; shift 2 ;;
+      --desc-text) setdesc=1; desct=${2?--desc-text needs a text}; shift 2 ;;
       --area) area=$(cu_tag area "${2:?--area needs a value}") || exit 1; shift 2 ;;
       --module) modch=$(cu_module_changes "${2:?--module needs a value}") || exit 1; shift 2 ;;
       --type) settype=1; [ "${2:?--type needs a value}" = none ] || { type=$(cu_tag type "$2") || exit 1; }; shift 2 ;;
@@ -953,7 +975,8 @@ ct_set() {  # set <id> [--status S] [--comment TEXT|@FILE] [--area A] [--module 
       *) cu_die "ct set: unknown argument '$1'" ;;
     esac
   done
-  [ -n "$status$comment$area$modch$parent$front" ] || [ "$settype" = 1 ] || cu_die "ct set: nothing to change"
+  [ -n "$status$comment$area$modch$parent$front" ] || [ "$settype" = 1 ] || [ "$setdesc" = 1 ] || cu_die "ct set: nothing to change"
+  [ "$setdesc" = 0 ] || desc=$(cu_desc "$descf" "$desct") || exit 1
   if [ "${comment:0:1}" = @ ]; then comment=$(cat -- "${comment:1}") || cu_die "cannot read ${comment:1}"; fi
   cu_need
   json=$(cu_task "$id") || exit 1
@@ -963,6 +986,9 @@ ct_set() {  # set <id> [--status S] [--comment TEXT|@FILE] [--area A] [--module 
   if [ "$settype" = 1 ]; then cu_tags_set "$json" type "$type" || cu_die "type not set"; echo "set: $id type ${type:-none}"; fi
   if [ -n "$modch" ]; then
     cu_tags_change "$json" "${modch%%--*}" "${modch#*--}" || cu_die "modules not changed"; echo "set: $id modules"
+  fi
+  if [ "$setdesc" = 1 ]; then
+    cu_api PUT "/task/$id" "$(jq -nc --arg d "$desc" '{markdown_content: $d}')" >/dev/null || cu_die "description not set"; echo "set: $id description"
   fi
   if [ -n "$status" ]; then cu_set_status "$json" "$status" || cu_die "status not set"; echo "set: $id status $(cu_norm_status "$status")"; fi
   if [ -n "$comment" ]; then cu_comment_once "$id" "$comment" || cu_die "comment not added"; echo "set: $id comment"; fi
@@ -1548,15 +1574,19 @@ ct_main() {
     sync)  ct_sync  "$@" ;;
     ack)   ct_ack   "$@" ;;
     decision) ct_decision "$@" ;;
-    *) cat <<'EOF'
+    *) local tpl=${CU_DESC_TEMPLATE//$'\n'/ \/ }
+       cat <<EOF
 hive ct — the swarm's ClickUp tasks (configured in ~/.herdr-hive/clickup/config and taxonomy.tsv).
 Every task has one front, one area and at least one module.
   hive ct find <words> [--module M] [--area A] [--front F] [--closed]   candidates by name
-  hive ct new --area A --module M[,M] --name "..." [--type T] [--parent ID] [--desc FILE] [--status S]
-              [--not-dup ID,...]      create in the caller's front; refuses while similar tasks exist
+  hive ct new --area A --module M[,M] --name "..." --desc FILE|--desc-text TEXT [--type T] [--parent ID]
+              [--status S] [--not-dup ID,...]   create in the caller's front; refuses while similar
+                                      tasks exist and without a description, written in sections:
+                                      $tpl
   hive ct show <id>                   status, tags, parent, subtasks, PRs, description, latest comments
-  hive ct set <id> [--status S] [--comment TEXT|@FILE] [--area A] [--module +M,-M] [--type T|none]
-              [--parent ID] [--front F]   --front hands the task to another front
+  hive ct set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text TEXT] [--area A]
+              [--module +M,-M] [--type T|none] [--parent ID] [--front F]   --desc replaces the
+                                      description; --front hands the task to another front
   hive ct check --module M[,M] [--impact M[,M]] [--task ID]   collisions with tasks in progress
   hive ct apply <file.tsv> [--yes]    bulk changes (id, front, area, modules, parent, current status,
                                       new status, comment); a dry run unless --yes

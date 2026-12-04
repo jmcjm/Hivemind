@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # clickup-sync.sh — applies the '## ClickUp' section of every drone report to its ClickUp task, so
 # drones never write to ClickUp themselves:
-#   - one comment carrying the report: the drone's STATUS, the proposed status, its comment, PRs,
-#     branch and the '## Result' section (cut to CU_COMMENT_MAX characters, pointing at the report);
+#   - one short comment: the drone's STATUS, the proposed status, a TL;DR (the section's comment, or
+#     without one the '## Result' section; never both, cut to CU_TLDR_MAX characters), PRs, branch and
+#     the report's path;
 #   - the status: 'done'/'complete' mean status_done; with status_unverified set, status_done needs a
 #     '## Prod' section (what was checked in production) or lands on status_unverified instead — a task
 #     tagged verify_exempt (e.g. an analysis) is done once delivered; a closed task is never reopened.
@@ -68,21 +69,37 @@ Then: hive ct ack $drone --manual \"<what you did>\"" && return 1
   return 5
 }
 
-# report_comment <shown status> <note> — the comment carrying the report, at most CU_COMMENT_MAX characters.
-report_comment() {
-  local head tail result pr room
-  head="🤖 [drone $drone, front $front] STATUS: ${rstatus:-?} → $1"
-  [ -z "$comment" ] || head+=$'\n'"$comment"
-  while IFS= read -r pr; do [ -z "$pr" ] || head+=$'\n'"PR: $pr"; done <<<"$prs"
-  [ -z "$branch" ] || head+=$'\n'"branch: $branch"
-  [ -z "$2" ] || head+=$'\n'"⚠ $2"
-  tail=$'\n\n'"report: $report"$'\n'"$marker"
-  result=$(section Result)
-  room=$(( CU_COMMENT_MAX - ${#head} - ${#tail} - 20 ))
-  if [ "${#result}" -gt "$room" ]; then
-    result="${result:0:$(( room - 60 ))}"$'\n'"… (cut — the whole report is at the path below)"
+# tldr <text> — the text without its leading blank lines, at most CU_TLDR_MAX characters: a longer one
+# is cut at the end of a paragraph, else of a sentence (when that keeps enough of it), else of a word,
+# and ends with ' …'.
+tldr() {
+  local t cut p max=$CU_TLDR_MAX
+  t=$(sed '/[^[:space:]]/,$!d' <<<"$1")
+  if [ "${#t}" -le "$max" ]; then printf '%s\n' "$t"; return; fi
+  cut=${t:0:max}
+  p=${cut%$'\n\n'*}
+  if [ "$p" = "$cut" ] || [ "${#p}" -lt $(( max / 2 )) ]; then
+    p=${cut%[.!?][[:space:]]*}
+    if [ "$p" != "$cut" ] && [ "${#p}" -ge $(( max / 3 )) ]; then
+      p=${cut:0:${#p}+1}
+    else
+      p=${cut%[[:space:]]*}
+    fi
   fi
-  printf '%s\n\n## Result\n%s%s\n' "$head" "$result" "$tail"
+  printf '%s …\n' "${p%"${p##*[![:space:]]}"}"
+}
+
+# report_comment <shown status> <note> — the comment a report leaves on its task: a TL;DR, not the
+# report. The drone's comment from the ClickUp section is the TL;DR; without one, the Result section.
+report_comment() {
+  local text tl pr
+  text="🤖 [drone $drone, front $front] STATUS: ${rstatus:-?} → $1"
+  if [ -n "$comment" ]; then tl=$(tldr "$comment"); else tl=$(tldr "$(section Result)"); fi
+  [ -z "$tl" ] || text+=$'\n'"$tl"
+  while IFS= read -r pr; do [ -z "$pr" ] || text+=$'\n'"PR: $pr"; done <<<"$prs"
+  [ -z "$branch" ] || text+=$'\n'"branch: $branch"
+  [ -z "$2" ] || text+=$'\n'"⚠ $2"
+  printf '%s\n\nreport: %s\n%s\n' "$text" "$report" "$marker"
 }
 
 # sync_report — 0 applied, 1 refused with a letter, 2 ClickUp unavailable, 5 the letter failed,

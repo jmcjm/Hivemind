@@ -177,12 +177,14 @@ has "saying which key" "has no 'space'" "$ERR"
 eq "and leaves no staged brief" no "$([ -e "$HIVE_DIR/drones/d0c/.brief.staged" ] && echo yes || echo no)"
 cp "$T/config.good" "$CU/config"; rm -f "$FAKE_PANES/p0c.status"
 
+DESC=$'## Problem\nRefunds round wrong.\n## Findings\nnone yet'
+
 # =============================================================================
 section "taxonomy: only known tags"
-run "$HIVE" ct new --area billing --module apii --name "Something new"
+run "$HIVE" ct new --area billing --module apii --name "Something new" --desc-text "$DESC"
 eq "a typo in a module is refused" 1 "$RC"
 has "with the known modules" "known: api web db infra" "$ERR"
-run "$HIVE" ct new --area bliling --module api --name "Something new"
+run "$HIVE" ct new --area bliling --module api --name "Something new" --desc-text "$DESC"
 has "a typo in an area too" "'bliling' is no area of the taxonomy" "$ERR"
 run "$HIVE" ct find refunds --front nosuch
 eq "and an unknown front" 1 "$RC"
@@ -215,24 +217,45 @@ rm -f "$FAKE_CU/down"
 
 # =============================================================================
 section "ct new"
-run "$HIVE" ct new --area billing --module api --name "Refunds: partial refund flow for vouchers"
+w=$(writes)
+run "$HIVE" ct new --area billing --module api --name "Ledger export"
+eq "a task without a description is refused" 1 "$RC"
+has "naming both ways to give one" "--desc FILE or --desc-text TEXT" "$ERR"
+has "and the sections it is written in" $'## Problem\n## Findings\n## Next step\n## Report' "$ERR"
+printf ' \n\t\n' > "$T/blank.md"
+run "$HIVE" ct new --area billing --module api --name "Ledger export" --desc "$T/blank.md"
+eq "a blank description file too" 1 "$RC"
+run "$HIVE" ct new --area billing --module api --name "Ledger export" --desc-text $'  \n '
+eq "and a blank text" 1 "$RC"
+printf '%s\n' "$DESC" > "$T/desc.md"
+run "$HIVE" ct new --area billing --module api --name "Ledger export" --desc "$T/desc.md" --desc-text "$DESC"
+has "--desc and --desc-text together are refused" "give one of them" "$ERR"
+run "$HIVE" ct new --area billing --module api --name "Ledger export" --desc "$T/nosuch.md"
+has "an unreadable file too" "cannot read $T/nosuch.md" "$ERR"
+eq "none of them wrote anything" "$w" "$(writes)"
+run "$HIVE" ct new --area billing --module api --name "Ledger export: monthly CSV" --desc "$T/desc.md"
+eq "with a description from a file the task is created" 0 "$RC"
+NEWD=$(sed -n 's/^new: \([^ ]*\).*/\1/p' <<<"$OUT")
+eq "carrying it" "$DESC" "$(task_field "$NEWD" .markdown_description)"
+rm -f "$FAKE_CU/tasks/$NEWD.json"
+run "$HIVE" ct new --area billing --module api --name "Refunds: partial refund flow for vouchers" --desc-text "$DESC"
 eq "a look-alike in the same area is refused" 1 "$RC"
 has "and listed" "tref001" "$ERR"
-run "$HIVE" ct new --area other --module db --name "Invoices archive table cleanup"
+run "$HIVE" ct new --area other --module db --name "Invoices archive table cleanup" --desc-text "$DESC"
 has "a look-alike sharing a module (another area) too" "tinv002" "$ERR"
 w=$(writes)
-run "$HIVE" ct new --area billing --module api,db --name "Refunds: partial refund flow for vouchers" --not-dup tref001,told001
+run "$HIVE" ct new --area billing --module api,db --name "Refunds: partial refund flow for vouchers" --desc-text "$DESC" --not-dup tref001,told001
 eq "--not-dup creates it" 0 "$RC"
 NEW=$(sed -n 's/^new: \([^ ]*\).*/\1/p' <<<"$OUT")
 eq "with the caller's front, the area and the modules" "area-billing,front-default,mod-api,mod-db" "$(tags_of "$NEW")"
 has "the checked ids go into a comment" "not duplicates of this task: tref001, told001" "$(comments_of "$NEW")"
 has "the area's epic is suggested" "hive ct set $NEW --parent epbill1" "$OUT"
-run env HIVE_FRONT=web "$HIVE" ct new --area search --module web --name "Search: typo tolerance" --type analysis --status ready
+run env HIVE_FRONT=web "$HIVE" ct new --area search --module web --name "Search: typo tolerance" --desc-text "$DESC" --type analysis --status ready
 NEWW=$(sed -n 's/^new: \([^ ]*\).*/\1/p' <<<"$OUT")
 eq "a coordinator of front web creates in front web, with a type and a status" "area-search,front-web,mod-web,type-analysis ready" "$(tags_of "$NEWW") $(task_field "$NEWW" .status.status)"
 has "missing tags are created in the space" "front-web" "$(jq -r '.[].name' "$FAKE_CU/space-tags.json")"
 eq "coloured by kind" "#fb8c00" "$(jq -r '.[] | select(.name == "area-search") | .tag_bg' "$FAKE_CU/space-tags.json")"
-run "$HIVE" ct new --area billing --module api --name "Totally new thing" --status nosuch
+run "$HIVE" ct new --area billing --module api --name "Totally new thing" --desc-text "$DESC" --status nosuch
 eq "a status the list does not have is refused" 1 "$RC"
 rm -f "$FAKE_CU/tasks/$NEWW.json"   # out of the way of the collisions below
 
@@ -294,6 +317,18 @@ hasnt "leaving one front" "front-default" "$(tags_of tset001)"
 has "with a comment saying so" "handed over from front-default to front-web" "$(comments_of tset001)"
 run "$HIVE" ct set tset001 --module +nosuch
 eq "a typo in --module changes nothing" "1 area-other,front-web,mod-db" "$RC $(tags_of tset001)"
+printf '## Problem\nRewritten.\n' > "$T/desc2.md"
+run "$HIVE" ct set tset001 --desc "$T/desc2.md"
+eq "--desc replaces the description" "0 ## Problem
+Rewritten." "$RC $(task_field tset001 .markdown_description)"
+has "and says so" "set: tset001 description" "$OUT"
+run "$HIVE" ct set tset001 --desc-text "## Problem"$'\n'"From the command line."
+eq "--desc-text too" "## Problem
+From the command line." "$(task_field tset001 .markdown_description)"
+w=$(writes)
+run "$HIVE" ct set tset001 --desc-text " " --status ready
+eq "a blank description changes nothing, nor the rest" "1 $w" "$RC $(writes)"
+has "with the sections it is written in" "## Next step" "$ERR"
 rm -f "$FAKE_CU/tasks/tset001.json"
 
 # =============================================================================
@@ -471,7 +506,8 @@ run "$HIVE" task d1 "$T/b1"
 eq "settled collisions pass (aliases from the config work)" 0 "$RC"
 eq "the task goes from an early status to status_start" "in progress" "$(task_field tref001 .status.status)"
 has "with a start comment" "drone d1 (front default) start: Fix refunds; modules: api; impact: none" "$(comments_of tref001)"
-has "the start comment names each settled collision" "collision checked with tinv001 (modules api): other files, no shared table" "$(comments_of tref001)"
+has "the start comment counts the settled collisions on one line" "collisions checked: 2 tasks (modules api)" "$(comments_of tref001)"
+hasnt "leaving their reasons to the brief" "other files, no shared table" "$(comments_of tref001)"
 eq "and the task gets no comment per collision" "1 0" "$(ncomments tref001) $(comments_of tref001 | grep -c '^🤖 collision checked')"
 has "the other task gets one" "on tref001 works in modules api of tsrch01 as well: ranking code only" "$(comments_of tsrch01)"
 n=$(ncomments tsrch01); brief "$T/b1x" "# Fix refunds again" "ClickUp: tref001" "Modules: api" "Impact: none" \
@@ -832,7 +868,7 @@ touch -d '-2 minutes' "$CU"/starts/.start.*
 sync_now
 eq "an old one clickup-sync takes up and makes" "0 0" "$(nstarts) $(find "$CU/starts" -name '.*' | wc -l)"
 eq "without doubling the start comment made before the kill" 1 "$(comments_of tcu000 | grep -c 'hive-start:kk:')"
-eq "and with the collision, in the start comment and on the other task" "1 1" "$(comments_of tcu000 | grep -c 'collision checked with tcu008') $(comments_of tcu008 | grep -c 'drone kk (front default) on tcu000')"
+eq "and with the collision, in the start comment and on the other task" "1 1" "$(comments_of tcu000 | grep -c 'collisions checked: 1 task (modules') $(comments_of tcu008 | grep -c 'drone kk (front default) on tcu000')"
 has "saying so" "taken up: its 'hive task' died" "$(cat "$CU/sync.log")"
 rm -f "$FAKE_PANES/pkk.status"
 mkdir -p "$T/badjq"
@@ -884,7 +920,9 @@ eq "the status is applied" "in review" "$(task_field tinv001 .status.status)"
 has "one comment with the header" "🤖 [drone s1, front default] STATUS: DONE → in review" "$C"
 has "the PRs" "PR: https://example.com/pr/2" "$C"
 has "the branch" "branch: tinv001-rounding" "$C"
-has "the Result section" "Rounding fixed." "$C"
+has "the section's comment as the TL;DR" "rounding fixed, PR open" "$C"
+hasnt "and not the Result besides" "Rounding fixed." "$C"
+has "the report's path" "report: $HIVE_DIR/drones/s1/report.md" "$C"
 has "and the marker" "hive-report:s1:" "$C"
 has "a line in the log" "applied default/s1 tinv001" "$(cat "$CU/sync.log")"
 has "the outcome for drone-ping" "tinv001 → in review ✓" "$(cat "$HIVE_DIR/drones/s1/.clickup-sync")"
@@ -940,14 +978,20 @@ has "a task that does not exist: a letter" "task zzgone1 does not exist" "$(subj
 report s1 "STATUS: DONE" "## Result" "x" "## ClickUp" "task: thold01" "status: done" "applied: no"
 n=$(nrequests); sync_now
 eq "a report in the old format is recorded without a call" "$n" "$(nrequests)"
-long=$(head -c 30000 /dev/zero | tr '\0' 'x')
-report s1 "STATUS: DONE" "## Result" "$long" "## ClickUp" "task: thold01" "comment: long one"
+para=$(printf 'Sentence %d of the first paragraph. ' $(seq 12)); para=${para% }
+report s1 "STATUS: DONE" "## Result" "" "$para" "" "$(printf 'Detail %d goes on. ' $(seq 2000))" "## ClickUp" "task: thold01"
 sync_now
-L=$(comments_of thold01 | head -c 100000)
-c=$(jq -r '.[0].comment_text | length' "$FAKE_CU/comments/thold01.json")
-eq "a long Result is cut to the limit" yes "$([ "$c" -le 8000 ] && echo yes || echo "no ($c)")"
-has "pointing at the report" "the whole report is at the path below" "$L"
-has "and still marked" "hive-report:s1:" "$(jq -r '.[0].comment_text' "$FAKE_CU/comments/thold01.json")"
+L=$(jq -r '.[0].comment_text' "$FAKE_CU/comments/thold01.json")
+has "without a comment, the Result is the TL;DR, cut at the end of a paragraph" $'→ on hold\n'"$para …"$'\n\nreport: ' "$L"
+hasnt "leaving the rest to the report" "Detail 1 goes on" "$L"
+has "pointing at it" "report: $HIVE_DIR/drones/s1/report.md" "$L"
+has "and still marked" "hive-report:s1:" "$L"
+report s1 "STATUS: DONE" "## Result" "Not this." "## ClickUp" "task: thold01" "comment: $(printf 'Step %d is done. ' $(seq 100))"
+sync_now
+L=$(jq -r '.[0].comment_text' "$FAKE_CU/comments/thold01.json")
+like "a long comment is cut too, at the end of a sentence" $'→ on hold\nStep 1 is done\\..* is done\\. …\n' "$L"
+eq "to the limit" yes "$(t=$(sed -n 2p <<<"$L"); [ "${#t}" -le 602 ] && echo yes || echo "no (${#t})")"
+hasnt "never with the Result besides" "Not this." "$L"
 touch "$FAKE_CU/down"
 report s1 "STATUS: DONE" "## Result" "x" "## ClickUp" "task: thold01" "comment: while down"
 sync_now; sync_now
