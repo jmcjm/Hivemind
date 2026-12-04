@@ -22,6 +22,10 @@ setup() {
   # The watcher prints what each one-second pass found, without waiting for a burst to settle:
   # the tests below read one letter at a time. Coalescing has its own test.
   export HIVE_WATCH_COALESCE=0
+  # The sweep warns about a full disk; the machine running the tests may well have one.
+  export HIVE_DISK_WARN_PCT=100
+  unset HIVE_CLEAN_TIMER HIVE_CLEAN_REPORT_DAYS HIVE_CLEAN_TMP_DAYS HIVE_DISK_PATH HIVE_DISK_WARN_EVERY
+  export HIVE_CLEAN_WORKTREES="$T/worktrees"
   mkdir -p "$HIVE_DIR"
   : > "$FAKE_HERDR_LOG"
   echo "w1:p1" > "$HIVE_DIR/coord.pane"
@@ -1701,6 +1705,171 @@ t_rename_leaves_a_workspace_the_drone_does_not_own() {
   assert_contains "$FAKE_HERDR_LOG" "agent rename w7:p1 older"
   HIVE_DRONE_LAYOUT="tab workspace" spawn_home odd > "$T/bad" 2>&1 && fail "a layout with a space was accepted"
   assert_contains "$T/bad" "tab or workspace"
+}
+
+# --- hive clean (retention) -------------------------------------------------
+
+# clean_swarm — drone 'live' (alive) and 'corpse' (dead pane w7:p2), each with a work directory.
+clean_swarm() {
+  fake_drone default live w7:p1
+  fake_drone default corpse w7:p2
+  echo "STATUS: DONE" > "$HIVE_DIR/drones/corpse/report.md"
+  : > "$HIVE_DIR/drones/corpse/.killed"
+  mkdir -p "$HIVE_DIR/drones/corpse/work/bin" "$HIVE_DIR/drones/live/work"
+  echo big > "$HIVE_DIR/drones/corpse/work/bin/x.dll"
+  echo evidence > "$HIVE_DIR/drones/corpse/shot.png"
+  echo mine > "$HIVE_DIR/drones/live/work/file"
+}
+
+clean() { FAKE_DEAD_PANES="w7:p2" "$HIVE" clean "$@"; }
+
+t_clean_dead_drone_keeps_only_its_report() {
+  clean_swarm
+  clean > "$T/out" 2>&1 || fail "clean failed: $(cat "$T/out")"
+  local d="$HIVE_DIR/drones/corpse"
+  [ ! -e "$d/work" ] && [ ! -e "$d/shot.png" ] || fail "the dead drone kept its work: $(ls -A "$d")"
+  [ -f "$d/report.md" ] && [ -f "$d/brief.md" ] && [ -f "$d/meta.json" ] && [ -f "$d/.killed" ] \
+    || fail "the dead drone lost its report, brief, meta or marker: $(ls -A "$d")"
+  [ -f "$HIVE_DIR/drones/live/work/file" ] || fail "clean touched a living drone"
+  assert_contains "$T/out" "dead drone corpse: not a report"
+}
+
+t_clean_old_report_removes_the_dead_drone() {
+  clean_swarm
+  touch -d '-40 days' "$HIVE_DIR/drones/corpse"/{report,brief}.md "$HIVE_DIR/drones/corpse/meta.json"
+  touch -d '-40 days' "$HIVE_DIR/drones/live/brief.md"
+  clean > "$T/out" 2>&1 || fail "clean failed: $(cat "$T/out")"
+  [ ! -e "$HIVE_DIR/drones/corpse" ] || fail "a dead drone with a 40-day-old report stayed"
+  [ -f "$HIVE_DIR/drones/live/brief.md" ] || fail "an old living drone was removed"
+  # A younger report keeps the directory.
+  fake_drone default young w7:p3
+  echo ok > "$HIVE_DIR/drones/young/report.md"; touch -d '-20 days' "$HIVE_DIR/drones/young/report.md"
+  FAKE_DEAD_PANES="w7:p3" "$HIVE" clean > /dev/null 2>&1
+  [ -f "$HIVE_DIR/drones/young/report.md" ] || fail "a 20-day-old report was removed"
+  HIVE_CLEAN_REPORT_DAYS=10 FAKE_DEAD_PANES="w7:p3" "$HIVE" clean > /dev/null 2>&1
+  [ ! -e "$HIVE_DIR/drones/young" ] || fail "HIVE_CLEAN_REPORT_DAYS=10 kept a 20-day-old report"
+}
+
+t_clean_dry_run_removes_nothing() {
+  clean_swarm
+  touch -d '-40 days' "$HIVE_DIR/drones/corpse/report.md"
+  mkdir -p "$HIVE_DIR/tmp/corpse.abc" "$HIVE_DIR/mail"   # every hive call creates mail/
+  find "$HIVE_DIR" > "$T/before"
+  clean --dry-run > "$T/out" 2>&1 || fail "clean --dry-run failed: $(cat "$T/out")"
+  find "$HIVE_DIR" > "$T/after"
+  cmp -s "$T/before" "$T/after" || fail "--dry-run changed files: $(diff "$T/before" "$T/after")"
+  assert_contains "$T/out" "would remove"
+  assert_contains "$T/out" "$HIVE_DIR/tmp/corpse.abc"
+  assert_contains "$T/out" "clean: would free"
+}
+
+t_clean_temp_files() {
+  clean_swarm
+  local tmp="$HIVE_DIR/tmp"
+  mkdir -p "$tmp/corpse.abc" "$tmp/live.xyz" "$tmp/old-dir" "$tmp/old-but-used" "$tmp/live-ish.q"
+  echo x > "$tmp/corpse-test1.log"; echo x > "$tmp/old.txt"; echo x > "$tmp/fresh.txt"
+  echo x > "$tmp/script.sh.txt"; echo x > "$tmp/calc.py"; echo x > "$tmp/corpse.py"
+  echo x > "$tmp/old-but-used/new"
+  touch -d '-10 days' "$tmp/live.xyz" "$tmp/old-dir" "$tmp/old.txt" "$tmp/script.sh.txt" "$tmp/calc.py" \
+                      "$tmp/old-but-used" "$tmp/live-ish.q"
+  # The temp dir spawn recorded for the dead drone goes whatever its name.
+  mkdir -p "$tmp/renamed.123"
+  jq --arg t "$tmp/renamed.123" '.tmp = $t' "$HIVE_DIR/drones/corpse/meta.json" > "$T/m" \
+    && mv "$T/m" "$HIVE_DIR/drones/corpse/meta.json"
+  clean > "$T/out" 2>&1 || fail "clean failed: $(cat "$T/out")"
+  local e
+  for e in corpse.abc corpse-test1.log old-dir old.txt renamed.123; do
+    [ ! -e "$tmp/$e" ] || fail "tmp/$e stayed"
+  done
+  for e in live.xyz live-ish.q fresh.txt script.sh.txt calc.py corpse.py old-but-used/new; do
+    [ -e "$tmp/$e" ] || fail "tmp/$e was removed"
+  done
+}
+
+t_clean_without_herdr_touches_no_drone() {
+  clean_swarm
+  mkdir -p "$HIVE_DIR/tmp/corpse.abc"; echo x > "$HIVE_DIR/tmp/old.txt"; touch -d '-10 days' "$HIVE_DIR/tmp/old.txt"
+  FAKE_HERDR_DOWN=1 "$HIVE" clean > "$T/out" 2>&1 || fail "clean failed: $(cat "$T/out")"
+  assert_contains "$T/out" "herdr server unreachable"
+  [ -d "$HIVE_DIR/drones/corpse/work" ] || fail "without herdr a drone was taken for dead"
+  [ -d "$HIVE_DIR/tmp/corpse.abc" ] || fail "without herdr a drone's temp dir went"
+  [ ! -e "$HIVE_DIR/tmp/old.txt" ] || fail "old temp file stayed"
+}
+
+t_clean_archive_keeps_only_young_reports() {
+  local src="$T/src" a="$HIVE_DIR/archive"
+  mkdir -p "$src/drones/old" "$src/drones/new/work" "$src/mail/new" "$a"
+  echo r > "$src/drones/old/report.md"; touch -d '-40 days' "$src/drones/old/report.md"
+  echo r > "$src/drones/new/report.md"; echo b > "$src/drones/new/brief.md"
+  echo w > "$src/drones/new/work/big"; echo m > "$src/mail/new/1.json"; : > "$src/drones/new/.killed"
+  tar -czf "$a/prune-1.tar.gz" -C "$src" drones mail
+  # An archive unpacked by hand gets the same rule.
+  mkdir -p "$a/kill-x/drones/x/repo"; echo r > "$a/kill-x/drones/x/report.md"; echo c > "$a/kill-x/drones/x/repo/c"
+  clean > "$T/out" 2>&1 || fail "clean failed: $(cat "$T/out")"
+  [ ! -e "$a/prune-1.tar.gz" ] || fail "the tarball stayed"
+  [ -f "$a/prune-1/drones/new/report.md" ] && [ -f "$a/prune-1/drones/new/brief.md" ] || fail "the young report was lost: $(find "$a")"
+  [ ! -e "$a/prune-1/drones/new/work" ] && [ ! -e "$a/prune-1/mail" ] && [ ! -e "$a/prune-1/drones/new/.killed" ] \
+    || fail "more than reports left: $(find "$a")"
+  [ ! -e "$a/prune-1/drones/old" ] || fail "a 40-day-old archived report stayed"
+  [ -f "$a/kill-x/drones/x/report.md" ] && [ ! -e "$a/kill-x/drones/x/repo" ] || fail "unpacked archive: $(find "$a/kill-x")"
+  # A tarball that cannot be read stays.
+  echo garbage > "$a/broken.tar.gz"
+  clean > "$T/out" 2>&1
+  [ -f "$a/broken.tar.gz" ] || fail "an unreadable tarball was removed"
+  assert_contains "$T/out" "FAILED to read"
+}
+
+t_clean_worktrees_of_dead_drones() {
+  local repo="$T/repo" wt="$T/worktrees"
+  clean_swarm
+  git init -q "$repo" && git -C "$repo" -c user.name=t -c user.email=t@t commit -q --allow-empty -m init \
+    || { fail "git init"; return; }
+  mkdir -p "$wt"
+  git -C "$repo" worktree add -q "$wt/corpse" -b corpse 2>/dev/null
+  git -C "$repo" worktree add -q "$wt/corpse-dirty" -b corpse-dirty 2>/dev/null
+  git -C "$repo" worktree add -q "$wt/live-x" -b live-x 2>/dev/null
+  git -C "$repo" worktree add -q "$wt/other" -b other 2>/dev/null
+  echo wip > "$wt/corpse-dirty/wip.txt"
+  mkdir -p "$wt/corpse-plain"
+  clean > "$T/out" 2>&1 || fail "clean failed: $(cat "$T/out")"
+  [ ! -e "$wt/corpse" ] || fail "the clean worktree of a dead drone stayed"
+  git -C "$repo" worktree list | grep -q "$wt/corpse " && fail "git still lists the removed worktree"
+  [ -f "$wt/corpse-dirty/wip.txt" ] || fail "a worktree with uncommitted changes was removed"
+  [ -d "$wt/live-x" ] && [ -d "$wt/other" ] && [ -d "$wt/corpse-plain" ] || fail "a worktree not of a dead drone went"
+  [ "$(letters)" -ge 1 ] || fail "no letter about the kept worktree"
+  grep -l "corpse-dirty" "$HIVE_DIR/mail/coord/"*.json > /dev/null 2>&1 || fail "the letter does not name the kept worktree"
+  local n; n=$(letters)
+  clean > /dev/null 2>&1
+  [ "$(letters)" = "$n" ] || fail "the same kept worktrees were reported twice"
+  mkdir -p "$wt/corpse-plain2"
+  clean > /dev/null 2>&1
+  [ "$(letters)" -gt "$n" ] || fail "a new kept worktree was not reported"
+}
+
+t_clean_timer_follows_hive_conf() {
+  clean_swarm
+  printf 'HIVE_CLEAN_TIMER=dry-run\n' > "$HIVE_DIR/hive.conf"
+  clean --timer > "$T/out" 2>&1 || fail "clean --timer failed: $(cat "$T/out")"
+  [ -d "$HIVE_DIR/drones/corpse/work" ] || fail "HIVE_CLEAN_TIMER=dry-run removed files"
+  assert_contains "$T/out" "would remove"
+  printf 'HIVE_CLEAN_TIMER=off\n' > "$HIVE_DIR/hive.conf"
+  clean --timer > "$T/out" 2>&1
+  assert_contains "$T/out" "nothing done"
+  printf 'HIVE_CLEAN_TIMER="on"\nHIVE_CLEAN_REPORT_DAYS=1\n' > "$HIVE_DIR/hive.conf"
+  touch -d '-2 days' "$HIVE_DIR/drones/corpse"/{report,brief}.md "$HIVE_DIR/drones/corpse/meta.json"
+  clean --timer > "$T/out" 2>&1
+  [ ! -e "$HIVE_DIR/drones/corpse" ] || fail "hive.conf HIVE_CLEAN_REPORT_DAYS=1 was not applied"
+}
+
+t_disk_warning_at_most_once_per_period() {
+  HIVE_DISK_WARN_PCT=0 "$HIVE" sweep > /dev/null 2>&1
+  [ "$(letters)" = 1 ] || fail "no disk letter: $(letters)"
+  grep -l '"disk ' "$HIVE_DIR/mail/coord/"*.json > /dev/null 2>&1 || fail "the letter is not about the disk"
+  HIVE_DISK_WARN_PCT=0 "$HIVE" sweep > /dev/null 2>&1
+  [ "$(letters)" = 1 ] || fail "a second disk letter within the period"
+  touch -d '-7 hours' "$HIVE_DIR/.disk-alert"
+  HIVE_DISK_WARN_PCT=0 "$HIVE" clean > /dev/null 2>&1
+  [ "$(letters)" = 2 ] || fail "no disk letter after the period: $(letters)"
 }
 
 # --- main --------------------------------------------------------------------

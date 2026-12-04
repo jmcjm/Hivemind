@@ -1,0 +1,10 @@
+[Unit]
+Description=hivemind retention once a day
+
+[Timer]
+OnCalendar=*-*-* 04:20
+RandomizedDelaySec=15min
+Persistent=true
+
+[Install]
+WantedBy=timers.target

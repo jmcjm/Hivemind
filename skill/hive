@@ -7,6 +7,19 @@ set -uo pipefail
 SKILL_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 HIVE_DIR="${HIVE_DIR:-$HOME/.herdr-hive}"
 MODEL="${HIVE_MODEL:-opus}"
+# $HIVE_DIR/hive.conf — KEY=VALUE lines for the retention and disk settings (HIVE_CLEAN_*, HIVE_DISK_*).
+# Read, never sourced; the environment wins over the file.
+if [ -f "$HIVE_DIR/hive.conf" ]; then
+  while IFS= read -r _line || [ -n "$_line" ]; do
+    [[ "$_line" =~ ^[[:space:]]*(HIVE_(CLEAN|DISK)_[A-Z0-9_]+)=(.*)$ ]] || continue
+    _k=${BASH_REMATCH[1]}; _v=${BASH_REMATCH[3]}
+    _v=${_v%"${_v##*[![:space:]]}"}
+    [[ "$_v" =~ ^\"(.*)\"$ || "$_v" =~ ^\'(.*)\'$ ]] && _v=${BASH_REMATCH[1]}
+    case "$_v" in "~/"*) _v="$HOME/${_v#\~/}" ;; esac
+    [ -n "${!_k+x}" ] || export "$_k=$_v"
+  done < "$HIVE_DIR/hive.conf"
+  unset _line _k _v
+fi
 # Labels for a letter's kind — shared by the watcher line and the inbox listing.
 export MAIL_KIND_LABELS='{"decision":"DECISION","done":"finished"}'
 
@@ -2442,6 +2455,379 @@ cmd_prune() {  # prune [--purge] [--dry-run] [name...] — clears out dead drone
   [ -n "$arch" ] && echo "prune: archive $arch"
 }
 
+# --- retention ---------------------------------------------------------------
+# The swarm's data grows without bound: a drone's worktree copies, build output, test evidence and
+# temp files stay on disk long after the drone is gone (40 GB in one swarm stopped its VM). Reports
+# are what is worth keeping, and only for a while: the coordinator copies the ones it accepts
+# elsewhere. 'hive clean' applies that retention; a systemd user timer runs it once a day.
+#   dead drone            everything but report.md, brief.md, meta.json (and the empty .killed/.mute/
+#                         .sweep-* markers the sweep reads) goes at once; the whole directory once its
+#                         report is older than HIVE_CLEAN_REPORT_DAYS
+#   $HIVE_DIR/tmp/        entries of dead drones (the recorded temp dir, or a name that is the drone's
+#                         name or starts with it plus . - _) at once; the rest once nothing in them is
+#                         newer than HIVE_CLEAN_TMP_DAYS — except the coordinator's *.sh.txt and *.py
+#   archive/              tarballs are reduced to the reports they hold; then the drone rule above
+#   worktrees             <drone> or <drone>-* under HIVE_CLEAN_WORKTREES of a dead drone: removed with
+#                         git worktree remove --force when clean, otherwise kept and named in a letter
+# A living drone (any state but dead) and everything that matches its name is never touched. Without
+# a reachable herdr server nothing reads as dead, as in prune.
+
+disk_pct() { df -P "${HIVE_DISK_PATH:-/}" 2>/dev/null | awk 'NR==2 { sub("%", "", $5); print $5 }'; }
+
+# disk_check [--dry-run] — a letter to the coordinator while the disk is fuller than
+# HIVE_DISK_WARN_PCT, at most once per HIVE_DISK_WARN_EVERY. The sweep calls it every pass.
+disk_check() {
+  local pct limit="${HIVE_DISK_WARN_PCT:-80}" mark="$HIVE_DIR/.disk-alert" every age
+  pct=$(disk_pct)
+  case "$pct" in ''|*[!0-9]*) return 0 ;; esac
+  case "$limit" in ''|*[!0-9]*) limit=80 ;; esac
+  [ "$pct" -gt "$limit" ] || return 0
+  if [ "${1:-}" = --dry-run ]; then
+    echo "clean: ${HIVE_DISK_PATH:-/} is ${pct}% full (over ${limit}%) — the coordinator would get a letter"
+    return 0
+  fi
+  every=$(secs HIVE_DISK_WARN_EVERY 21600)
+  if [ -f "$mark" ]; then
+    age=$(( $(date +%s) - $(stat -c %Y "$mark" 2>/dev/null || echo 0) ))
+    [ "$age" -lt "$every" ] && return 0
+  fi
+  : > "$mark"
+  local body
+  body="${HIVE_DISK_PATH:-/} is ${pct}% full, the limit is ${limit}%. $(df -hP "${HIVE_DISK_PATH:-/}" | awk 'NR==2 { print "Used " $3 " of " $2 ", free " $4 "." }') See what retention would free: hive clean --dry-run"
+  if ! HIVE_FRONT=default HIVE_DRONE=disk KIND=sweep timeout 60 "$SKILL_DIR/hive" send coord \
+         "disk ${pct}% full" --body "$body" >/dev/null 2>&1; then
+    rm -f "$mark"
+    echo "disk: alert NOT delivered — ${pct}% full"
+    return 0
+  fi
+  echo "disk: ${pct}% full — coordinator told"
+}
+
+days_setting() {  # days_setting <VAR> <default> — whole days, the default for anything else
+  local v="${!1:-}"
+  case "$v" in
+    '') v=$2 ;;
+    *[!0-9]*) echo "hive: $1='$v' is not a whole number of days — using $2" >&2; v=$2 ;;
+  esac
+  printf '%s\n' "$((10#$v))"
+}
+
+cmd_clean() {  # clean [--dry-run] [--timer] — retention for the swarm's data
+  local dry=0 timer=0
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --dry-run) dry=1; shift ;;
+      --timer)   timer=1; shift ;;
+      *) die "usage: hive clean [--dry-run]" ;;
+    esac
+  done
+  if [ "$timer" = 1 ]; then
+    # What the daily timer does: on, dry-run (only lists, e.g. until the first run is approved) or off.
+    case "${HIVE_CLEAN_TIMER:-on}" in
+      on) ;;
+      dry-run) dry=1 ;;
+      off) echo "clean: HIVE_CLEAN_TIMER=off — nothing done"; disk_check; return 0 ;;
+      *) echo "clean: HIVE_CLEAN_TIMER='$HIVE_CLEAN_TIMER' is not on, dry-run or off — dry run" >&2; dry=1 ;;
+    esac
+  fi
+  local rdays tdays
+  rdays=$(days_setting HIVE_CLEAN_REPORT_DAYS 30)
+  tdays=$(days_setting HIVE_CLEAN_TMP_DAYS 7)
+
+  local up=1
+  if ! herdr_reachable; then
+    up=0
+    echo "clean: herdr server unreachable — every drone counts as alive; only the archive and old temp files are cleaned"
+  fi
+  # One line per drone of every front: front directory, name, state, recorded temp dir.
+  local inv f n d st t
+  inv=$(mktemp) || die "clean: mktemp failed"
+  for f in $(front_names); do
+    (
+      front_use "$f"
+      for d in "$DRONES_DIR"/*/; do
+        [ -d "$d" ] || continue
+        n=$(basename "$d")
+        if [ "$up" = 1 ]; then st=$(drone_state "$n"); else st=unknown; fi
+        t=$(drone_tmp "$n") || t=""
+        printf '%s\t%s\t%s\t%s\n' "$FRONT_DIR" "$n" "$st" "$t"
+      done
+    ) >> "$inv"
+  done
+
+  local res; res=$(mktemp) || { rm -f "$inv"; die "clean: mktemp failed"; }
+  python3 - "$inv" "$res" "$HIVE_DIR" "$dry" "$rdays" "$tdays" \
+           "${HIVE_CLEAN_WORKTREES-$HOME/RiderProjects/.worktrees}" <<'PY'
+import json, os, re, shutil, stat, subprocess, sys, tarfile, time
+
+inv, res, hive_dir, dry, rdays, tdays, wt_root = sys.argv[1:8]
+dry = dry == '1'; rdays = int(rdays); tdays = int(tdays)
+now = time.time()
+rep_cut = now - rdays * 86400
+tmp_cut = now - tdays * 86400
+KEEP = ('report.md', 'brief.md', 'meta.json')
+MARKER = re.compile(r'^\.(killed|mute|sweep-[A-Za-z0-9_-]+)$')
+NAME = re.compile(r'^[a-z][a-z0-9_-]{0,31}$')
+freed = 0
+errors = []
+kept_worktrees = []
+
+def human(n):
+    for unit in ('B', 'K', 'M', 'G'):
+        if n < 1024 or unit == 'G':
+            return f'{n:.0f}{unit}' if unit == 'B' else f'{n:.1f}{unit}'
+        n /= 1024
+
+def isdir(p):
+    try: return stat.S_ISDIR(os.lstat(p).st_mode)
+    except OSError: return False
+
+def walk(p):  # (path, lstat) of p and everything under it, symlinks never followed
+    try: st = os.lstat(p)
+    except OSError: return
+    yield p, st
+    if stat.S_ISDIR(st.st_mode):
+        for root, dirs, files in os.walk(p):
+            for n in dirs + files:
+                q = os.path.join(root, n)
+                try: yield q, os.lstat(q)
+                except OSError: pass
+
+def size(p): return sum(st.st_blocks * 512 for _, st in walk(p))
+def newest(p): return max((st.st_mtime for _, st in walk(p)), default=0)
+
+def chmod_retry(func, path, exc):
+    # Read-only directories (package caches, extracted tarballs) refuse their entries' removal.
+    try:
+        os.chmod(os.path.dirname(path), 0o700)
+        if isdir(path): os.chmod(path, 0o700)
+        func(path)
+    except OSError as e:
+        raise e from exc
+
+def remove(p, why):
+    global freed
+    n = size(p)
+    print(f"clean: {'would remove' if dry else 'removed'} {human(n):>7}  {p}  ({why})")
+    if dry:
+        freed += n
+        return True
+    try:
+        if isdir(p): shutil.rmtree(p, onexc=chmod_retry)
+        else: os.unlink(p)
+    except OSError as e:
+        errors.append(f'{p}: {e}')
+        print(f'clean: FAILED {p}: {e}')
+        return False
+    freed += n
+    return True
+
+def report_age(d):
+    """mtime the retention counts from: the report, else the newest of brief and meta; None without any."""
+    r = os.path.join(d, 'report.md')
+    if os.path.isfile(r): return os.lstat(r).st_mtime
+    ts = [os.lstat(os.path.join(d, k)).st_mtime for k in KEEP if os.path.isfile(os.path.join(d, k))]
+    return max(ts) if ts else None
+
+def drone_dir(d, label, markers=True):
+    """The dead-drone rule: the whole directory once its report is too old (or it holds none of the
+    three files), otherwise everything but the three files and the sweep's markers."""
+    age = report_age(d)
+    if age is None:
+        return remove(d, f'{label}: no report, brief or meta')
+    if age < rep_cut:
+        return remove(d, f'{label}: report older than {rdays} days')
+    try: entries = sorted(os.listdir(d))
+    except OSError as e:
+        errors.append(f'{d}: {e}'); return False
+    for e in entries:
+        if e in KEEP and os.path.isfile(os.path.join(d, e)): continue
+        if markers and MARKER.match(e): continue
+        remove(os.path.join(d, e), f'{label}: not a report')
+    return False
+
+# --- the inventory: every drone of every front ------------------------------
+drones = []   # (front_dir, name, state, tmp)
+with open(inv) as f:
+    for line in f:
+        parts = line.rstrip('\n').split('\t')
+        if len(parts) == 4 and NAME.match(parts[1]): drones.append(tuple(parts))
+live = {n for _, n, st, _ in drones if st != 'dead'}
+dead = {n for _, n, st, _ in drones if st == 'dead'} - live
+live_tmp = {os.path.realpath(t) for _, n, st, t in drones if t and st != 'dead'}
+dead_tmp = {os.path.realpath(t) for _, n, st, t in drones if t and st == 'dead'}
+
+def owners(entry, seps):
+    return {n for n in live | dead if entry == n or any(entry.startswith(n + s) for s in seps)}
+
+# --- 1. dead drones -----------------------------------------------------------
+for front, n, st, _ in drones:
+    if st != 'dead' or n in live: continue
+    d = os.path.join(front, 'drones', n)
+    if not isdir(d): continue
+    drone_dir(d, f'dead drone {n}')
+
+# --- 2. temp files ------------------------------------------------------------
+tmp = os.path.join(hive_dir, 'tmp')
+if isdir(tmp):
+    for e in sorted(os.listdir(tmp)):
+        p = os.path.join(tmp, e)
+        if e.endswith('.sh.txt') or e.endswith('.py'): continue     # the coordinator's scripts
+        rp = os.path.realpath(p) if not os.path.islink(p) else p
+        own = owners(e, '.-_')
+        if rp in live_tmp or own & live: continue
+        if rp in dead_tmp or own & dead:
+            remove(p, f'temp of dead drone {", ".join(sorted(own & dead)) or "?"}')
+        elif newest(p) < tmp_cut:
+            remove(p, f'temp older than {tdays} days')
+
+# --- 3. archives ----------------------------------------------------------------
+MEMBER = re.compile(r'^(?:[a-z][a-z0-9_-]*/)?drones/[a-z][a-z0-9_-]{0,31}/(?:report\.md|brief\.md|meta\.json)$')
+
+def reduce_tarball(tb, target):
+    """Extracts the reports, briefs and metas of the tarball next to it, then removes it."""
+    global freed
+    n = size(tb)
+    if dry:
+        print(f'clean: would reduce {human(n):>7}  {tb}  to the reports it holds, in {target}/')
+        freed += n
+        return
+    try:
+        with tarfile.open(tb, 'r|gz') as tf:
+            for m in tf:
+                if not (m.isfile() and MEMBER.match(m.name)): continue
+                dest = os.path.join(target, m.name)
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                src = tf.extractfile(m)
+                with open(dest + '.part', 'wb') as out: shutil.copyfileobj(src, out)
+                os.replace(dest + '.part', dest)
+                os.utime(dest, (m.mtime, m.mtime))
+    except (OSError, tarfile.TarError, EOFError) as e:
+        errors.append(f'{tb}: {e} (tarball kept)')
+        print(f'clean: FAILED to read {tb}: {e} — kept')
+        return
+    os.unlink(tb)
+    freed += n
+    print(f'clean: reduced {human(n):>7}  {tb}  to its reports in {target}/')
+
+def archive_tree(d, label):
+    """Walks an unpacked archive: drone directories get the drone rule, anything else goes."""
+    try: entries = sorted(os.listdir(d))
+    except OSError as e:
+        errors.append(f'{d}: {e}'); return
+    for e in entries:
+        p = os.path.join(d, e)
+        if os.path.basename(d) == 'drones' and isdir(p) and NAME.match(e):
+            drone_dir(p, f'{label} {e}', markers=False)
+        elif isdir(p):
+            archive_tree(p, label)
+        else:
+            remove(p, f'{label}: not a report')
+    if not dry:
+        try:
+            if not os.listdir(d): os.rmdir(d)
+        except OSError: pass
+
+fronts = [hive_dir] + sorted(os.path.join(hive_dir, 'fronts', f) for f in
+                             (os.listdir(os.path.join(hive_dir, 'fronts')) if isdir(os.path.join(hive_dir, 'fronts')) else [])
+                             if isdir(os.path.join(hive_dir, 'fronts', f)))
+for front in fronts:
+    adir = os.path.join(front, 'archive')
+    if not isdir(adir): continue
+    for e in sorted(os.listdir(adir)):
+        p = os.path.join(adir, e)
+        if e.endswith('.tar.gz') and os.path.isfile(p) and not os.path.islink(p):
+            target = p[:-len('.tar.gz')]
+            reduce_tarball(p, target)
+    for e in sorted(os.listdir(adir)):
+        p = os.path.join(adir, e)
+        if isdir(p): archive_tree(p, f'archive {e}')
+
+# --- 4. worktrees of dead drones ------------------------------------------------
+def git(*a, cwd):
+    return subprocess.run(['git', '-C', cwd, *a], capture_output=True, text=True, timeout=120)
+
+if wt_root and isdir(wt_root):
+    for e in sorted(os.listdir(wt_root)):
+        p = os.path.join(wt_root, e)
+        if not isdir(p): continue
+        own = owners(e, '-')
+        if own & live or not own & dead: continue
+        who = ', '.join(sorted(own & dead))
+        if not os.path.isfile(os.path.join(p, '.git')):
+            kept_worktrees.append(f'{p} (dead drone {who}): not a linked git worktree, left alone')
+            continue
+        try:
+            st = git('status', '--porcelain', cwd=p)
+        except (OSError, subprocess.TimeoutExpired) as ex:
+            kept_worktrees.append(f'{p} (dead drone {who}): git status failed: {ex}'); continue
+        if st.returncode != 0:
+            kept_worktrees.append(f'{p} (dead drone {who}): git status failed: {st.stderr.strip()[:200]}'); continue
+        changes = [l for l in st.stdout.splitlines() if l.strip()]
+        if changes:
+            kept_worktrees.append(f'{p} (dead drone {who}): {len(changes)} uncommitted change(s), kept')
+            continue
+        n = size(p)
+        if dry:
+            print(f'clean: would remove {human(n):>7}  {p}  (worktree of dead drone {who}, nothing uncommitted)')
+            freed += n
+            continue
+        common = git('rev-parse', '--path-format=absolute', '--git-common-dir', cwd=p).stdout.strip()
+        r = subprocess.run(['git', '--git-dir', common, 'worktree', 'remove', '--force', p],
+                           capture_output=True, text=True, timeout=300) if common else None
+        if r is None or r.returncode != 0:
+            msg = (r.stderr.strip() if r else 'no git common dir')[:200]
+            errors.append(f'{p}: git worktree remove failed: {msg}')
+            print(f'clean: FAILED {p}: {msg}')
+            continue
+        freed += n
+        print(f'clean: removed {human(n):>7}  {p}  (worktree of dead drone {who}, nothing uncommitted)')
+
+for k in kept_worktrees: print(f'clean: kept {k}')
+print(f"clean: {'would free' if dry else 'freed'} {human(freed)}"
+      f" (reports kept {rdays} days, temp files {tdays} days)")
+with open(res, 'w') as f:
+    json.dump({'freed': freed, 'errors': errors, 'kept_worktrees': kept_worktrees}, f)
+PY
+  local rc=$?
+  rm -f "$inv"
+  if [ "$rc" != 0 ] || [ ! -s "$res" ]; then
+    rm -f "$res"
+    die "clean: the retention pass failed (exit $rc)"
+  fi
+  local freed kept errs
+  freed=$(jq -r '.freed' "$res"); kept=$(jq -r '.kept_worktrees[]' "$res"); errs=$(jq -r '.errors[]' "$res")
+  rm -f "$res"
+
+  if [ "$dry" = 1 ]; then
+    disk_check --dry-run
+    return 0
+  fi
+  # Deleted blocks reach a thin-provisioned disk only when trimmed — on a VM image the host
+  # gets nothing back without it.
+  if [ "${freed:-0}" -gt 1073741824 ]; then
+    if sudo -n fstrim / >/dev/null 2>&1; then echo "clean: fstrim /"
+    else echo "clean: fstrim / skipped (no passwordless sudo)"; fi
+  fi
+  # The same worktrees stay day after day: the letter goes when the list changes or something failed.
+  local seen="$HIVE_DIR/.clean-kept" sum
+  sum=$(printf '%s\n' "$kept" | sha256sum | cut -c1-16)
+  if [ -z "$kept" ]; then rm -f "$seen"; fi
+  if [ -n "$kept" ] && [ "$(cat "$seen" 2>/dev/null)" = "$sum" ] && [ -z "$errs" ]; then
+    kept=""
+  fi
+  if [ -n "$kept" ] || [ -n "$errs" ]; then
+    local body=""
+    [ -n "$kept" ] && body+="Worktrees of dead drones left in place (commit or drop the changes, then remove them by hand):"$'\n'"$kept"$'\n'
+    [ -n "$errs" ] && body+="Failed:"$'\n'"$errs"$'\n'
+    HIVE_FRONT=default HIVE_DRONE=clean KIND=sweep timeout 60 "$SKILL_DIR/hive" send coord \
+      "clean: worktrees kept or failures" --body "$body" >/dev/null 2>&1 \
+      && { [ -z "$kept" ] || printf '%s\n' "$sum" > "$seen"; } \
+      || echo "clean: letter to the coordinator NOT delivered"
+  fi
+  disk_check
+}
+
 cmd_rename() {  # rename <old> <new>
   local old="${1:?usage: hive rename <old> <new>}"; local new="${2:?missing new name}"
   [[ "$new" =~ ^[a-z][a-z0-9_-]{0,31}$ ]] \
@@ -2927,6 +3313,8 @@ PY
 }
 
 cmd_sweep() {  # sweep — one reconciliation pass; safe to run any time, quiet when all is well
+  # A full disk stops the whole machine, herdr or not: the warning comes first.
+  disk_check
   # Without a reachable herdr server nothing can be woken or notified — a swarm without herdr
   # is not asleep, it is off. Stay silent instead of mailing "drone is dead" about every drone.
   herdr_reachable || return 0
@@ -3354,6 +3742,7 @@ case "${1:-}" in
   peek)   shift; cmd_peek   "$@" ;;
   kill)   shift; cmd_kill   "$@" ;;
   prune)  shift; cmd_prune  "$@" ;;
+  clean)  shift; cmd_clean  "$@" ;;
   rename) shift; cmd_rename "$@" ;;
   revive) shift; cmd_revive "$@" ;;
   adopt)  shift; cmd_adopt  "$@" ;;
@@ -3397,6 +3786,10 @@ hive — command a swarm of Claude Code agents in herdr
   hive peek   <name> [lines]         view of the drone's terminal
   hive kill   <name> [--purge]       kill a drone (a dead one is archived and removed)
   hive prune  [--purge] [--dry-run] [names]  clear out dead drones (archived unless --purge)
+  hive clean  [--dry-run]            retention: dead drones keep only report/brief/meta, removed with
+                                     their reports after HIVE_CLEAN_REPORT_DAYS (30); temp files after
+                                     HIVE_CLEAN_TMP_DAYS (7); archives reduced to reports; clean worktrees
+                                     of dead drones removed (a daily timer runs it — install.sh sets it up)
   hive rename <old> <new>            rename a drone and its tab (or its own workspace)
   hive revive <name> [--account NAME]  resurrect a drone with its history (--resume); --account moves it
   hive adopt  <name> <pane_id> [--account NAME]  pull a Claude Code started outside hive into the swarm

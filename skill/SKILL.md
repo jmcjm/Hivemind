@@ -33,6 +33,7 @@ hive peek   <name> [lines]         view of the drone's terminal
 hive kill   <name> [--purge]       kill a drone; an already dead one is archived and removed
                                    (--purge deletes without an archive)
 hive prune  [--purge] [--dry-run] [names]  clear out dead drones — archives them, then removes
+hive clean  [--dry-run]            retention (daily timer): dead drones keep only report/brief/meta, see below
 hive rename <old> <new>            rename a drone and its tab (or its own workspace)
 hive revive <name> [--account NAME]  resurrection with full conversation history (--resume); --account moves it
 hive adopt  <name> <pane_id> [--account NAME]  pull a Claude Code started outside hive into the swarm
@@ -895,6 +896,33 @@ carry the work on, or `hive kill` to conclude it), and only then `hive prune` to
 graveyard. A drone worth keeping should be revived, not pruned: `prune` cannot tell "finished"
 from "crashed" — both are `dead`, and the `.killed` marker that silences the sweep says nothing
 about whether the work succeeded.
+
+### Retention: `hive clean`
+
+`hive clean` runs once a day from `hive-clean.timer` (install.sh sets it up) and keeps the disk from
+filling with what dead drones leave behind. `hive clean --dry-run` lists what would go.
+
+- **Dead drone** (status `dead`, never any other): everything in its directory but `report.md`,
+  `brief.md`, `meta.json` and the empty sweep markers goes at once — worktree copies, `bin`/`obj`,
+  `work/`, evidence, screenshots. Whatever a drone must not lose belongs in a repository, not there.
+  The whole directory goes once its report is older than `HIVE_CLEAN_REPORT_DAYS` (30).
+- **`~/.herdr-hive/tmp/`**: a dead drone's entries (its recorded temp dir, or a name that is the
+  drone's name or starts with it plus `.`, `-` or `_`) go at once; the rest once nothing in them is
+  newer than `HIVE_CLEAN_TMP_DAYS` (7). The coordinator's `*.sh.txt` and `*.py` stay.
+- **`archive/`**: tarballs are reduced to the reports, briefs and metas they hold, then the drone
+  rule applies — gone after `HIVE_CLEAN_REPORT_DAYS`.
+- **Worktrees** under `HIVE_CLEAN_WORKTREES` (default `~/RiderProjects/.worktrees`, empty switches it
+  off) named `<dead drone>` or `<dead drone>-*`: `git worktree remove --force` when nothing is
+  uncommitted; otherwise, or when it is not a linked worktree, it stays and the coordinator gets a
+  letter (again only when that list changes).
+- More than 1 GB freed: `sudo -n fstrim /`, skipped without passwordless sudo.
+- Anything matching a living drone's name is never touched; without a reachable herdr nothing is dead.
+
+Settings live in `~/.herdr-hive/hive.conf` (`KEY=VALUE`, read, never sourced; the environment wins):
+`HIVE_CLEAN_REPORT_DAYS`, `HIVE_CLEAN_TMP_DAYS`, `HIVE_CLEAN_WORKTREES`, `HIVE_CLEAN_TIMER`
+(`on`, `dry-run`: the timer only lists, `off`), `HIVE_DISK_WARN_PCT` (80), `HIVE_DISK_WARN_EVERY`
+(21600 s), `HIVE_DISK_PATH` (`/`). The sweep and clean mail the coordinator `disk N% full` while the
+disk is over `HIVE_DISK_WARN_PCT`, at most once per `HIVE_DISK_WARN_EVERY`.
 
 ## herdr technicalities (0.8.2, 0.9.1)
 

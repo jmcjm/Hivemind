@@ -189,6 +189,16 @@ if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/d
   else
     warn "could not enable hive-clickup-sync.timer — run: systemctl --user enable --now hive-clickup-sync.timer"
   fi
+  # Retention: dead drones keep only report/brief/meta, old temp files and archives go, clean
+  # worktrees of dead drones are removed. HIVE_CLEAN_TIMER=dry-run in ~/.herdr-hive/hive.conf makes
+  # the timer only list what it would remove; 'hive clean --dry-run' shows it any time.
+  cp "$SRC/systemd/hive-clean.service" "$SRC/systemd/hive-clean.timer" "$HOME/.config/systemd/user/"
+  systemctl --user daemon-reload
+  if systemctl --user enable --now hive-clean.timer >/dev/null 2>&1; then
+    ok "hive-clean.timer active (daily; settings in ~/.herdr-hive/hive.conf)"
+  else
+    warn "could not enable hive-clean.timer — run: systemctl --user enable --now hive-clean.timer"
+  fi
 else
   # cron starts its jobs without the session bus, and without it notify-send cannot reach the
   # desktop: every alert of the sweep would end as NOT delivered.
