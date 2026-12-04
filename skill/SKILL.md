@@ -622,9 +622,9 @@ never becomes a tag. On the command line and in a brief a tag may be named witho
 | Command | Does |
 |---|---|
 | `hive ct find <words> [--module M] [--area A] [--front F] [--closed]` | searches the cache (open tasks and those closed in 30 days, refreshed when older than 10 min); filters by tag on the hive side |
-| `hive ct new --area A --module M[,M] --name "…" [--type T] [--parent ID] [--desc FILE] [--status S] [--not-dup ID,…]` | creates in the caller's front; first refuses while tasks in the same area or modules look alike. `--not-dup` = "checked, not these" and lands as a comment |
+| `hive ct new --area A --module M[,M] --name "…" --desc FILE\|--desc-text T [--type T] [--parent ID] [--status S] [--not-dup ID,…]` | creates in the caller's front; first refuses while tasks in the same area or modules look alike. `--not-dup` = "checked, not these" and lands as a comment. Refuses a task without a description (blank counts as none): it is written in the sections `## Problem`, `## Findings`, `## Next step`, `## Report` (`CU_DESC_TEMPLATE`), so the task reads without its comments |
 | `hive ct show <id>` | status, tags by kind, parent, subtasks, PRs from report comments, description, latest comments — a drone's first command |
-| `hive ct set <id> [--status S] [--comment T\|@F] [--area A] [--module +M,-M] [--type T\|none] [--parent ID] [--front F]` | `--front` hands the task to another front, with a comment |
+| `hive ct set <id> [--status S] [--comment T\|@F] [--desc FILE\|--desc-text T] [--area A] [--module +M,-M] [--type T\|none] [--parent ID] [--front F]` | `--desc` replaces the description (a blank one is refused); `--front` hands the task to another front, with a comment |
 | `hive ct check --module M[,M] [--impact M[,M]] [--task ID]` | collisions (below); exit 1 when there are any |
 | `hive ct apply <file.tsv> [--yes]` | bulk changes, a dry run unless `--yes`. Columns: id, front, area, modules, parent, current status, new status, comment. A row whose current status changed in ClickUp is skipped; a wrong field skips only that field; a second run changes nothing |
 | `hive ct stale [--yes]` | tasks left lying (below), a dry run unless `--yes`: a table of the caller's front's candidates with the rule and the reason. Run by hand, never on a timer |
@@ -678,8 +678,9 @@ line per colliding task, with a reason:
 ```
 Collision checked: abc124xyz — other files and tables, the PR does not touch the planner
 ```
-A line without a reason, or for a task that does not collide, is refused. The accepted lines are listed
-in the drone's start comment, and each task collided with gets a comment of its own (once per drone,
+A line without a reason, or for a task that does not collide, is refused. The drone's start comment
+counts the accepted lines on one line (`collisions checked: N tasks (modules X, Y)`; the reasons stay in
+the brief), and each task collided with gets a comment of its own (once per drone,
 even with hundreds of comments after it), so the other front sees who entered its module and why;
 `hive ct show` counts those notes on one line instead of listing them and reads older pages of comments
 until it has eight others, so they do not push a task's history out. When the budget runs out before
@@ -709,9 +710,11 @@ branch: <name>     (optional; the protocol asks for '<task id>-<slug>')
 ```
 `drone-ping.sh` runs `clickup-sync.sh` the moment the report is written (in the background), and the
 end-of-turn letter's subject says how it went: `ClickUp <id> → <status> ✓` or `✗ <why>`. A systemd user
-timer (`hive-clickup-sync.timer`, every 15 minutes) is the safety net. The sync adds one comment — the
-drone's STATUS, the proposed status, comment, PRs, branch and the `## Result` section (cut at 8000
-characters, pointing at the report; ClickUp itself takes 40000) — and sets the status: `done` and
+timer (`hive-clickup-sync.timer`, every 15 minutes) is the safety net. The sync adds one short comment — the
+drone's STATUS, the proposed status, a TL;DR, PRs, branch and the report's path — and sets the status.
+The TL;DR is the section's `comment:`, or without one the `## Result` section, never both, cut to about
+600 characters (`CU_TLDR_MAX`) at the end of a paragraph or a sentence; the rest stays in the report.
+The status: `done` and
 `complete` mean `status_done`; with `status_unverified` set, `status_done` without a `## Prod` section
 lands there instead, unless the task carries the `verify_exempt` tag (an analysis is done once
 delivered). A closed task is never reopened. The comment ends with `hive-report:<drone>:<mtime>`, looked

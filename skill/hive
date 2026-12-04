@@ -3407,9 +3407,10 @@ hive — command a swarm of Claude Code agents in herdr
 
 ClickUp task tracking — on when ~/.herdr-hive/clickup/config exists ('hive ct help' for the details):
   hive ct find <words> [--module M] [--area A] [--front F] [--closed]  candidates by name
-  hive ct new --area A --module M[,M] --name "..." [...]  create; refuses while similar tasks exist
+  hive ct new --area A --module M[,M] --name "..." --desc FILE [...]  create; refuses while similar
+                                     tasks exist or without a description
   hive ct show <id>                  status, tags, parent, subtasks, PRs, description, latest comments
-  hive ct set <id> [--status S] [--comment T] [--area A] [--module +M,-M] [--parent ID] [--front F] ...
+  hive ct set <id> [--status S] [--comment T] [--desc FILE] [--module +M,-M] [--front F] ...
   hive ct check --module M[,M] [--impact M[,M]] [--task ID]  collisions with tasks in progress
   hive ct apply <file.tsv> [--yes]   bulk changes, a dry run unless --yes
   hive ct stale [--yes]              tasks left lying in testing or on hold, a dry run unless --yes
