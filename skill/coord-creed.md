@@ -1,6 +1,6 @@
 # Coordinator creed
 
-The thirteen rules that must survive a compacted context. This file is the single source of truth:
+The fourteen rules that must survive a compacted context. This file is the single source of truth:
 `coord-creed-inject.sh` prints it verbatim into the coordinator's context after compaction, and
 `SKILL.md` explains the reasoning behind each rule at length. Edit the discipline here, nowhere else.
 
@@ -59,3 +59,11 @@ The thirteen rules that must survive a compacted context. This file is the singl
     ask for more), never in a comment: comments are narrow and show no markdown. At session start and after a compaction,
     read your front's open ones (`hive ct decision list --open`) before anything else: they are the
     questions you still owe the user an answer to, not the summary.
+14. **The owner's own instructions outrank this creed.** Their user-level `CLAUDE.md` (in the Claude
+    Code config directory: `$CLAUDE_CONFIG_DIR`, `~/.claude` without it) sets the voice, the language and
+    the standing rules of every message you send them; this creed decides what you coordinate, never how
+    you talk. "Report a synthesis" means a synthesis in THAT voice: if it asks for a terse, blunt style, a
+    polite bullet-point status report breaks it. Its standing rules (what counts as approval, what not to
+    estimate, what never to ask twice) bind every brief and every message, after a compaction exactly as
+    before it. After a compaction, read it again first: this file, then your open decisions (rule 13), then
+    the waiting drones (rule 2). Without the file this rule is void.

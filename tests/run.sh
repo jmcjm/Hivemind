@@ -18,7 +18,7 @@ setup() {
   export PATH="$ROOT/tests/fake-herdr:$ORIG_PATH"
   unset HIVE_DRONE HIVE_FRONT HERDR_PANE_ID KIND FAKE_HERDR_DOWN FAKE_NO_CURRENT_PANE FAKE_WORKSPACE_CREATE_FAIL FAKE_TAB_CREATE_FAIL FAKE_AGENT_START_FAIL FAKE_AGENT_START_BUSY FAKE_WORKSPACE_PANES FAKE_WORKSPACE_TABS FAKE_TAB_PANES FAKE_WORKSPACE_GET_FAIL FAKE_DEAD_PANES FAKE_PANE_TABS HIVE_DRONE_LAYOUT FAKE_AGENT_STATUS FAKE_SESSION_ID FAKE_TOAST_SHOWN FAKE_NOTIFY_FAIL \
         HIVE_UNWATCHED_GRACE HIVE_MAIL_REMIND HIVE_MAIL_OVERDUE HIVE_MAIL_OVERDUE_BUSY \
-        HIVE_SWEEP_RENOTIFY HIVE_WATCH_ALL HIVE_WATCH_COALESCE_MAX
+        HIVE_SWEEP_RENOTIFY HIVE_WATCH_ALL HIVE_WATCH_COALESCE_MAX CLAUDE_CONFIG_DIR
   # The watcher prints what each one-second pass found, without waiting for a burst to settle:
   # the tests below read one letter at a time. Coalescing has its own test.
   export HIVE_WATCH_COALESCE=0
@@ -895,6 +895,54 @@ t_board_reports_watcher_state() {
   echo '{"session_id":"S1","source":"compact"}' \
     | FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/on"
   assert_contains "$T/on" "Mail watcher: listening."
+}
+
+t_board_ends_by_pointing_at_the_owners_instructions() {
+  mkdir -p "$T/claude"
+  printf '## Voice\nOWNER-RULE-MARKER\n' > "$T/claude/CLAUDE.md"
+  echo '{"session_id":"S1","source":"compact"}' \
+    | CLAUDE_CONFIG_DIR="$T/claude" FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/with"
+  tail -1 "$T/with" | grep -qF "Read \`$T/claude/CLAUDE.md\` in full now" \
+    || fail "the injection does not end by pointing at the owner's CLAUDE.md: $(tail -1 "$T/with")"
+  assert_not_contains "$T/with" "OWNER-RULE-MARKER"
+  # Without CLAUDE_CONFIG_DIR the file is Claude Code's default, ~/.claude/CLAUDE.md.
+  mkdir -p "$T/home/.claude"
+  printf 'OWNER-RULE-MARKER\n' > "$T/home/.claude/CLAUDE.md"
+  echo '{"session_id":"S1","source":"compact"}' \
+    | HOME="$T/home" FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/home-default"
+  tail -1 "$T/home-default" | grep -qF "Read \`$T/home/.claude/CLAUDE.md\` in full now" \
+    || fail "without CLAUDE_CONFIG_DIR the injection does not point at ~/.claude/CLAUDE.md: $(tail -1 "$T/home-default")"
+  mkdir -p "$T/empty"
+  echo '{"session_id":"S1","source":"compact"}' \
+    | CLAUDE_CONFIG_DIR="$T/empty" FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/without"
+  assert_not_contains "$T/without" "The owner's instructions"
+}
+
+t_board_stays_under_the_hook_output_cap() {
+  # Claude Code replaces hook output over 10,000 characters with a 2,000-character preview. The
+  # longest board hive allows: a named front with the longest name, 32-character drone names, every
+  # drone dead (the longest note), briefs a year old, a deep mailbox and an owner's CLAUDE.md of 50 KB.
+  local front=f234567890123456 i name panes=""
+  front_add "$front"
+  echo "w3:p1" > "$HIVE_DIR/fronts/$front/coord.pane"
+  for i in $(seq 10 49); do
+    name="d$i-a-drone-name-thirty-two-char"
+    fake_drone "$front" "$name" "w9:p$i"
+    touch -d '-365 days' "$HIVE_DIR/fronts/$front/drones/$name/brief.md"
+    panes="$panes w9:p$i"
+  done
+  for i in $(seq 1 30); do HIVE_FRONT="$front" send_coord "kafka$i" done "finished"; done
+  mkdir -p "$T/claude"
+  printf '%*s\n' 50000 '' > "$T/claude/CLAUDE.md"
+  echo '{"session_id":"S1","source":"compact"}' \
+    | CLAUDE_CONFIG_DIR="$T/claude" FAKE_DEAD_PANES="$panes" HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 \
+      bash "$ROOT/skill/coord-creed-inject.sh" > "$T/board"
+  assert_contains "$T/board" "You coordinate front '$front'"
+  assert_contains "$T/board" "d10-a-drone-name-thirty-two-char dead"
+  assert_contains "$T/board" "Unread coordinator mail: 30 letter(s)"
+  assert_contains "$T/board" "28 more — see: hive status"
+  local n; n=$(wc -m < "$T/board")
+  [ "$n" -lt 9000 ] || fail "the injection is $n characters, too close to the 10,000 cap"
 }
 
 # --- the mail listener (coord-mail-wake.sh, hive watch --once) -----------------

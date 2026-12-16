@@ -541,13 +541,23 @@ self-scoped to the registered coordinator session:
 
 | File | Hook | What it does |
 |---|---|---|
-| `coord-creed.md` | — | the thirteen rules, **the single source of truth**. The section below explains them; edit the discipline there, not here |
-| `coord-creed-inject.sh` | `SessionStart` (`compact\|resume\|clear\|fork`) | prints the creed back into the rebuilt context, followed by the board read from `$HIVE_DIR` at that moment: unread coordinator mail, whether the mail watcher is live, drones with a task in flight and their live pane state, how crowded the swarm directory is |
+| `coord-creed.md` | — | the fourteen rules, **the single source of truth**. The section below explains them; edit the discipline there, not here |
+| `coord-creed-inject.sh` | `SessionStart` (`compact\|resume\|clear\|fork`) | prints the creed back into the rebuilt context, followed by the board read from `$HIVE_DIR` at that moment: unread coordinator mail, whether the mail watcher is live, drones with a task in flight and their live pane state, how crowded the swarm directory is; last, when the owner has a user-level `CLAUDE.md`, the order to read it again (rule 14) |
 | `coord-compact-brief.sh` | `PreCompact` | tells the summarizer what must survive — who is spawned and what they were told, unanswered drone questions, decisions pending for the user |
 
 Two different things are lost at compaction, the **rules** and the **state**, and restoring only the
 first leaves the coordinator disciplined but blind. Hence the board: it is read from disk, so it is
 the one part of the injection that cannot be stale.
+
+A third thing slides after a compaction: the owner's own voice and standing rules. Their user-level
+`CLAUDE.md` (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, `~/.claude/CLAUDE.md` without the variable) is still in
+the context, but far above a long summary, and the session drifts back to the default assistant
+register. So the injection ends with one line naming that file and telling the session to read it in
+full, first of all (creed rule 14); without the file the line is left out. The file is named,
+never printed: Claude Code caps hook output at 10,000 characters and replaces anything longer with a
+2,000-character preview and a file path, so a `CLAUDE.md` of any size printed here would push the
+creed and the board out of the context with it. The board is capped at 12 drones for the same reason,
+and a test keeps the whole injection under 9,000 characters.
 
 `startup` is deliberately excluded — nothing is registered as coordinator that early, and injecting
 into every fresh session on the machine would leak swarm text into unrelated work. That case belongs

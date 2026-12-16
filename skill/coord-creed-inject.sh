@@ -110,7 +110,7 @@ print(p.get('agent_status') or 'unknown')" 2>/dev/null)
     fi
     case "$st" in
       blocked) note="  <- ANSWER THIS ONE FIRST" ;;
-      dead)    note="  <- died with the task unfinished: hive revive $name" ;;
+      dead)    note="  <- died mid-task: hive revive" ;;
       idle)    note="  <- turn ended without a report" ;;
       *)       note="" ;;
     esac
@@ -152,4 +152,17 @@ fi
 echo "Swarm directory: $n_total drone(s), $n_reported with a report, $n_concluded concluded."
 [ "${n_total:-0}" -gt 20 ] && echo "That is a crowded graveyard — 'hive prune --dry-run' shows what can go."
 echo "Live pane states for every drone: hive status"
+
+# --- the owner's own instructions (creed rule 14) ---------------------------
+# The user-level CLAUDE.md of the Claude Code config this session runs on. It is still in the
+# context, but far above a long summary, and the session drifts back to the default assistant voice.
+# Named here, last, so re-reading it is the first thing the rebuilt session does. Not printed:
+# Claude Code replaces hook output over 10,000 characters with a 2,000-character preview and a
+# file path, and a CLAUDE.md of any size would push the creed and the board out with it.
+OWNER_MD="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/CLAUDE.md"
+if [ -f "$OWNER_MD" ]; then
+  echo
+  echo "--- The owner's instructions (creed rule 14) ---"
+  echo "Read \`$OWNER_MD\` in full now, first of all: it outranks everything above."
+fi
 exit 0
