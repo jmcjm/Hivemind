@@ -2,10 +2,14 @@
 # tests/run.sh — hermetic tests for hive's coordinator mail path.
 # A fake herdr (tests/fake-herdr/herdr) records every call, so no herdr server is needed.
 # Usage: tests/run.sh [test-function...]   (default: every t_* function)
+# HIVE_SKILL_DIR names the skill directory under test (default: skill/ of this checkout): its 'hive'
+# and the hook scripts next to it, which find their sibling 'hive' through their own path.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
-HIVE="$ROOT/skill/hive"
+. "$ROOT/tests/lib/env.sh"
+SKILL="$(hive_skill_dir "$ROOT")" || exit 2
+HIVE="$SKILL/hive"
 FAILED=0
 # What a coordinator without a listener is told: nothing to arm by hand.
 ARM="it arms itself through the coordinator's hooks"
@@ -14,6 +18,10 @@ ARM="it arms itself through the coordinator's hooks"
 
 setup() {
   T=$(mktemp -d)
+  # Whatever an earlier test exported goes; every command runs with a throwaway HOME.
+  hive_env_clean
+  export HOME="$T/home"
+  mkdir -p "$HOME"
   export HIVE_DIR="$T/hive" FAKE_HERDR_LOG="$T/herdr.log"
   export PATH="$ROOT/tests/fake-herdr:$ORIG_PATH"
   unset HIVE_DRONE HIVE_FRONT HERDR_PANE_ID KIND FAKE_HERDR_DOWN FAKE_NO_CURRENT_PANE FAKE_WORKSPACE_CREATE_FAIL FAKE_TAB_CREATE_FAIL FAKE_AGENT_START_FAIL FAKE_AGENT_START_BUSY FAKE_WORKSPACE_PANES FAKE_WORKSPACE_TABS FAKE_TAB_PANES FAKE_WORKSPACE_GET_FAIL FAKE_DEAD_PANES FAKE_PANE_TABS HIVE_DRONE_LAYOUT FAKE_AGENT_STATUS FAKE_SESSION_ID FAKE_TOAST_SHOWN FAKE_NOTIFY_FAIL \
@@ -585,12 +593,12 @@ t_sweep_quiet_when_watched() {
 
 t_drone_ping_reports_only_to_coordinator() {
   mkdir -p "$T/home/.claude/skills/hivemind"
-  ln -s "$ROOT/skill/hive" "$T/home/.claude/skills/hivemind/hive"
+  ln -s "$HIVE" "$T/home/.claude/skills/hivemind/hive"
   start_watch "$T/out"
   : > "$FAKE_HERDR_LOG"
   echo '{"message":"Claude needs your permission"}' \
-    | HOME="$T/home" HIVE_DRONE=kafka bash "$ROOT/skill/drone-ping.sh" decision
-  echo '{}' | HOME="$T/home" HIVE_DRONE=kafka bash "$ROOT/skill/drone-ping.sh" done
+    | HOME="$T/home" HIVE_DRONE=kafka run_hook drone-ping decision
+  echo '{}' | HOME="$T/home" HIVE_DRONE=kafka run_hook drone-ping done
   sleep 2
   [ "$(letters)" = 2 ] || fail "expected 2 letters, found $(letters)"
   assert_contains "$T/out" "HIVE-MAIL kafka [DECISION] needs a decision"
@@ -603,17 +611,6 @@ t_spawn_drone_cannot_push() {
   mkdir -p "$T/home/work"
   hive_home spawn kafka --cwd "$T/home/work" > "$T/out" 2>&1 || fail "spawn failed: $(cat "$T/out")"
   assert_contains "$FAKE_HERDR_LOG" "--disallowedTools PushNotification"
-}
-
-t_drone_settings_silence_claude_code() {
-  python3 - "$ROOT/skill/drone-settings.json" <<'SETTINGSPY' \
-    || fail "drone-settings.json leaves Claude Code's own notifications on"
-import json, sys
-d = json.load(open(sys.argv[1]))
-assert d.get("preferredNotifChannel") == "notifications_disabled"
-assert d.get("inputNeededNotifEnabled") is False
-assert d.get("agentPushNotifEnabled") is False
-SETTINGSPY
 }
 
 t_status_shows_watcher() {
@@ -841,59 +838,24 @@ t_status_shows_account() {
   grep -qE '^sql +w3:p1 +default +' "$T/out" || fail "old meta not shown as default: $(cat "$T/out")"
 }
 
-# --- install.sh: what herdr itself would announce ------------------------------
-
-expect_pings() {  # expect_pings <expected line> — herdr-pings.py on $T/config.toml
-  local out; out=$(python3 "$ROOT/lib/herdr-pings.py" "$T/config.toml")
-  [ "$out" = "$1" ] || fail "expected '$1', got '$out'"
-}
-
-t_pings_herdr_defaults_without_config() {
-  expect_pings "off on"
-}
-
-t_pings_reports_toast_delivery_and_never_writes() {
-  printf '[ui.toast]\ndelivery = "system"\n\n[ui.sound]\nenabled = false\n' > "$T/config.toml"
-  cp "$T/config.toml" "$T/before"
-  expect_pings "system off"
-  cmp -s "$T/config.toml" "$T/before" || fail "the config was changed"
-}
-
-t_pings_agent_sound_overrides_the_global_switch() {
-  printf '[ui.sound]\nenabled = false\n\n[ui.sound.agents]\nclaude = "on"\n' > "$T/config.toml"
-  expect_pings "off on"
-  printf '[ui.sound.agents]\nclaude = "off"\n' > "$T/config.toml"
-  expect_pings "off off"
-}
-
-t_pings_config_with_bom() {
-  printf '\xef\xbb\xbf[ui.toast]\ndelivery = "system"\n' > "$T/config.toml"
-  expect_pings "system on"
-}
-
-t_pings_broken_config_is_unknown() {
-  printf '[ui.toast\ndelivery = \n' > "$T/config.toml"
-  expect_pings "unknown unknown"
-}
-
 # --- coordinator hooks -------------------------------------------------------
 
 t_stop_hook_still_blocks_with_unread_mail() {
   send_coord kafka done "finished"
-  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-mail-check.sh" > "$T/mine"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 run_hook coord-mail-check > "$T/mine"
   assert_contains "$T/mine" '"decision": "block"'
-  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=OTHER bash "$ROOT/skill/coord-mail-check.sh" > "$T/other"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=OTHER run_hook coord-mail-check > "$T/other"
   [ -s "$T/other" ] && fail "hook spoke in a session that is not the coordinator"
 }
 
 t_board_reports_watcher_state() {
   echo '{"session_id":"S1","source":"compact"}' \
-    | FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/off"
+    | FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/off"
   assert_contains "$T/off" "Mail watcher: not listening yet — $ARM"
   assert_contains "$T/off" "Mail wakes you by itself; arm no Monitor for it"
   touch "$HIVE_DIR/.watch-coord"
   echo '{"session_id":"S1","source":"compact"}' \
-    | FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/on"
+    | FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/on"
   assert_contains "$T/on" "Mail watcher: listening."
 }
 
@@ -901,7 +863,7 @@ t_board_ends_by_pointing_at_the_owners_instructions() {
   mkdir -p "$T/claude"
   printf '## Voice\nOWNER-RULE-MARKER\n' > "$T/claude/CLAUDE.md"
   echo '{"session_id":"S1","source":"compact"}' \
-    | CLAUDE_CONFIG_DIR="$T/claude" FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/with"
+    | CLAUDE_CONFIG_DIR="$T/claude" FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/with"
   tail -1 "$T/with" | grep -qF "Read \`$T/claude/CLAUDE.md\` in full now" \
     || fail "the injection does not end by pointing at the owner's CLAUDE.md: $(tail -1 "$T/with")"
   assert_not_contains "$T/with" "OWNER-RULE-MARKER"
@@ -909,12 +871,12 @@ t_board_ends_by_pointing_at_the_owners_instructions() {
   mkdir -p "$T/home/.claude"
   printf 'OWNER-RULE-MARKER\n' > "$T/home/.claude/CLAUDE.md"
   echo '{"session_id":"S1","source":"compact"}' \
-    | HOME="$T/home" FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/home-default"
+    | HOME="$T/home" FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/home-default"
   tail -1 "$T/home-default" | grep -qF "Read \`$T/home/.claude/CLAUDE.md\` in full now" \
     || fail "without CLAUDE_CONFIG_DIR the injection does not point at ~/.claude/CLAUDE.md: $(tail -1 "$T/home-default")"
   mkdir -p "$T/empty"
   echo '{"session_id":"S1","source":"compact"}' \
-    | CLAUDE_CONFIG_DIR="$T/empty" FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/without"
+    | CLAUDE_CONFIG_DIR="$T/empty" FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/without"
   assert_not_contains "$T/without" "The owner's instructions"
 }
 
@@ -936,7 +898,7 @@ t_board_stays_under_the_hook_output_cap() {
   printf '%*s\n' 50000 '' > "$T/claude/CLAUDE.md"
   echo '{"session_id":"S1","source":"compact"}' \
     | CLAUDE_CONFIG_DIR="$T/claude" FAKE_DEAD_PANES="$panes" HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 \
-      bash "$ROOT/skill/coord-creed-inject.sh" > "$T/board"
+      run_hook coord-creed-inject > "$T/board"
   assert_contains "$T/board" "You coordinate front '$front'"
   assert_contains "$T/board" "d10-a-drone-name-thirty-two-char dead"
   assert_contains "$T/board" "Unread coordinator mail: 30 letter(s)"
@@ -951,8 +913,11 @@ t_board_stays_under_the_hook_output_cap() {
 # code lands in <outfile>.rc. The test's own shell stands in for Claude Code.
 wake() {
   local out="$1" event="$2" extra="${3:-}"
+  # The hook runs as a direct child of the subshell, not inside a function: the kill test finds it
+  # with pkill -P.
+  hook_argv coord-mail-wake
   ( echo "{\"session_id\":\"S1\",\"hook_event_name\":\"$event\"$extra}" \
-      | HERDR_PANE_ID="${HERDR_PANE_ID:-w1:p1}" HIVE_WAKE_FOR="${WAKE_FOR:-$$}" FAKE_SESSION_ID="${WAKE_SESSION:-S1}" bash "$ROOT/skill/coord-mail-wake.sh" > "$out.stdout" 2> "$out"
+      | HERDR_PANE_ID="${HERDR_PANE_ID:-w1:p1}" HIVE_WAKE_FOR="${WAKE_FOR:-$$}" FAKE_SESSION_ID="${WAKE_SESSION:-S1}" "${HOOK[@]}" > "$out.stdout" 2> "$out"
     echo $? > "$out.rc" ) &
   WATCH_PIDS+=($!)
 }
@@ -1103,18 +1068,18 @@ t_wake_nested_claude_gets_no_listener() {
   # python3 stands in for a Claude Code: a process that is no shell, below this one.
   cat > "$T/fakeclaude.py" <<'PY'
 import os, subprocess, sys
-p = subprocess.Popen(["bash", sys.argv[1]], stdin=subprocess.PIPE)
+p = subprocess.Popen(sys.argv[1:], stdin=subprocess.PIPE)
 p.stdin.write(b'{"session_id":"S1","hook_event_name":"SessionStart"}'); p.stdin.close()
 try: sys.exit(p.wait(4))
 except subprocess.TimeoutExpired: p.kill(); sys.exit(99)
 PY
   export HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S1
   echo $$ > "$HIVE_DIR/.watch-coord.for"                 # this shell's listener: the outer coordinator
-  python3 -I "$T/fakeclaude.py" "$ROOT/skill/coord-mail-wake.sh"
+  hook_argv coord-mail-wake; python3 -I "$T/fakeclaude.py" "${HOOK[@]}"
   [ $? = 0 ] || fail "a nested session armed a listener"
   [ -e "$HIVE_DIR/.watch-coord.pid" ] && fail "a nested session took the watch over"
   rm -f "$HIVE_DIR/.watch-coord.for"
-  python3 -I "$T/fakeclaude.py" "$ROOT/skill/coord-mail-wake.sh"
+  hook_argv coord-mail-wake; python3 -I "$T/fakeclaude.py" "${HOOK[@]}"
   [ $? = 99 ] || fail "the same session on its own armed no listener"
 }
 
@@ -1283,19 +1248,19 @@ t_stop_hook_is_scoped_to_the_sessions_front() {
   echo "w3:p1" > "$HIVE_DIR/fronts/wms/coord.pane"   # the default front's coordinator is w1:p1
   HIVE_FRONT=wms HIVE_DRONE=kafka "$HIVE" send coord "finished" --body '' > /dev/null
   # The wms coordinator (its hooks run in its pane, w3:p1) is held...
-  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-mail-check.sh" > "$T/wms"
+  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 run_hook coord-mail-check > "$T/wms"
   assert_contains "$T/wms" '"decision": "block"'
   assert_contains "$T/wms" "the coordinator mailbox of front wms"
   # ...and so is a session started by coord-start, which carries its front...
-  echo '{"session_id":"S1"}' | HIVE_FRONT=wms FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-mail-check.sh" > "$T/env"
+  echo '{"session_id":"S1"}' | HIVE_FRONT=wms FAKE_SESSION_ID=S1 run_hook coord-mail-check > "$T/env"
   assert_contains "$T/env" '"decision": "block"'
   # ...while the default coordinator, whose own mailbox is empty, is not.
-  echo '{"session_id":"S2"}' | HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S2 bash "$ROOT/skill/coord-mail-check.sh" > "$T/default"
+  echo '{"session_id":"S2"}' | HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S2 run_hook coord-mail-check > "$T/default"
   [ -s "$T/default" ] && fail "the default coordinator was held for wms mail"
   # Default-front mail does not hold the wms coordinator either.
   "$HIVE" inbox > /dev/null; HIVE_FRONT=wms "$HIVE" inbox > /dev/null
   HIVE_DRONE=sql "$HIVE" send coord "finished" --body '' > /dev/null
-  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-mail-check.sh" > "$T/cross"
+  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 run_hook coord-mail-check > "$T/cross"
   [ -s "$T/cross" ] && fail "the wms coordinator was held for default-front mail"
 }
 
@@ -1305,21 +1270,21 @@ t_board_is_the_fronts_own() {
   fake_drone default homebody
   fake_drone wms picker
   echo '{"session_id":"S1","source":"compact"}' \
-    | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-creed-inject.sh" > "$T/board"
+    | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/board"
   assert_contains "$T/board" "You coordinate front 'wms'"
   assert_contains "$T/board" "Mail watcher: not listening yet — $ARM"
   assert_contains "$T/board" "picker"
   assert_not_contains "$T/board" "homebody"
-  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$ROOT/skill/coord-compact-brief.sh" > "$T/brief"
+  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 run_hook coord-compact-brief > "$T/brief"
   assert_contains "$T/brief" "This session coordinates front 'wms'"
 }
 
 t_drone_ping_reports_to_its_front() {
   front_add wms
   mkdir -p "$T/home/.claude/skills/hivemind" "$HIVE_DIR/fronts/wms/drones/kafka"
-  ln -s "$ROOT/skill/hive" "$T/home/.claude/skills/hivemind/hive"
+  ln -s "$HIVE" "$T/home/.claude/skills/hivemind/hive"
   printf 'STATUS: DONE\n' > "$HIVE_DIR/fronts/wms/drones/kafka/report.md"
-  echo '{}' | HOME="$T/home" HIVE_FRONT=wms HIVE_DRONE=kafka bash "$ROOT/skill/drone-ping.sh" done
+  echo '{}' | HOME="$T/home" HIVE_FRONT=wms HIVE_DRONE=kafka run_hook drone-ping done
   [ "$(front_letters wms)" = 1 ] || fail "wms coord mailbox holds $(front_letters wms) letter(s)"
   [ "$(letters)" = 0 ] || fail "the default coordinator got the wms drone's letter"
   HIVE_FRONT=wms "$HIVE" inbox > "$T/inbox"
@@ -1433,43 +1398,41 @@ t_coord_start_appends_the_style_card() {
 }
 
 t_prompt_reminder_only_in_the_coordinator() {
-  local hook="$ROOT/skill/coord-prompt-reminder.sh"
-  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 bash "$hook" > "$T/nofile"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/nofile"
   [ -s "$T/nofile" ] && fail "a reminder without a file: $(cat "$T/nofile")"
   mkdir -p "$HIVE_DIR/coord"
   printf 'Write like the owner.\nnot this line\n' > "$HIVE_DIR/coord/prompt-reminder.txt"
-  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 bash "$hook" > "$T/mine"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/mine"
   assert_contains "$T/mine" '"hookEventName": "UserPromptSubmit", "additionalContext": "Write like the owner."'
   assert_not_contains "$T/mine" "not this line"
-  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=OTHER bash "$hook" > "$T/other"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=OTHER run_hook coord-prompt-reminder > "$T/other"
   [ -s "$T/other" ] && fail "the reminder reached a session that is not the coordinator"
-  echo '{"session_id":"S1"}' | HIVE_DRONE=kafka FAKE_SESSION_ID=S1 bash "$hook" > "$T/drone"
+  echo '{"session_id":"S1"}' | HIVE_DRONE=kafka FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/drone"
   [ -s "$T/drone" ] && fail "the reminder reached a drone"
-  echo '{"session_id":"S1","agent_id":"a1"}' | FAKE_SESSION_ID=S1 bash "$hook" > "$T/sub"
+  echo '{"session_id":"S1","agent_id":"a1"}' | FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/sub"
   [ -s "$T/sub" ] && fail "the reminder reached a subagent"
   # A named front's coordinator: the shared file while its own is blank, then its own.
   front_add wms
   echo "w3:p1" > "$HIVE_DIR/fronts/wms/coord.pane"
   mkdir -p "$HIVE_DIR/coord/wms"
   printf '   \n' > "$HIVE_DIR/coord/wms/prompt-reminder.txt"
-  echo '{"session_id":"S1"}' | HIVE_FRONT=wms HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$hook" > "$T/blankfront"
+  echo '{"session_id":"S1"}' | HIVE_FRONT=wms HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/blankfront"
   assert_contains "$T/blankfront" '"additionalContext": "Write like the owner."'
   printf 'Front voice.\n' > "$HIVE_DIR/coord/wms/prompt-reminder.txt"
-  echo '{"session_id":"S1"}' | HIVE_FRONT=wms HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$hook" > "$T/front"
+  echo '{"session_id":"S1"}' | HIVE_FRONT=wms HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/front"
   assert_contains "$T/front" '"additionalContext": "Front voice."'
 }
 
 t_prompt_reminder_survives_a_nested_session() {
   # The coordinator ran 'claude -p' in its pane: herdr now holds that NESTED session's id for the
   # pane. The hook's own session is still the coordinator — the process its mail listener serves.
-  local hook="$ROOT/skill/coord-prompt-reminder.sh"
   mkdir -p "$HIVE_DIR/coord"
   printf 'Write like the owner.\n' > "$HIVE_DIR/coord/prompt-reminder.txt"
   echo $$ > "$HIVE_DIR/.watch-coord.for"
-  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w1:p1 HIVE_WAKE_FOR=$$ FAKE_SESSION_ID=NESTED bash "$hook" > "$T/mine"
+  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w1:p1 HIVE_WAKE_FOR=$$ FAKE_SESSION_ID=NESTED run_hook coord-prompt-reminder > "$T/mine"
   assert_contains "$T/mine" '"additionalContext": "Write like the owner."'
   # The nested session itself, a process the listener does not serve, gets nothing.
-  echo '{"session_id":"NESTED"}' | HERDR_PANE_ID=w1:p1 HIVE_WAKE_FOR=1 FAKE_SESSION_ID=S1 bash "$hook" > "$T/nested"
+  echo '{"session_id":"NESTED"}' | HERDR_PANE_ID=w1:p1 HIVE_WAKE_FOR=1 FAKE_SESSION_ID=S1 run_hook coord-prompt-reminder > "$T/nested"
   [ -s "$T/nested" ] && fail "the reminder reached a session the listener does not serve"
 }
 

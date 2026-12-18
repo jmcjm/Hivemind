@@ -6,12 +6,14 @@
 # own lines replaced (fixtures/panel-*.txt): two from Claude Code 2.1.294, which still had a session
 # limit, and panel-week-only.txt from a later one, which shows the week alone; the rest built in the
 # same layout by panel() below.
-# Without an argument it tests skill/hive of this checkout.
+# Without an argument it tests the hive of $HIVE_SKILL_DIR, else skill/hive of this checkout.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-HIVE="$(readlink -f "${1:-$ROOT/skill/hive}")"
+. "$ROOT/tests/lib/env.sh"
+if [ -n "${1:-}" ]; then HIVE="$(readlink -f "$1")"; hive_skill_dir "$ROOT" "$(dirname "$HIVE")" >/dev/null || exit 2
+else HIVE="$(hive_skill_dir "$ROOT")/hive" || exit 2; fi
 [ -x "$HIVE" ] || { echo "not executable: $HIVE" >&2; exit 2; }
 echo "testing: $HIVE"
 
