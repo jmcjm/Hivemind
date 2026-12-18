@@ -1,0 +1,8 @@
+{
+ "ts": "2026-12-18 23:07:25",
+ "from": "front:coord@host",
+ "to": "coord",
+ "kind": "msg",
+ "subject": "sender with colon and at",
+ "body": "x"
+}

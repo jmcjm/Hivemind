@@ -1,0 +1,8 @@
+{
+ "ts": "2026-12-18 23:07:25",
+ "from": "ops",
+ "to": "coord",
+ "kind": "msg",
+ "subject": "  spaced subject  ",
+ "body": "\n\n  leading blank lines\r\nCRLF line\u000bVT\fFF\u001c FSNEL\n\n  trailing  \n\n"
+}

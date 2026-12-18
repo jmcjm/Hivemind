@@ -1,0 +1,21 @@
+L	<BOX>/01-kafka.json	kafka [message] plain subject
+L	<BOX>/02-kafka.json	kafka [finished] finished a turn (report: DONE)
+L	<BOX>/03-sql.json	sql [DECISION] tab here esc [1m cr  del  soh
+L	<BOX>/04-web.json	web [message] quotes " and \ and </script> and 'single'
+L	<BOX>/05-kafka.json	kafka [finished] finished a turn (report: no report)
+L	<BOX>/06-kafka.json	kafka [finished] finished a turn (report: no reporting at all)
+L	<BOX>/07-kafka.json	kafka [finished] finished a turn (report: no report_x)
+L	<BOX>/08-ops.json	ops [message] spaced subject
+L	<BOX>/09-ops.json	ops [message] empty body
+L	<BOX>/10-front:coord@host.json	front:coord@host [message] sender with colon and at
+L	<BOX>/50-truncated.json	? [message] (unreadable letter: 50-truncated.json)
+L	<BOX>/51-array.json	? [message] (unreadable letter: 51-array.json)
+L	<BOX>/52-latin1.json	? [message] (unreadable letter: 52-latin1.json)
+L	<BOX>/53-bom.json	? [message] (unreadable letter: 53-bom.json)
+L	<BOX>/54-empty-object.json	? [message] 
+L	<BOX>/55-nulls.json	? [finished] 
+L	<BOX>/56-other-types.json	7 [message] 12.5
+L	<BOX>/57-duplicates.json	dup-last [DECISION] last wins
+L	<BOX>/58-escapes.json	esc [message] ż😀
+L	<BOX>/60-zero-bytes.json	? [message] (unreadable letter: 60-zero-bytes.json)
+L	<BOX>/61-whitespace.json	ws [message] surrounding whitespace

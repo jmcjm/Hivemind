@@ -1,0 +1,8 @@
+{
+ "ts": "2026-12-18 23:07:24",
+ "from": "web",
+ "to": "coord",
+ "kind": "msg",
+ "subject": "quotes \" and \\ and </script> and 'single'",
+ "body": "sep arator  nbsp"
+}
