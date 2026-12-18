@@ -1,0 +1,26 @@
+#compdef hive
+# zsh completion for hive. install.sh puts it where compinit finds it by itself
+# (~/.local/share/zsh/site-functions, or oh-my-zsh's custom/completions).
+# What to offer comes from 'hive _complete' at every Tab, read from disk, so this file never goes
+# stale when hive gains a command or a drone: the first line it prints is the kind (words, files,
+# dirs, none), then for words one candidate per line, optionally a tab and a description.
+
+local -a reply cands
+local line word
+reply=("${(@f)$(command hive _complete $((CURRENT - 1)) "${words[@]}" 2>/dev/null)}")
+case ${reply[1]} in
+  files) _files ;;
+  dirs)  _files -/ ;;
+  words)
+    for line in "${(@)reply[2,-1]}"; do
+      [[ -n $line ]] || continue
+      word=${line%%$'\t'*}
+      if [[ $line == *$'\t'* ]]; then
+        cands+=("${word//:/\\:}:${line#*$'\t'}")
+      else
+        cands+=("${word//:/\\:}")
+      fi
+    done
+    _describe -t hive 'hive' cands ;;
+  *) return 1 ;;
+esac

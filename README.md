@@ -17,7 +17,7 @@ cd claude-hivemind
 ```
 
 Idempotent. Every overwritten file lands as `*.bak-<timestamp>` first. It does six things:
-checks requirements, copies the skill, exposes `hive` in PATH, installs the herdr↔Claude Code
+checks requirements, copies the skill, exposes `hive` in PATH with Tab completion, installs the herdr↔Claude Code
 integration, appends a section to `~/.claude/CLAUDE.md`, verifies syntax.
 
 **Requirements:** `herdr` **≥ 0.8** (tested on 0.8.2 and 0.9.1 — 0.7.5 removed `agent send` and the
@@ -31,6 +31,15 @@ keeps running, and a newer client refuses it (`protocol_mismatch`) — until the
 reads as `dead`. `herdr status` shows `restart_needed: yes`. `herdr server stop` ends every pane
 process, so do it when no drone is working, then start `herdr` again. Re-run `./install.sh` too:
 it refreshes the herdr↔Claude Code integration, which herdr versions along with itself.
+
+**Tab completion** needs no setup: `install.sh` puts `_hive` where zsh's `compinit` autoloads it
+(`~/.local/share/zsh/site-functions` when that is on your `fpath`, else oh-my-zsh's
+`custom/completions`) and `hive` where bash-completion finds it. Open a new shell and `hive <Tab>`
+offers the commands, their flags, the drones and fronts of the swarm, and files where a command takes
+one. The names come from disk at every Tab (`hive _complete`), so the installed files never go stale.
+Plain zsh without oh-my-zsh and without that directory on `fpath` needs one line in `~/.zshrc`,
+before `compinit`: `fpath=(~/.local/share/zsh/site-functions $fpath)`. A shell that runs
+`compinit -C` keeps an old `~/.zcompdump` and does not see the new file: `rm ~/.zcompdump*` once.
 
 ## Verifying the 1:1 reproduction
 
@@ -80,6 +89,8 @@ If no notification arrived — see "Diagnostics" below.
 | `~/.claude/skills/hivemind/clickup.conf.example`, `taxonomy.tsv.example` | commented examples of the ClickUp config and tag taxonomy — never read by `hive` |
 | `~/.herdr-hive/clickup/` | optional, written by you: `config` and `taxonomy.tsv` turn ClickUp tracking on; the sync keeps its cache, state and log here |
 | `~/.local/bin/hive` | symlink so drones have `hive` in PATH |
+| `~/.local/share/zsh/site-functions/_hive` (or `~/.oh-my-zsh/custom/completions/_hive`) | zsh Tab completion, autoloaded by `compinit` |
+| `~/.local/share/bash-completion/completions/hive` | bash Tab completion, loaded by bash-completion on the first Tab |
 | `~/.claude/CLAUDE.md` | the "Hivemind" section — the coordinator's identity |
 | `~/.claude/hooks/herdr-agent-state.sh` | installed by `herdr integration install claude` |
 | `~/.herdr-hive/drones/<name>/` | `meta.json`, `brief.md`, `report.md` |
@@ -453,4 +464,5 @@ drone lands on" in `skill/SKILL.md`.
   `tests/accounts/test-accounts.sh` — the accounts table, the selection and the `/usage` parser against a
   fake tmux and captured panels; `tests/ctx/test-ctx.sh` — quiet mail and coalescing, sweep
   deduplication and background shells, `Rules:` expansion, `coord-start`, the context guard and the
-  backstop. None starts a real session.
+  backstop; `tests/completion/test-completion.sh` — a real Tab in zsh and bash, and the completed
+  commands against the dispatch. None starts a real session.

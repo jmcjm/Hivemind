@@ -74,6 +74,53 @@ case ":$PATH:" in
   *":$BIN_DST:"*) ok "$BIN_DST is in PATH" ;;
   *) warn "$BIN_DST is NOT in PATH — add to ~/.zshrc: export PATH=\"\$HOME/.local/bin:\$PATH\"" ;;
 esac
+# Tab completion, found by the shells themselves: bash-completion loads its user directory on the
+# first Tab after 'hive', compinit autoloads every _<command> file on fpath. Both files only ask
+# 'hive _complete' what to offer, so they never need reinstalling when hive or the swarm changes.
+DATA_DST="${XDG_DATA_HOME:-$HOME/.local/share}"
+mkdir -p "$DATA_DST/bash-completion/completions"
+cp "$SRC/completion/hive.bash" "$DATA_DST/bash-completion/completions/hive"
+ok "bash completion in $DATA_DST/bash-completion/completions/hive (needs the bash-completion package)"
+ZSH_FN_DST="$DATA_DST/zsh/site-functions"
+mkdir -p "$ZSH_FN_DST"
+cp "$SRC/completion/_hive" "$ZSH_FN_DST/_hive"
+if command -v zsh >/dev/null; then
+  # Ask the user's own interactive zsh, .zshrc included, for its fpath and its oh-my-zsh paths: the
+  # .zshrc oh-my-zsh writes sets ZSH_CUSTOM without exporting it, so this bash cannot see the value
+  # zsh uses. Each answer line carries a prefix, which keeps anything .zshrc prints out of it; the
+  # leading empty line ends a greeting that does not end in a newline of its own. Whatever arrived
+  # before a failure is kept; an empty or partial answer ends in the warnings below. An interactive
+  # zsh ignores the SIGTERM timeout sends, so a .zshrc that loops in zsh itself needs -k's SIGKILL.
+  # The answer goes to a file, not a pipe: a process .zshrc leaves in the background (nohup daemon &)
+  # keeps zsh's stdout open, and a command substitution would wait for that to close forever.
+  ZSH_ANSWER_FILE=$(mktemp)
+  timeout -k 5 15 zsh -ic 'print -rl -- "" "custom:${ZSH_CUSTOM-}" "omz:${ZSH-}" "${(@)fpath/#/fpath:}"' \
+    </dev/null >"$ZSH_ANSWER_FILE" 2>/dev/null || true  # a .zshrc that exits, execs or hangs must not end the install
+  ZSH_ANSWER=$(cat "$ZSH_ANSWER_FILE")
+  rm -f "$ZSH_ANSWER_FILE"
+  ZSH_FPATH=$(sed -n 's/^fpath://p' <<<"$ZSH_ANSWER")
+  OMZ_HOME=$(sed -n 's/^omz://p' <<<"$ZSH_ANSWER" | head -n 1)
+  OMZ_HOME="${OMZ_HOME:-${ZSH:-$HOME/.oh-my-zsh}}"
+  OMZ_CUSTOM=$(sed -n 's/^custom://p' <<<"$ZSH_ANSWER" | head -n 1)
+  OMZ_DST="${OMZ_CUSTOM:-$OMZ_HOME/custom}/completions"
+  on_fpath() { grep -qxF "$1" <<<"$ZSH_FPATH"; }
+  ZSH_FPATH_HINT="add before compinit in ~/.zshrc: fpath=(\"$ZSH_FN_DST\" \$fpath)"
+  # A copy an earlier install left in oh-my-zsh is refreshed every time, so it never goes stale.
+  [ -f "$OMZ_DST/_hive" ] && cp "$SRC/completion/_hive" "$OMZ_DST/_hive"
+  if on_fpath "$ZSH_FN_DST"; then
+    ok "zsh completion in $ZSH_FN_DST/_hive"
+  elif [ -d "$OMZ_HOME" ]; then
+    mkdir -p "$OMZ_DST"
+    cp "$SRC/completion/_hive" "$OMZ_DST/_hive"
+    if on_fpath "$OMZ_DST"; then
+      ok "zsh completion in $OMZ_DST/_hive (oh-my-zsh; $ZSH_FN_DST is not on fpath)"
+    else
+      warn "zsh completion is in $OMZ_DST/_hive and $ZSH_FN_DST/_hive, but zsh's fpath has neither — $ZSH_FPATH_HINT"
+    fi
+  else
+    warn "zsh completion is in $ZSH_FN_DST/_hive, which is not on fpath — $ZSH_FPATH_HINT"
+  fi
+fi
 
 echo "== 4/9 herdr ↔ Claude Code integration =="
 # The SessionStart hook reports session_id and transcript to herdr — without it `hive revive` does not work.
