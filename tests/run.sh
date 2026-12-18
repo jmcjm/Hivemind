@@ -424,6 +424,22 @@ t_sweep_notifies_when_unwatched() {
   assert_contains "$T/out" "sweep: unwatched-mail alert (1 letters) via notify-send"
 }
 
+# Without a reachable herdr server every drone would read as dead and every letter as unheard: the
+# sweep stays silent instead of mailing about all of them (the disk check still runs first).
+t_sweep_silent_when_herdr_unreachable() {
+  send_coord kafka msg "a question"
+  coord_gone
+  mkdir -p "$HIVE_DIR/drones/kafka"
+  echo '{"name":"kafka","pane_id":"w9:p9","session_id":"s"}' > "$HIVE_DIR/drones/kafka/meta.json"
+  echo "# brief" > "$HIVE_DIR/drones/kafka/brief.md"
+  : > "$FAKE_HERDR_LOG"
+  FAKE_HERDR_DOWN=1 "$HIVE" sweep > "$T/out" 2>&1 || fail "sweep failed: $(cat "$T/out")"
+  [ ! -s "$T/out" ] || fail "sweep said: $(cat "$T/out")"
+  [ "$(alerts)" = 0 ] || fail "an alert went out without herdr"
+  [ "$(letters)" = 1 ] || fail "the sweep mailed the coordinator without herdr"
+  ls -A "$HIVE_DIR/drones/kafka" | grep -q '^\.sweep-' && fail "a sweep verdict was recorded without herdr"
+}
+
 t_sweep_names_a_herdr_toast_for_what_it_is() {
   # No desktop notifier: the alert is a herdr toast, and "shown" is all herdr says — also for a
   # toast its client drops. The journal must not read as if somebody had seen it.
