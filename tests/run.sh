@@ -1979,6 +1979,368 @@ t_disk_warning_at_most_once_per_period() {
   [ "$(letters)" = 2 ] || fail "no disk letter after the period: $(letters)"
 }
 
+# --- commands without a test before the parity harness -------------------------
+# Characterisation of the bash hive: what each command prints, types into a pane and exits with.
+# Exact argv assertions read the lossless call log ($FAKE_HERDR_LOG.jsonl, one JSON array per call).
+
+# called <program> <arg>... — that exact call (every argument whole) is in the lossless log.
+called() {
+  local want
+  want=$(python3 -c 'import json,sys; print(json.dumps(sys.argv[1:], ensure_ascii=False, separators=(",", ":")))' "$@")
+  grep -qxF -- "$want" "$FAKE_HERDR_LOG.jsonl" 2>/dev/null
+}
+# typed — how many calls put input into a pane: prompts, keys, text.
+typed() { grep -cE '^(agent prompt|agent send-keys|pane send-keys|pane send-text) ' "$FAKE_HERDR_LOG"; }
+
+# screen <pane> <text> — what 'pane read' shows for that pane; screen_next: what it shows after the
+# next input call.
+screen()      { mkdir -p "$T/screens"; export FAKE_SCREENS="$T/screens"; printf '%b' "$2" > "$T/screens/$1"; }
+screen_next() { mkdir -p "$T/screens"; export FAKE_SCREENS="$T/screens"; printf '%b' "$2" > "$T/screens/$1.next"; }
+PROMPT_EMPTY='● Done.\n\n────────\n❯ \n────────\n'
+PROMPT_TYPED='● Done.\n\n────────\n❯ half a sentence the human typed\n────────\n'
+# Claude Code's suggested prompt: ghost text drawn dim (SGR 2). Enter does not send it.
+PROMPT_GHOST='● Done.\n\n────────\n❯ \033[2mTry "fix the tests"\033[0m\n────────\n'
+
+t_lossless_log_keeps_arguments_whole() {
+  fake_drone default kafka w2:p1
+  "$HIVE" say kafka $'two words, a "quote",\na newline and --flags' > /dev/null 2>&1 || fail "say failed"
+  called herdr agent prompt kafka $'two words, a "quote",\na newline and --flags' \
+    || fail "the call is not in the lossless log whole: $(cat "$FAKE_HERDR_LOG.jsonl")"
+}
+
+t_say_types_the_text_into_the_drone() {
+  fake_drone default kafka w2:p1
+  screen w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" say kafka -- fix --force now > "$T/out" 2>&1 || fail "say failed: $(cat "$T/out")"
+  called herdr agent prompt kafka "-- fix --force now" || fail "text not sent as one argument: $(cat "$FAKE_HERDR_LOG.jsonl")"
+  assert_contains "$T/out" "say: kafka <- -- fix --force now"
+  printf 'from stdin\nsecond line\n' | "$HIVE" say kafka - > "$T/stdin" 2>&1 || fail "say - failed: $(cat "$T/stdin")"
+  called herdr agent prompt kafka $'from stdin\nsecond line' || fail "stdin text not sent whole"
+  : | "$HIVE" say kafka - > "$T/empty" 2>&1 && fail "say with empty stdin succeeded"
+  assert_contains "$T/empty" "hive: say: stdin was empty — nothing sent"
+  "$HIVE" say nobody hello > "$T/unknown" 2>&1 && fail "say to an unknown drone succeeded"
+  assert_contains "$T/unknown" "hive: unknown drone: nobody"
+}
+
+t_say_never_types_over_a_human() {
+  fake_drone default kafka w2:p1
+  screen w2:p1 "$PROMPT_TYPED"
+  "$HIVE" say kafka "hello" > "$T/out" 2>&1 && fail "say typed over the human's text"
+  assert_contains "$T/out" 'hive: drone kafka has unsent text in its prompt: "half a sentence the human typed"'
+  [ "$(typed)" = 0 ] || fail "something was typed: $(cat "$FAKE_HERDR_LOG")"
+  # A suggestion drawn dim is not the human's text.
+  screen w2:p1 "$PROMPT_GHOST"
+  "$HIVE" say kafka "hello" > "$T/ghost" 2>&1 || fail "the dim suggestion blocked say: $(cat "$T/ghost")"
+  called herdr agent prompt kafka hello || fail "say did not send past the suggestion"
+}
+
+t_say_reports_a_dialog() {
+  fake_drone default kafka w2:p1
+  mkdir -p "$T/blocked"; cp "$ROOT/tests/fake-herdr/herdr" "$ROOT/tests/fake-herdr/calllog.sh" "$T/blocked/"
+  # The stand-in answers agent_blocked for 'agent prompt' only.
+  sed -i 's|^case "\$1 \${2:-}" in$|[ "$1 ${2:-}" = "agent prompt" ] \&\& { echo "{\\"error\\":{\\"code\\":\\"agent_blocked\\"}}" >\&2; exit 1; }\ncase "$1 ${2:-}" in|' "$T/blocked/herdr"
+  PATH="$T/blocked:$PATH" "$HIVE" say kafka "hello" > "$T/out" 2>&1 && fail "say to a blocked drone succeeded"
+  assert_contains "$T/out" "hive: drone kafka is stuck at a dialog — check: hive peek kafka"
+}
+
+t_clear_empties_the_prompt() {
+  fake_drone default kafka w2:p1
+  screen w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" clear kafka > "$T/clean" 2>&1 || fail "clear of a clean prompt failed"
+  assert_contains "$T/clean" "clear: kafka — prompt already clean"
+  [ "$(typed)" = 0 ] || fail "clear typed into a clean prompt"
+  screen w2:p1 "$PROMPT_TYPED"
+  screen_next w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" clear kafka > "$T/out" 2>&1 || fail "clear failed: $(cat "$T/out")"
+  assert_contains "$T/out" 'clear: kafka — removing from the prompt: "half a sentence the human typed"'
+  assert_contains "$T/out" "clear: kafka — clean"
+  called herdr pane send-keys w2:p1 ctrl+u || fail "no ctrl+u: $(cat "$FAKE_HERDR_LOG")"
+  # Text that survives ctrl+u is reported, not ignored.
+  screen w2:p1 "$PROMPT_TYPED"
+  "$HIVE" clear kafka > "$T/stuck" 2>&1 && fail "clear claimed success with the text still there"
+  assert_contains "$T/stuck" 'hive: failed to clear the prompt (left over: "half a sentence the human typed")'
+}
+
+t_task_types_one_line_pointing_at_the_brief() {
+  fake_drone default kafka w2:p1
+  screen w2:p1 "$PROMPT_EMPTY"
+  printf '# Brief: index the logs\n\n## Boundaries\n- tests only\n' > "$T/brief"
+  FAKE_STATUS_AFTER_PROMPT=working "$HIVE" task kafka "$T/brief" > "$T/out" 2>&1 || fail "task failed: $(cat "$T/out")"
+  local d="$HIVE_DIR/drones/kafka"
+  called herdr agent prompt kafka "Read $d/brief.md and carry out the task it describes." \
+    || fail "not the one-line pointer: $(cat "$FAKE_HERDR_LOG.jsonl")"
+  [ "$(typed)" = 1 ] || fail "typed $(typed) times, expected one prompt"
+  assert_contains "$T/out" "task: kafka <- $d/brief.md (attempt 1)"
+  head -1 "$d/brief.md" | grep -qxF '# Brief: index the logs' || fail "the brief does not start with the original"
+  assert_contains "$d/brief.md" "## Reporting protocol (mandatory)"
+  assert_contains "$d/brief.md" "When the task is finished, WRITE a report to \`$d/report.md\`:"
+  assert_contains "$d/brief.md" "    STATUS: DONE | BLOCKED | FAILED"
+  assert_contains "$d/brief.md" "The report is the only channel to the coordinator — nobody reads your terminal."
+}
+
+t_task_to_a_working_drone_is_queued_once() {
+  fake_drone default kafka w2:p1
+  printf '# Brief\n\n## Boundaries\n- none\n' > "$T/brief"
+  FAKE_AGENT_STATUS=working "$HIVE" task kafka "$T/brief" > "$T/out" 2>&1 || fail "task failed: $(cat "$T/out")"
+  assert_contains "$T/out" "task: kafka is working — task queued, will run after the current turn"
+  [ "$(typed)" = 1 ] || fail "typed $(typed) times into a working drone"
+}
+
+t_task_never_types_over_a_human() {
+  fake_drone default kafka w2:p1
+  screen w2:p1 "$PROMPT_TYPED"
+  printf '# Brief\n\n## Boundaries\n- none\n' > "$T/brief"
+  "$HIVE" task kafka "$T/brief" > "$T/out" 2>&1 && fail "task typed over the human's text"
+  assert_contains "$T/out" 'hive: drone kafka has unsent text in its prompt: "half a sentence the human typed"'
+  assert_contains "$T/out" "Sort the prompt out (hive clear kafka) and retry."
+  [ "$(typed)" = 0 ] || fail "something was typed: $(cat "$FAKE_HERDR_LOG")"
+}
+
+t_wait_ends_on_reports_and_has_a_limit() {
+  fake_drone default kafka w2:p1
+  echo "STATUS: DONE" > "$HIVE_DIR/drones/kafka/report.md"
+  timeout 20 "$HIVE" wait kafka > "$T/out" 2>&1 || fail "wait failed: $(cat "$T/out")"
+  grep -qE '^kafka +w2:p1 +default +idle +DONE ' "$T/out" || fail "no status row after wait: $(cat "$T/out")"
+  fake_drone default sql w3:p1
+  FAKE_AGENT_STATUS=working timeout 20 "$HIVE" wait sql --timeout 0 > "$T/limit" 2>&1 || fail "wait with a limit failed"
+  assert_contains "$T/limit" "wait: 0s limit reached"
+  grep -qE '^sql +w3:p1 +default +working +- ' "$T/limit" || fail "no status row at the limit: $(cat "$T/limit")"
+  # A blocked drone is finished too, just badly: wait returns at once with its row, long before its
+  # 300 s default limit (the outer 10 s turns a wait that keeps waiting into rc 124).
+  local rc
+  FAKE_AGENT_STATUS=blocked timeout 10 "$HIVE" wait sql > "$T/blocked" 2>&1; rc=$?
+  [ "$rc" = 0 ] || fail "wait on a blocked drone: rc $rc (124: it kept waiting)"
+  grep -qE '^sql +w3:p1 +default +blocked +- ' "$T/blocked" || fail "no blocked row: $(cat "$T/blocked")"
+  assert_not_contains "$T/blocked" "limit reached"
+}
+
+t_report_shows_the_report_or_says_why_not() {
+  fake_drone default kafka w2:p1
+  "$HIVE" report kafka > "$T/none" 2>&1 && fail "report without a report succeeded"
+  assert_contains "$T/none" "no report from kafka (status: idle)"
+  printf 'STATUS: DONE\n## Result\nall of it\n' > "$HIVE_DIR/drones/kafka/report.md"
+  "$HIVE" report kafka > "$T/out" 2>&1 || fail "report failed"
+  cmp -s "$T/out" "$HIVE_DIR/drones/kafka/report.md" || fail "report is not the file verbatim: $(cat "$T/out")"
+}
+
+t_mute_and_unmute() {
+  fake_drone default kafka w2:p1
+  "$HIVE" mute kafka > "$T/on" 2>&1 || fail "mute failed"
+  [ -e "$HIVE_DIR/drones/kafka/.mute" ] || fail "no .mute marker"
+  assert_contains "$T/on" "mute: kafka — Stop/Notification hooks silenced"
+  "$HIVE" mute kafka --off > "$T/off" 2>&1 || fail "mute --off failed"
+  [ ! -e "$HIVE_DIR/drones/kafka/.mute" ] || fail ".mute left after --off"
+  assert_contains "$T/off" "mute: kafka — wake-ups enabled again"
+  "$HIVE" mute nobody > "$T/unknown" 2>&1 && fail "mute of an unknown drone succeeded"
+  assert_contains "$T/unknown" "hive: unknown drone: nobody"
+}
+
+t_peek_prints_the_screen() {
+  fake_drone default kafka w2:p1
+  screen w2:p1 'line one\n❯ \n'
+  "$HIVE" peek kafka 5 > "$T/out" 2>&1 || fail "peek failed"
+  [ "$(cat "$T/out")" = "$(printf 'line one\n❯ ')" ] || fail "peek printed: $(cat "$T/out")"
+  called herdr pane read w2:p1 --source visible --lines 5 || fail "peek did not ask for 5 lines"
+  "$HIVE" peek kafka > /dev/null 2>&1
+  called herdr pane read w2:p1 --source visible --lines 40 || fail "peek's default is not 40 lines"
+}
+
+t_unblock_answers_each_dialog() {
+  fake_drone default kafka w2:p1
+  # resume: Enter takes the preselected "Resume from summary".
+  screen w2:p1 '❯ 1. Resume from summary (recommended)\n  2. Resume full session as-is\n'
+  screen_next w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" unblock kafka > "$T/resume" 2>&1 || fail "unblock resume failed: $(cat "$T/resume")"
+  assert_contains "$T/resume" "unblock: kafka answered (resume dialog cleared, status: idle)"
+  called herdr agent send-keys kafka enter || fail "resume: no enter"
+  # trust: the default is "No, exit" — down first.
+  : > "$FAKE_HERDR_LOG"; : > "$FAKE_HERDR_LOG.jsonl"
+  screen w2:p1 'Do you trust this folder?\n❯ 1. No, exit\n  2. Yes, I trust this folder\n'
+  screen_next w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" unblock kafka > "$T/trust" 2>&1 || fail "unblock trust failed: $(cat "$T/trust")"
+  [ "$(grep -E '^agent send-keys' "$FAKE_HERDR_LOG" | tr '\n' '|')" = "agent send-keys kafka down|agent send-keys kafka enter|" ] \
+    || fail "trust: not down then enter: $(cat "$FAKE_HERDR_LOG")"
+  # consent: option 2, then Enter.
+  : > "$FAKE_HERDR_LOG"
+  screen w2:p1 'Bypass Permissions mode\n  1. No, exit\n  2. Yes, I accept\n'
+  screen_next w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" unblock kafka > "$T/consent" 2>&1 || fail "unblock consent failed: $(cat "$T/consent")"
+  [ "$(grep -E '^(agent send-keys|pane send-text)' "$FAKE_HERDR_LOG" | tr '\n' '|')" = "pane send-text w2:p1 2|agent send-keys kafka enter|" ] \
+    || fail "consent: not '2' then enter: $(cat "$FAKE_HERDR_LOG")"
+  # permission: a decision for somebody to look at, never a blind Enter.
+  : > "$FAKE_HERDR_LOG"
+  screen w2:p1 'Bash command\n  rm -rf build\nDo you want to proceed?\n❯ 1. Yes\n'
+  "$HIVE" unblock kafka > "$T/perm" 2>&1 && fail "unblock answered a permission dialog"
+  assert_contains "$T/perm" "hive: unblock: kafka waits on a PERMISSION dialog"
+  [ "$(typed)" = 0 ] || fail "keys sent to a permission dialog"
+  # nothing to answer
+  screen w2:p1 "$PROMPT_EMPTY"
+  "$HIVE" unblock kafka > "$T/none" 2>&1 && fail "unblock without a dialog succeeded"
+  assert_contains "$T/none" "unblock: kafka is not stuck on a dialog hive can answer (status: idle) — nothing sent"
+  [ "$(typed)" = 0 ] || fail "keys sent without a dialog"
+}
+
+t_status_of_one_drone() {
+  fake_drone default kafka w2:p1
+  fake_drone default sql w3:p1
+  echo "STATUS: BLOCKED" > "$HIVE_DIR/drones/sql/report.md"
+  "$HIVE" status sql > "$T/out" 2>&1 || fail "status sql failed"
+  grep -qE '^DRONE +PANE +ACCOUNT +STATUS +REPORT +TASK$' "$T/out" || fail "no header: $(cat "$T/out")"
+  grep -qE '^sql +w3:p1 +default +idle +BLOCKED +# Brief: sql$' "$T/out" || fail "no sql row: $(cat "$T/out")"
+  assert_not_contains "$T/out" "kafka"
+}
+
+t_gate_verdicts_and_exit_codes() {
+  local rc
+  "$HIVE" gate status > "$T/s0" 2>&1; rc=$?
+  [ "$rc" = 4 ] || fail "status without entries: rc $rc"
+  assert_contains "$T/s0" "gate: NO ENTRIES in the log — that does NOT mean free. Ask."
+  assert_contains "$T/s0" 'queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.'
+  "$HIVE" gate enter "   " > "$T/e0" 2>&1; rc=$?
+  [ "$rc" = 2 ] || fail "enter without a description: rc $rc"
+  assert_contains "$T/e0" "gate: ENTER WITHOUT A DESCRIPTION — not recording."
+  [ ! -s "$HIVE_DIR/gate.log" ] || fail "an empty enter was recorded"
+  HIVE_DRONE=a "$HIVE" gate enter "--full suite, ~5 min" > "$T/e1" 2>&1 || fail "enter a failed: $(cat "$T/e1")"
+  assert_contains "$T/e1" "gate: a ENTER --full suite, ~5 min"
+  "$HIVE" gate status > "$T/s1" 2>&1; rc=$?
+  [ "$rc" = 3 ] || fail "BUSY: rc $rc"
+  assert_contains "$T/s1" "gate: BUSY (1 of 2 windows):"
+  HIVE_DRONE=b "$HIVE" gate enter "second" > "$T/e2" 2>&1 || fail "enter b failed"
+  assert_contains "$T/e2" "gate: entering as window 2 of 2 — already open:"
+  "$HIVE" gate status > "$T/s2" 2>&1; rc=$?
+  [ "$rc" = 3 ] || fail "FULL: rc $rc"
+  assert_contains "$T/s2" "gate: FULL (2 of 2 windows):"
+  HIVE_DRONE=c "$HIVE" gate enter "third" > "$T/e3" 2>&1; rc=$?
+  [ "$rc" = 3 ] || fail "enter over capacity: rc $rc"
+  assert_contains "$T/e3" "gate: REFUSED — 2 open window(s) at capacity 2:"
+  HIVE_GATE_CAPACITY=1 "$HIVE" gate status > "$T/s3" 2>&1; rc=$?
+  [ "$rc" = 3 ] || fail "COLLISION: rc $rc"
+  assert_contains "$T/s3" "gate: COLLISION — 2 open windows over capacity 1:"
+  HIVE_DRONE=a "$HIVE" gate release "done" > "$T/r1" 2>&1 || fail "release failed"
+  assert_contains "$T/r1" "gate: a RELEASE done"
+  "$HIVE" gate force-release b > "$T/f0" 2>&1; rc=$?
+  [ "$rc" = 2 ] || fail "force-release without a reason: rc $rc"
+  assert_contains "$T/f0" "gate: force-release WITHOUT A REASON — not recording."
+  "$HIVE" gate force-release b "its drone is gone" > "$T/f1" 2>&1 || fail "force-release failed"
+  assert_contains "$T/f1" "gate: coord CLOSED the window of drone b — its drone is gone"
+  "$HIVE" gate status > "$T/s4" 2>&1; rc=$?
+  [ "$rc" = 0 ] || fail "FREE: rc $rc"
+  assert_contains "$T/s4" "gate: FREE (no window is open)"
+  "$HIVE" gate bogus > "$T/u" 2>&1; rc=$?
+  [ "$rc" = 2 ] || fail "unknown gate subcommand: rc $rc"
+  assert_contains "$T/u" "usage: hive gate enter|release|status|queue|force-release [description]"
+}
+
+t_coord_remote_registers_the_host() {
+  "$HIVE" coord --remote > "$T/none" 2>&1 && fail "coord --remote without a host succeeded"
+  assert_contains "$T/none" "hive: usage: hive coord --remote <ssh-host>"
+  send_coord kafka msg "waiting for you"
+  "$HIVE" coord --remote coordhost > "$T/out" 2>&1 || fail "coord --remote failed"
+  [ "$(cat "$HIVE_DIR/coord.remote")" = coordhost ] || fail "coord.remote: $(cat "$HIVE_DIR/coord.remote")"
+  [ ! -e "$HIVE_DIR/coord.pane" ] || fail "coord.pane kept"
+  assert_contains "$T/out" "coord: remote at coordhost — coord mail is forwarded over ssh"
+  assert_contains "$T/out" "coord: 1 unread letter(s) waiting — run: hive inbox"
+}
+
+t_coord_reports_its_backlog() {
+  send_coord kafka msg "one"
+  send_coord kafka msg "two"
+  "$HIVE" coord > "$T/out" 2>&1 || fail "coord failed"
+  assert_contains "$T/out" "coord: 2 unread letter(s) waiting — run: hive inbox"
+}
+
+t_send_all_reaches_every_drone() {
+  fake_drone default kafka w2:p1
+  fake_drone default sql w3:p1
+  "$HIVE" send all "stop pushing" --body "until noon" > "$T/out" 2>&1 || fail "send all failed: $(cat "$T/out")"
+  assert_contains "$T/out" "send: coord -> kafka: stop pushing"
+  assert_contains "$T/out" "send: coord -> sql: stop pushing"
+  [ "$(letters)" = 0 ] || fail "the coordinator wrote to itself"
+  [ "$(ls "$HIVE_DIR/mail/kafka" | wc -l)" = 1 ] && [ "$(ls "$HIVE_DIR/mail/sql" | wc -l)" = 1 ] || fail "not one letter each"
+  # From a drone: every other drone and the coordinator, not itself.
+  HIVE_DRONE=kafka "$HIVE" send all "heads up" --body "" > "$T/drone" 2>&1 || fail "send all from a drone failed"
+  assert_contains "$T/drone" "send: kafka -> sql: heads up"
+  assert_contains "$T/drone" "send: kafka -> coord: heads up"
+  assert_not_contains "$T/drone" "-> kafka:"
+  rm -rf "$HIVE_DIR/drones"
+  "$HIVE" send all "anyone?" --body "" > "$T/nobody" 2>&1 || fail "send all to nobody failed"
+  assert_contains "$T/nobody" "send: no recipients"
+}
+
+t_inbox_of_another_mailbox() {
+  fake_drone default kafka w2:p1
+  "$HIVE" send kafka "your turn" --body $'line one\nline two' > /dev/null 2>&1
+  "$HIVE" inbox kafka --keep > "$T/keep" 2>&1 || fail "inbox kafka --keep failed"
+  assert_contains "$T/keep" "from: coord  [message]"
+  assert_contains "$T/keep" "   your turn"
+  assert_contains "$T/keep" "   | line one"
+  assert_contains "$T/keep" "   | line two"
+  [ "$(ls "$HIVE_DIR/mail/kafka"/*.json | wc -l)" = 1 ] || fail "--keep consumed the letter"
+  "$HIVE" inbox kafka > "$T/read" 2>&1 || fail "inbox kafka failed"
+  assert_contains "$T/read" "   your turn"
+  [ -z "$(ls "$HIVE_DIR/mail/kafka"/*.json 2>/dev/null)" ] || fail "the letter stayed in the mailbox"
+  [ "$(ls "$HIVE_DIR/mail/.archive"/*.json | wc -l)" = 1 ] || fail "the letter was not archived"
+  "$HIVE" inbox kafka > "$T/empty" 2>&1
+  assert_contains "$T/empty" "inbox (kafka): empty"
+  # A drone reads its own mailbox without naming it.
+  "$HIVE" send kafka "again" --body "" > /dev/null 2>&1
+  HIVE_DRONE=kafka "$HIVE" inbox > "$T/own" 2>&1
+  assert_contains "$T/own" "   again"
+}
+
+t_prune_dry_run_and_without_names() {
+  fake_drone default alive w2:p1
+  fake_drone default gone1 w3:p1
+  fake_drone default gone2 w4:p1
+  FAKE_DEAD_PANES="w3:p1 w4:p1" "$HIVE" prune --dry-run > "$T/dry" 2>&1 || fail "prune --dry-run failed"
+  assert_contains "$T/dry" "prune: keeping alive (idle)"
+  assert_contains "$T/dry" "prune: would remove 2 dead drone(s) after archiving:"
+  assert_contains "$T/dry" "  gone1"
+  assert_contains "$T/dry" "  gone2"
+  [ -d "$HIVE_DIR/drones/gone1" ] && [ -d "$HIVE_DIR/drones/gone2" ] || fail "the dry run removed a drone"
+  [ ! -d "$HIVE_DIR/archive" ] || [ -z "$(ls -A "$HIVE_DIR/archive")" ] || fail "the dry run archived"
+  FAKE_DEAD_PANES="w3:p1 w4:p1" "$HIVE" prune --purge --dry-run > "$T/drypurge" 2>&1
+  assert_contains "$T/drypurge" "prune: would remove 2 dead drone(s) without archiving:"
+  FAKE_DEAD_PANES="w3:p1 w4:p1" "$HIVE" prune > "$T/out" 2>&1 || fail "prune failed: $(cat "$T/out")"
+  assert_contains "$T/out" "prune: removed 2 dead drone(s): gone1 gone2"
+  assert_contains "$T/out" "prune: archive $HIVE_DIR/archive/prune-"
+  [ -d "$HIVE_DIR/drones/alive" ] || fail "prune removed a living drone"
+  [ ! -d "$HIVE_DIR/drones/gone1" ] && [ ! -d "$HIVE_DIR/drones/gone2" ] || fail "dead drones left"
+  "$HIVE" prune > "$T/none" 2>&1
+  assert_contains "$T/none" "prune: nothing to prune (0 dead drones)"
+  rm -rf "$HIVE_DIR/drones"
+  "$HIVE" prune > "$T/empty" 2>&1
+  assert_contains "$T/empty" "prune: no drones"
+}
+
+t_help_without_arguments() {
+  # The help's wording and layout are not contract (cobra regenerates them, plan §1.2): no arguments
+  # exit 0 with a help that names the commands, an unknown command is not taken silently.
+  "$HIVE" > "$T/out" 2>&1 || fail "hive without arguments exits non-zero"
+  grep -qw spawn "$T/out" || fail "the help does not name spawn: $(head -3 "$T/out")"
+  # Its exit code is not pinned: the bash hive exits 0, the owner decided the Go one exits 1 (plan
+  # §4, Q6). Either way it says something.
+  "$HIVE" no-such-command > "$T/unknown" 2>&1
+  [ -s "$T/unknown" ] || fail "an unknown command printed nothing"
+}
+
+t_herdr_missing_from_path() {
+  local rc
+  PATH="$(path_without herdr)" "$HIVE" status > "$T/out" 2>&1; rc=$?
+  [ "$rc" = 1 ] || fail "rc $rc"
+  [ "$(cat "$T/out")" = "hive: herdr not found in PATH" ] || fail "said: $(cat "$T/out")"
+}
+
+t_watch_cadence_is_configurable() {
+  HIVE_WATCH_TICK=0.2 HIVE_WATCH_BEAT=1 start_watch "$T/out"
+  touch -d '-1 minute' "$HIVE_DIR/.watch-coord"
+  sleep 2.5
+  [ $(( $(date +%s) - $(stat -c %Y "$HIVE_DIR/.watch-coord") )) -lt 3 ] || fail "HIVE_WATCH_BEAT=1 did not refresh the heartbeat"
+  send_coord kafka msg "quick"
+  sleep 0.8
+  assert_contains "$T/out" "quick"
+}
+
 # --- main --------------------------------------------------------------------
 
 ORIG_PATH="$PATH"
