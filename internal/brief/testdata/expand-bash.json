@@ -1,0 +1,508 @@
+[
+ {
+  "name": "rules line",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n\nDo the thing.\n\nRules: repo review\n\n## Next",
+  "rc": 0,
+  "stdout": "common.md repo.md review.md\n",
+  "stderr": "",
+  "result": "# Task\n\nDo the thing.\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- REVIEW-1\n\n\n## Next"
+ },
+ {
+  "name": "own heading gets the blocks",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules: repo\n\n## Boundaries\n- TASK-SPECIFIC\n\n## Next",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- TASK-SPECIFIC\n\n## Next"
+ },
+ {
+  "name": "hand-written section",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n\n## Boundaries (absolute)\n- written by hand",
+  "rc": 0,
+  "stdout": "",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n- written by hand"
+ },
+ {
+  "name": "no boundaries",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nDo the thing.",
+  "rc": 3,
+  "stdout": "",
+  "stderr": "",
+  "result": "# Task\nDo the thing."
+ },
+ {
+  "name": "fenced directive",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n```\nRules: repo\n```",
+  "rc": 3,
+  "stdout": "",
+  "stderr": "",
+  "result": "# Task\n```\nRules: repo\n```"
+ },
+ {
+  "name": "tilde fence",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n~~~\nRules: repo\n~~~",
+  "rc": 3,
+  "stdout": "",
+  "stderr": "",
+  "result": "# Task\n~~~\nRules: repo\n~~~"
+ },
+ {
+  "name": "unknown block",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules: repo nosuch",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "no boundary block for: nosuch (in {rules}: common repo review). Every line starting with 'Rules:' is a directive, a list item too: reword a sentence that starts so, or put it in a code fence\n",
+  "result": "# Task\nRules: repo nosuch"
+ },
+ {
+  "name": "sentence in a list",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n\n## Boundaries\n- Rules: keep the public API stable",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "no boundary block for: keep the public API stable (in {rules}: common repo review). Every line starting with 'Rules:' is a directive, a list item too: reword a sentence that starts so, or put it in a code fence\n",
+  "result": "# Task\n\n## Boundaries\n- Rules: keep the public API stable"
+ },
+ {
+  "name": "two lines merge",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules: repo\n\nDo the thing.\n\nRules: review",
+  "rc": 0,
+  "stdout": "common.md repo.md review.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- REVIEW-1\n\n\nDo the thing.\n"
+ },
+ {
+  "name": "rules of the game",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n### Rules of the game\n- be nice",
+  "rc": 3,
+  "stdout": "",
+  "stderr": "",
+  "result": "# Task\n### Rules of the game\n- be nice"
+ },
+ {
+  "name": "indented code",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nExample:\n\n    Rules: nosuch\n\nRules: repo",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "# Task\nExample:\n\n    Rules: nosuch\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n"
+ },
+ {
+  "name": "backticks",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules: `repo`, `review`\n",
+  "rc": 0,
+  "stdout": "common.md repo.md review.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- REVIEW-1\n\n"
+ },
+ {
+  "name": "bom",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "﻿Rules: repo\nDo the thing.\n",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\nDo the thing.\n"
+ },
+ {
+  "name": "bold",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\n**Rules:** review",
+  "rc": 0,
+  "stdout": "common.md review.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1\n"
+ },
+ {
+  "name": "lowercase",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nrules: review",
+  "rc": 0,
+  "stdout": "common.md review.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1\n"
+ },
+ {
+  "name": "capital common",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules: Common review",
+  "rc": 0,
+  "stdout": "common.md review.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1\n"
+ },
+ {
+  "name": "no common.md",
+  "variant": "up",
+  "rules": {
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules: review",
+  "rc": 0,
+  "stdout": "review.md\n",
+  "stderr": "",
+  "result": "# Task\n\n## Boundaries (absolute)\n\n- REVIEW-1\n"
+ },
+ {
+  "name": "names nothing without common.md",
+  "variant": "up",
+  "rules": {
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# Task\nRules:",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "'Rules:' names no block and {rules} has no common.md\n",
+  "result": "# Task\nRules:"
+ },
+ {
+  "name": "quote and list markers",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "> - Rules: repo; review.\ntext",
+  "rc": 0,
+  "stdout": "common.md repo.md review.md\n",
+  "stderr": "",
+  "result": "## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- REVIEW-1\n\ntext"
+ },
+ {
+  "name": "heading with colon and emoji",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "## 🔒 Rules: hard ones\n- x\nRules: repo",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "## 🔒 Rules: hard ones\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- x"
+ },
+ {
+  "name": "heading dash",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\n### boundaries — absolute\n- y\n\nRules: review\n",
+  "rc": 0,
+  "stdout": "common.md review.md\n",
+  "stderr": "",
+  "result": "# T\n### boundaries — absolute\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1\n\n- y\n\n"
+ },
+ {
+  "name": "first line directive",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "Rules: repo\nbody",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\nbody"
+ },
+ {
+  "name": "crlf",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\r\nRules: repo\r\nbody\r\n",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "# T\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\nbody\n"
+ },
+ {
+  "name": "unicode space",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\nRules: repo review\n",
+  "rc": 0,
+  "stdout": "common.md repo.md review.md\n",
+  "stderr": "",
+  "result": "# T\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- REVIEW-1\n\n"
+ },
+ {
+  "name": "bad name",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\nRules: re/po",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "no boundary block for: re/po (in {rules}: common repo review). Every line starting with 'Rules:' is a directive, a list item too: reword a sentence that starts so, or put it in a code fence\n",
+  "result": "# T\nRules: re/po"
+ },
+ {
+  "name": "nested fence",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\n````\n```\nRules: nosuch\n```\n````\nRules: repo",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "no boundary block for: nosuch (in {rules}: common repo review). Every line starting with 'Rules:' is a directive, a list item too: reword a sentence that starts so, or put it in a code fence\n",
+  "result": "# T\n````\n```\nRules: nosuch\n```\n````\nRules: repo"
+ },
+ {
+  "name": "heading later",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\nRules: repo\nx\n## Rules\n- own",
+  "rc": 0,
+  "stdout": "common.md repo.md\n",
+  "stderr": "",
+  "result": "# T\nx\n## Rules\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- own"
+ },
+ {
+  "name": "blank before",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\n\nRules: review",
+  "rc": 0,
+  "stdout": "common.md review.md\n",
+  "stderr": "",
+  "result": "# T\n\n## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1\n"
+ },
+ {
+  "name": "granice upstream is text",
+  "variant": "up",
+  "rules": {
+   "common.md": "- COMMON-1\n- COMMON-2\n",
+   "repo.md": "- REPO-1\n",
+   "review.md": "- REVIEW-1\n"
+  },
+  "brief": "# T\nGranice: repo",
+  "rc": 3,
+  "stdout": "",
+  "stderr": "",
+  "result": "# T\nGranice: repo"
+ },
+ {
+  "name": "granice line",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wspolne.md": "- WSPOLNE-1\n",
+   "granice-wms.md": "- WMS-1\n",
+   "review.md": "- REVIEW-1\n",
+   "common.md": "- COMMON-1\n"
+  },
+  "brief": "# Zadanie\nGranice: wms review\n\nRobota.",
+  "rc": 0,
+  "stdout": "granice-wspolne.md granice-wms.md review.md\n",
+  "stderr": "",
+  "result": "# Zadanie\n\n## Granice (bezwzględne)\n\n- WSPOLNE-1\n\n- WMS-1\n\n- REVIEW-1\n\n\nRobota."
+ },
+ {
+  "name": "rules line in fkwt",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wspolne.md": "- WSPOLNE-1\n",
+   "granice-wms.md": "- WMS-1\n",
+   "review.md": "- REVIEW-1\n",
+   "common.md": "- COMMON-1\n"
+  },
+  "brief": "# T\nRules: wms",
+  "rc": 0,
+  "stdout": "granice-wspolne.md granice-wms.md\n",
+  "stderr": "",
+  "result": "# T\n\n## Boundaries (absolute)\n\n- WSPOLNE-1\n\n- WMS-1\n"
+ },
+ {
+  "name": "wspolne named",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wspolne.md": "- WSPOLNE-1\n",
+   "granice-wms.md": "- WMS-1\n",
+   "review.md": "- REVIEW-1\n",
+   "common.md": "- COMMON-1\n"
+  },
+  "brief": "# T\nGranice: wspolne wms",
+  "rc": 0,
+  "stdout": "granice-wspolne.md granice-wms.md\n",
+  "stderr": "",
+  "result": "# T\n\n## Granice (bezwzględne)\n\n- WSPOLNE-1\n\n- WMS-1\n"
+ },
+ {
+  "name": "granice heading",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wspolne.md": "- WSPOLNE-1\n",
+   "granice-wms.md": "- WMS-1\n",
+   "review.md": "- REVIEW-1\n",
+   "common.md": "- COMMON-1\n"
+  },
+  "brief": "# T\n## Granice\n- own\nGranice: wms",
+  "rc": 0,
+  "stdout": "granice-wspolne.md granice-wms.md\n",
+  "stderr": "",
+  "result": "# T\n## Granice\n\n- WSPOLNE-1\n\n- WMS-1\n\n- own"
+ },
+ {
+  "name": "fkwt missing",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wspolne.md": "- WSPOLNE-1\n",
+   "granice-wms.md": "- WMS-1\n",
+   "review.md": "- REVIEW-1\n",
+   "common.md": "- COMMON-1\n"
+  },
+  "brief": "# T\nGranice: nosuch",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "no boundary block for: nosuch (in {rules}: common review wms wspolne). Every line starting with 'Granice:' is a directive, a list item too: reword a sentence that starts so, or put it in a code fence\n",
+  "result": "# T\nGranice: nosuch"
+ },
+ {
+  "name": "fkwt nothing",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wms.md": "- WMS-1\n"
+  },
+  "brief": "# T\nGranice:",
+  "rc": 4,
+  "stdout": "",
+  "stderr": "'Granice:' names no block and {rules} has no common.md (nor granice-wspolne.md)\n",
+  "result": "# T\nGranice:"
+ },
+ {
+  "name": "fkwt no boundaries",
+  "variant": "fkwt",
+  "rules": {
+   "granice-wspolne.md": "- WSPOLNE-1\n",
+   "granice-wms.md": "- WMS-1\n",
+   "review.md": "- REVIEW-1\n",
+   "common.md": "- COMMON-1\n"
+  },
+  "brief": "# T\ntext",
+  "rc": 3,
+  "stdout": "",
+  "stderr": "",
+  "result": "# T\ntext"
+ }
+]
