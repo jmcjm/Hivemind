@@ -5,62 +5,24 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jmcjm/Hivemind/internal/pytext"
 )
 
 // The bash hive ran this engine as embedded Python. The helpers below reproduce the few Python
 // string behaviours its output depends on, so that messages, the table and the cache file come
 // out the same from either implementation.
 
-// isPySpace reports whether r is whitespace as Python's str.isspace() sees it.
-func isPySpace(r rune) bool {
-	switch {
-	case r == ' ', r >= '\t' && r <= '\r', r >= 0x1c && r <= 0x1f, r == 0x85, r == 0xa0, r == 0x1680,
-		r >= 0x2000 && r <= 0x200a, r == 0x2028, r == 0x2029, r == 0x202f, r == 0x205f, r == 0x3000:
-		return true
-	}
-	return false
-}
+// The Python str helpers live in internal/pytext; these names keep the engine's code short.
+
+func isPySpace(r rune) bool          { return pytext.IsSpace(r) }
+func pyStrip(s string) string        { return pytext.Strip(s) }
+func pyRStrip(s string) string       { return pytext.RStrip(s) }
+func pyFields(s string) []string     { return pytext.Fields(s) }
+func pySplitLines(s string) []string { return pytext.SplitLines(s) }
 
 // pySpaceClass is isPySpace as a regexp character class body.
-const pySpaceClass = `\t-\r \x{1c}-\x{1f}\x{85}\x{a0}\x{1680}\x{2000}-\x{200a}\x{2028}\x{2029}\x{202f}\x{205f}\x{3000}`
-
-// pyStrip is str.strip().
-func pyStrip(s string) string { return strings.TrimFunc(s, isPySpace) }
-
-// pyRStrip is str.rstrip().
-func pyRStrip(s string) string { return strings.TrimRightFunc(s, isPySpace) }
-
-// pyFields is str.split() without arguments.
-func pyFields(s string) []string { return strings.FieldsFunc(s, isPySpace) }
-
-// pySplitLines is str.splitlines(): \n, \r, \r\n, \v, \f, \x1c-\x1e, \x85, U+2028 and U+2029 end
-// a line; a trailing line break gives no empty last line.
-func pySplitLines(s string) []string {
-	var out []string
-	start := 0
-	for i := 0; i < len(s); {
-		r, w := utf8.DecodeRuneInString(s[i:])
-		switch r {
-		case '\n', '\v', '\f', 0x1c, 0x1d, 0x1e, 0x85, 0x2028, 0x2029:
-			out = append(out, s[start:i])
-			i += w
-			start = i
-		case '\r':
-			out = append(out, s[start:i])
-			i += w
-			if i < len(s) && s[i] == '\n' {
-				i++
-			}
-			start = i
-		default:
-			i += w
-		}
-	}
-	if start < len(s) {
-		out = append(out, s[start:])
-	}
-	return out
-}
+const pySpaceClass = pytext.SpaceClass
 
 // pyRepr is repr() of a str: single quotes unless the text holds a single quote and no double one.
 func pyRepr(s string) string {
