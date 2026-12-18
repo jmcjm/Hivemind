@@ -1,0 +1,5 @@
+$ hive send kafka next\ step --body take\ the\ second\ task
+--- stdout
+send: coord -> kafka: next step
+--- stderr
+--- exit 0

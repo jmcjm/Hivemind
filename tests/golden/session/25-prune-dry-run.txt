@@ -1,0 +1,8 @@
+$ hive prune --dry-run
+--- stdout
+prune: keeping kafka (idle)
+prune: keeping sql (idle)
+prune: would remove 1 dead drone(s) after archiving:
+  ghost
+--- stderr
+--- exit 0

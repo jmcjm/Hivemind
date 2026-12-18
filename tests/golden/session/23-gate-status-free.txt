@@ -1,0 +1,8 @@
+$ hive gate status
+--- stdout
+queue (coordinator's assignment, top first):
+   1. picker  (waiting)
+   2. kafka  (ALREADY HAD A WINDOW — pop it: hive gate queue pop)
+gate: FREE (no window is open)
+--- stderr
+--- exit 0

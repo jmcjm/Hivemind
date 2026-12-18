@@ -1,0 +1,6 @@
+$ hive gate queue
+--- stdout
+ 1. picker  (waiting)
+ 2. kafka  <- IN THE WINDOW NOW (not waiting)
+--- stderr
+--- exit 0

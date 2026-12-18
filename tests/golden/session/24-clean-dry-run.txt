@@ -1,0 +1,7 @@
+$ hive clean --dry-run
+--- stdout
+clean: would remove <SIZE>  <T>/hive/drones/ghost/work  (dead drone ghost: not a report)
+clean: would remove <SIZE>  <T>/hive/tmp/ghost.<RAND>  (temp of dead drone ghost)
+clean: would free <SIZE> (reports kept 30 days, temp files 7 days)
+--- stderr
+--- exit 0
