@@ -39,7 +39,7 @@ type Client interface {
 	TabClose(ctx context.Context, tab string) error
 	TabRename(ctx context.Context, tab, label string) error
 
-	AgentStart(ctx context.Context, name, pane string, timeout time.Duration, argv []string) error
+	AgentStart(ctx context.Context, name, kind, pane string, timeout time.Duration, argv []string) error
 	AgentPrompt(ctx context.Context, target, text string) error
 	AgentSendKeys(ctx context.Context, name string, keys ...string) error
 	AgentWait(ctx context.Context, name string, until []string, timeout time.Duration) error

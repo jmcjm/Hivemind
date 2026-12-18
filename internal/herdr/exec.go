@@ -244,8 +244,8 @@ func (x Exec) TabRename(ctx context.Context, tab, label string) error {
 	return x.call(ctx, nil, "tab", "rename", tab, label)
 }
 
-func (x Exec) AgentStart(ctx context.Context, name, pane string, timeout time.Duration, argv []string) error {
-	args := append([]string{"agent", "start", name, "--kind", "claude", "--pane", pane, "--timeout", ms(timeout), "--"}, argv...)
+func (x Exec) AgentStart(ctx context.Context, name, kind, pane string, timeout time.Duration, argv []string) error {
+	args := append([]string{"agent", "start", name, "--kind", kind, "--pane", pane, "--timeout", ms(timeout), "--"}, argv...)
 	return x.call(ctx, nil, args...)
 }
 

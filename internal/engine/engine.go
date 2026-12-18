@@ -1,0 +1,194 @@
+// Package engine is what hive needs to know about the agent a drone runs: how to start it, what
+// its startup dialogs look like, how a human's half-typed text shows in its input field, and how
+// its hook payloads read. Claude Code is the only engine today; the interface is the one agreed
+// for opencode and codex (shared/go-rewrite/engines/opencode.md §9), so they can be added without
+// touching the lifecycle commands.
+package engine
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"slices"
+	"sort"
+
+	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/herdr"
+)
+
+// Engine is one kind of agent a drone can run.
+type Engine interface {
+	Name() string      // "claude" | "opencode" | "codex"; meta.json "engine" (absent = claude)
+	HerdrKind() string // --kind for herdr agent start
+	Caps() Caps
+
+	// Check reports what keeps this engine from starting a drone on this machine.
+	Check(ctx context.Context) error
+	// NewSessionID mints the session id a new drone starts with; "" means the agent assigns it
+	// (the engine then implements SessionDiscoverer).
+	NewSessionID() (string, error)
+	// ValidateMeta checks the engine-specific shape of a drone's meta.json. revive and move call
+	// it before they close anything.
+	ValidateMeta(m *drone.Meta) error
+	// Prepare does what must happen before the start; it may write into s.AccountDir.
+	Prepare(ctx context.Context, s LaunchSpec) error
+	// Launch is the argv after `herdr agent start … --` and the environment of the pane. It owns
+	// the account's environment. An error means the spec cannot be honoured (DisallowedTools the
+	// engine cannot map, for one).
+	Launch(s LaunchSpec) (Launch, error)
+	// Dialog classifies a screen read off the drone's pane. Permission and Question are never
+	// answered by hive.
+	Dialog(screen string) Dialog
+	// PromptPending is the text a human left in the input field of an ANSI screen; "" = clean.
+	PromptPending(ansi string) string
+	// ParseEvent reads a hook payload. handle is false for an event hive ignores (a subagent's).
+	ParseEvent(k HookKind, stdin io.Reader) (ev DroneEvent, handle bool, err error)
+}
+
+// Caps are what an engine supports.
+type Caps struct {
+	Accounts    bool   // runs on hive's accounts (accounts.conf, --account)
+	NativeHooks bool   // signals through hook settings, not a plugin
+	ModelSyntax string // "claude-alias" | "provider/model" | ...
+}
+
+// Optional capabilities, found by type assertion.
+
+// SessionDiscoverer finds the session id of a drone whose engine assigned it.
+type SessionDiscoverer interface {
+	DiscoverSession(ctx context.Context, p herdr.Pane, m *drone.Meta) (string, error)
+}
+
+// ContextReader reads the size of a drone's context.
+type ContextReader interface {
+	ContextTokens(ctx context.Context, m *drone.Meta) (int, error)
+}
+
+// Adopter turns an agent started outside hive into a drone's meta.
+type Adopter interface {
+	Adopt(ctx context.Context, p herdr.Pane) (*drone.Meta, error)
+}
+
+// LaunchSpec is everything an engine needs to start a drone.
+type LaunchSpec struct {
+	Drone, Front, HiveDir, DroneDir, Cwd, SessionID  string
+	Resume                                           bool
+	Model, Account, AccountDir, SystemPrompt, TmpDir string
+	// Home is $HOME; SkillDir is where hive's shipped data files are (drone-settings.json).
+	Home, SkillDir  string
+	CoordPane       string
+	DisallowedTools []string
+}
+
+// Launch is how to start the agent: the argv after `--`, and the pane's environment, which goes
+// to herdr's tab or workspace create as --env (agent start has none).
+type Launch struct {
+	Argv []string
+	Env  map[string]string
+}
+
+// envOrder is the order the bash hive passed its --env flags in; other keys follow, sorted.
+var envOrder = []string{"HIVE_DRONE", "HIVE_DIR", "HIVE_FRONT", "HIVE_COORD_PANE", "CLAUDE_CONFIG_DIR",
+	"CLAUDE_CODE_TMPDIR", "TMPDIR"}
+
+// EnvList is the environment as KEY=VALUE strings in a fixed order: the swarm's keys in the order
+// the bash hive used, then the rest by name.
+func (l Launch) EnvList() []string {
+	var out []string
+	for _, k := range envOrder {
+		if v, ok := l.Env[k]; ok {
+			out = append(out, k+"="+v)
+		}
+	}
+	var rest []string
+	for k := range l.Env {
+		if !slices.Contains(envOrder, k) {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	for _, k := range rest {
+		out = append(out, k+"="+l.Env[k])
+	}
+	return out
+}
+
+// HookKind names the hook that fired.
+type HookKind string
+
+const (
+	HookTurn         HookKind = "turn"
+	HookDecision     HookKind = "decision"
+	HookFailed       HookKind = "failed"
+	HookSessionStart HookKind = "session-start"
+)
+
+// EventKind is what happened to a drone.
+type EventKind int
+
+const (
+	TurnEnded EventKind = iota
+	Decision
+	TurnFailed
+	SessionStarted
+)
+
+// DroneEvent is a hook payload in engine-neutral form.
+type DroneEvent struct {
+	Kind      EventKind
+	Message   string
+	SessionID string
+	Subagent  bool
+	Tokens    int // 0 = unknown
+}
+
+// DialogKind is a startup or permission dialog an agent can sit on.
+type DialogKind int
+
+const (
+	None DialogKind = iota
+	Trust
+	Consent
+	Resume
+	Permission
+	Question
+)
+
+// String is the dialog's name as hive prints it.
+func (k DialogKind) String() string {
+	return [...]string{"none", "trust", "consent", "resume", "permission", "question"}[k]
+}
+
+// Dialog is a dialog found on a screen.
+type Dialog struct {
+	Kind DialogKind
+	Text string   // typed into the pane first (pane send-text), when the answer starts with text
+	Keys []string // then these keys (agent send-keys), one at a time
+}
+
+var registry = map[string]Engine{}
+
+// Register adds an engine; the engine packages call it from init.
+func Register(e Engine) { registry[e.Name()] = e }
+
+// Default is the engine of a drone whose meta.json names none.
+const Default = "claude"
+
+// Get returns the named engine.
+func Get(name string) (Engine, error) {
+	if e, ok := registry[name]; ok {
+		return e, nil
+	}
+	return nil, fmt.Errorf("unknown engine '%s'", name)
+}
+
+// ForMeta returns the engine of a drone: its meta's "engine", claude when absent or empty.
+func ForMeta(m *drone.Meta) (Engine, error) {
+	name := Default
+	if m != nil {
+		if n := m.Get("engine"); n != "" {
+			name = n
+		}
+	}
+	return Get(name)
+}

@@ -94,10 +94,12 @@ func PromptPending(ctx context.Context, h herdr.Client, pane string) string {
 	if err != nil {
 		return ""
 	}
-	return pendingText(screen)
+	return PendingText(screen)
 }
 
-func pendingText(screen string) string {
+// PendingText is the input-field text of a Claude Code screen read with --format ansi: the bright
+// characters after the last ❯, "" when there are none.
+func PendingText(screen string) string {
 	last := ""
 	for _, raw := range pytext.SplitLines(screen) {
 		if strings.HasPrefix(pytext.Strip(sgr.ReplaceAllString(raw, "")), "❯") {
