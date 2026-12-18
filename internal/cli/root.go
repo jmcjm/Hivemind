@@ -69,7 +69,7 @@ func NewRoot(app *App, extra ...*cobra.Command) *cobra.Command {
 	root.AddCommand(watchCmd(app), coordCmd(app), coordStartCmd(app))
 	root.AddCommand(internalCmds(app)...)
 	root.AddCommand(lifecycleCmds(app)...)
-	root.AddCommand(gateCmd(app), sweepCmd(app), cleanCmd(app))
+	root.AddCommand(gateCmd(app), sweepCmd(app), cleanCmd(app), scheduleCmd(app))
 	root.AddCommand(extra...)
 	return root
 }
