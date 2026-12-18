@@ -31,28 +31,13 @@ type stubSpec struct {
 func b(name string) flagSpec                { return flagSpec{name: name} }
 func v(name string) flagSpec                { return flagSpec{name: name, valued: true} }
 func vc(name string, c Candidates) flagSpec { return flagSpec{name: name, valued: true, comp: c} }
-func pos(gens ...Candidates) func(*App) cobra.CompletionFunc {
-	return func(app *App) cobra.CompletionFunc { return Positional(app, nil, gens...) }
-}
 func all(g Candidates) func(*App) cobra.CompletionFunc {
 	return func(app *App) cobra.CompletionFunc { return Positional(app, g) }
 }
 
 var stubs = []stubSpec{
-	{use: "spawn", short: "new drone", flags: []flagSpec{{name: "cwd", valued: true, dir: true}, vc("account", accountCandidates), b("resume"), b("force")}},
-	{use: "task", short: "send a brief to a drone", args: pos(drones, files)},
-	{use: "say", short: "ad-hoc message to a drone", args: pos(drones)},
-	{use: "clear", short: "clear a drone's input field", args: pos(drones)},
-	{use: "move", short: "hand a drone to another front", flags: []flagSpec{b("force")}, args: pos(drones, fronts)},
 	{use: "wait", short: "wait for reports", flags: []flagSpec{v("timeout")}, args: all(drones)},
-	{use: "ctx", short: "a drone's context and its limit", args: pos(drones, static("allow"))},
-	{use: "kill", short: "kill a drone", flags: []flagSpec{b("purge")}, args: pos(drones)},
-	{use: "prune", short: "clear out dead drones", flags: []flagSpec{b("purge"), b("dry-run")}, args: all(drones)},
 	{use: "clean", short: "retention for the swarm's data", flags: []flagSpec{b("dry-run"), b("timer")}},
-	{use: "rename", short: "rename a drone", args: pos(drones)},
-	{use: "revive", short: "resurrect a drone with its history", flags: []flagSpec{vc("account", accountCandidates)}, args: pos(drones)},
-	{use: "adopt", short: "pull an outside Claude Code into the swarm", flags: []flagSpec{vc("account", accountCandidates)}},
-	{use: "unblock", short: "answer the dialog a drone is stuck on", args: pos(drones)},
 	{use: "sweep", short: "reconciliation pass"},
 	{use: "gate", short: "the machine window for full gates", args: func(app *App) cobra.CompletionFunc {
 		return Tree(app, map[string]Candidates{
