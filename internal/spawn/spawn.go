@@ -1,0 +1,480 @@
+// Package spawn starts drones: a tab in the coordinator's workspace (or a workspace of their own),
+// the agent started in it with the swarm's environment and protocol, and the startup dialogs
+// answered. revive and move resume a drone through the same path.
+package spawn
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/config"
+	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
+	"github.com/jmcjm/Hivemind/internal/herdr"
+	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
+)
+
+// Error ends a lifecycle command with exit 1. A non-empty Msg is printed as "hive: <Msg>"; an
+// empty one was reported already.
+type Error struct{ Msg string }
+
+func (e *Error) Error() string { return e.Msg }
+
+// Die is an *Error with a formatted message.
+func Die(format string, a ...any) error { return &Error{Msg: fmt.Sprintf(format, a...)} }
+
+// Silent is an *Error whose message is on stderr already.
+var Silent = &Error{}
+
+// Env is what the lifecycle commands share.
+type Env struct {
+	Cfg      *config.Config
+	Front    paths.Resolved
+	Herdr    herdr.Client
+	Accounts *accounts.Engine
+	SkillDir string
+	Out, Err io.Writer
+	// Sleep pauses between polls; time.Sleep when nil.
+	Sleep func(time.Duration)
+}
+
+func (e *Env) sleep(d time.Duration) {
+	if e.Sleep != nil {
+		e.Sleep(d)
+		return
+	}
+	time.Sleep(d)
+}
+
+func (e *Env) machine() paths.Machine { return e.Front.Machine }
+
+// Model is the model drones run: HIVE_MODEL, default opus.
+func (e *Env) Model() string { return e.Cfg.String("HIVE_MODEL", "opus") }
+
+// DisallowedTools are the tools a drone runs without: HIVE_DRONE_DISALLOWED_TOOLS (comma list),
+// default PushNotification, so a drone cannot reach the human's phone or desktop on its own. Set
+// to the empty string it removes none.
+func (e *Env) DisallowedTools() []string {
+	v, ok := e.Cfg.Get("HIVE_DRONE_DISALLOWED_TOOLS")
+	if !ok {
+		v = "PushNotification"
+	}
+	var out []string
+	for _, t := range strings.Split(v, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// CheckLayout refuses a HIVE_DRONE_LAYOUT spawn could not honour; callers check it before they
+// close anything.
+func (e *Env) CheckLayout() error {
+	switch l := e.layout(); l {
+	case "tab", "workspace":
+		return nil
+	default:
+		return Die("HIVE_DRONE_LAYOUT='%s' — tab or workspace", l)
+	}
+}
+
+func (e *Env) layout() string { return e.Cfg.String("HIVE_DRONE_LAYOUT", "tab") }
+
+// NameFreeElsewhere refuses a name another front already has a drone of: herdr's agent names are
+// machine-wide, so a second 'review' would be handed the first one's tasks.
+func (e *Env) NameFreeElsewhere(name string) error {
+	owner, ok := e.machine().DroneFront(name)
+	if !ok || paths.Label(owner) == e.Front.Label() {
+		return nil
+	}
+	return Die("drone %s belongs to front %s — drone names are unique across fronts (herdr agent names are machine-wide). Pick another name, or bring it over: hive move %s %s",
+		name, paths.Label(owner), name, e.Front.Label())
+}
+
+// Options of one spawn.
+type Options struct {
+	Name    string
+	Cwd     string
+	Account string // --account, else HIVE_ACCOUNT
+	// AccountGiven: --account was on the command line.
+	AccountGiven bool
+	// Resume the drone's recorded session instead of starting a new one.
+	Resume bool
+	// Force a named account without room.
+	Force bool
+	// KeepCoord: register nobody as the coordinator (a move: the front it lands in keeps its own).
+	KeepCoord bool
+}
+
+// Spawn starts a drone, or resumes one (Resume), and prints the spawn lines:
+//
+//	spawn: <name>  ws=<ws>[ tab=<tab>] pane=<pane> model=<m> account=<acc> cwd=<cwd>
+//	sid=<session id>
+func (e *Env) Spawn(ctx context.Context, o Options) error {
+	name := o.Name
+	if !drone.ValidName(name) {
+		return Die("name '%s' rejected: herdr requires [a-z][a-z0-9_-]{0,31}", name)
+	}
+	if err := e.NameFreeElsewhere(name); err != nil {
+		return err
+	}
+	if fi, err := os.Stat(o.Cwd); err != nil || !fi.IsDir() {
+		return Die("cwd does not exist: %s", o.Cwd)
+	}
+	if err := e.CheckLayout(); err != nil {
+		return err
+	}
+	f, m := e.Front.Front, e.machine()
+	eng, _ := engine.Get(engine.Default)
+	old, oldErr := drone.Load(f, name)
+	if o.Resume && oldErr == nil {
+		if en, err := engine.ForMeta(old); err == nil {
+			eng = en
+		} else {
+			return Die("%s", err)
+		}
+	}
+
+	account, picked := o.Account, false
+	acc := e.Accounts
+	switch {
+	case o.Resume && !o.AccountGiven && fileExists(drone.MetaPath(f, name)):
+		// A resumed session stays on the account it ran on unless moved explicitly: HIVE_ACCOUNT is
+		// the default for NEW drones and must not quietly carry an existing one elsewhere.
+		if oldErr == nil {
+			account = old.Get("account")
+		} else {
+			account = ""
+		}
+	case !o.AccountGiven && acc.Auto():
+		// Nobody named an account for this new drone: it lands on the one with room.
+		n, why, err := acc.Pick("", "")
+		if err != nil {
+			if _, print := accounts.ExitCode(err); print {
+				fmt.Fprintf(e.Err, "hive: %s\n", err)
+			}
+			return Die("spawn: no account for %s — nothing started", name)
+		}
+		account, picked = n, true
+		fmt.Fprintf(e.Out, "spawn: account %s — %s\n", account, why)
+	}
+	// A named account is checked too: a drone started on a full account takes its brief and then
+	// sits on the usage-limit screen until the reset, looking alive. Only a new drone is checked.
+	// A broken accounts.conf cannot say anything about room; the named account wins then.
+	if !o.Resume && !picked && !o.Force && acc.Exists() {
+		if _, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil {
+			if err := acc.Refresh(false); err != nil {
+				fmt.Fprintln(e.Err, "hive: accounts: checking on the measurements already stored")
+			}
+			ok, why, err := acc.Room(accounts.Label(normal(account)))
+			if err == nil && !ok {
+				return Die("spawn: account %s has no room (%s) — nothing started. The reset is in 'hive accounts'; pass --force to start it anyway",
+					accounts.Label(normal(account)), why)
+			}
+		}
+	}
+	accDir, err := accounts.AccountDir(m.Home, account)
+	if err != nil {
+		return Die("%s", err)
+	}
+	account = normal(account)
+
+	dir := f.DroneDir(name)
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return Die("cannot create %s", dir)
+	}
+	drone.ClearVerdicts(f, name, true)
+	resume, sid := o.Resume, ""
+	if resume && oldErr == nil {
+		sid = old.Get("session_id")
+	}
+	if sid == "" {
+		resume = false
+		if sid, err = eng.NewSessionID(); err != nil {
+			return Die("spawn: cannot make a session id: %s", err)
+		}
+	}
+
+	coord := e.coordinator(ctx, o.KeepCoord)
+
+	tmp, ok := drone.Tmp(m, f, name)
+	if ok {
+		if os.MkdirAll(tmp, 0o700) != nil || os.Chmod(tmp, 0o700) != nil {
+			return Die("spawn: cannot create the temp directory %s", tmp)
+		}
+	} else {
+		if err := os.MkdirAll(m.Tmp, 0o777); err != nil {
+			return Die("spawn: cannot create a temp directory in %s", m.Tmp)
+		}
+		if tmp, err = tmpfile.Dir(m.Tmp, name+"."); err != nil {
+			return Die("spawn: cannot create a temp directory in %s", m.Tmp)
+		}
+	}
+
+	extra, _ := brief.Slot(m.Dir, brief.SlotSystemPrompt)
+	spec := engine.LaunchSpec{
+		Drone: name, Front: f.Label(), HiveDir: m.Dir, DroneDir: dir, Cwd: o.Cwd, SessionID: sid,
+		Resume: resume, Model: e.Model(), Account: account, AccountDir: accDir,
+		SystemPrompt: brief.DroneProtocol(name, dir, f.Name, extra), TmpDir: tmp,
+		Home: m.Home, SkillDir: e.SkillDir, CoordPane: coord, DisallowedTools: e.DisallowedTools(),
+	}
+	if err := eng.Check(ctx); err != nil {
+		return Die("%s", err)
+	}
+	if err := eng.Prepare(ctx, spec); err != nil {
+		return Die("%s", err)
+	}
+	launch, err := eng.Launch(spec)
+	if err != nil {
+		return Die("%s", err)
+	}
+	opts := herdr.CreateOpts{Label: name, Cwd: o.Cwd, Env: launch.EnvList()}
+
+	var ws, tab, pane string
+	if home := e.home(ctx); home != "" {
+		c, err := e.Herdr.TabCreate(ctx, home, opts)
+		if err == nil {
+			ws, tab, pane = home, c.TabID, c.PaneID
+		} else {
+			// The coordinator's workspace went away since it was looked up.
+			fmt.Fprintf(e.Err, "spawn: no tab in workspace %s (gone?) — %s gets a workspace of its own\n", home, name)
+		}
+	}
+	if pane == "" {
+		c, err := e.Herdr.WorkspaceCreate(ctx, opts)
+		if err != nil {
+			return Die("failed to create workspace")
+		}
+		ws, pane = c.WorkspaceID, c.PaneID
+	}
+
+	// agent start targets the existing pane and waits for readiness itself. On a startup dialog
+	// it returns agent_not_ready, but the agent name stays live: the bootstrap below answers it.
+	// A fresh pane's shell may still be initialising (agent_pane_busy): retried.
+	ready := false
+	var startErr error
+	for range 10 {
+		startErr = e.Herdr.AgentStart(ctx, name, eng.HerdrKind(), pane, 60*time.Second, launch.Argv)
+		if startErr == nil {
+			ready = true
+			break
+		}
+		if !herdr.HasCode(startErr, "agent_pane_busy") {
+			break
+		}
+		e.sleep(e.retrySleep())
+	}
+	if !ready && !herdr.HasCode(startErr, "agent_not_ready") {
+		// Only what this spawn opened: a tab's workspace is the coordinator's.
+		if tab != "" {
+			e.Herdr.TabClose(ctx, tab)
+		} else {
+			e.Herdr.WorkspaceClose(ctx, ws)
+		}
+		return Die("failed to start the agent: %s", output(startErr))
+	}
+
+	// The account is recorded because revive must resume on it. What the drone owns: a tab in a
+	// shared workspace, or a workspace of its own; a drone in a tab never carries workspace_id.
+	meta := drone.NewMeta()
+	meta.Set("name", name, "pane_id", pane, "session_id", sid, "cwd", o.Cwd, "account", account, "tmp", tmp)
+	if tab != "" {
+		meta.Set("tab_id", tab, "home_workspace_id", ws)
+	} else {
+		meta.Set("workspace_id", ws)
+	}
+	if o.Resume && oldErr == nil {
+		// What else the drone carried (its engine, its context limit, a plugin's keys) stays;
+		// where it lived and the adopted mark are this spawn's to say.
+		for _, k := range old.Keys() {
+			if !meta.Has(k) && !ownKeys[k] {
+				meta.CopyKey(old, k)
+			}
+		}
+	}
+	if err := drone.WriteMeta(f, name, meta); err != nil {
+		return Die("cannot write %s", drone.MetaPath(f, name))
+	}
+
+	ready, compacted := e.bootstrap(ctx, eng, name, pane, ready)
+	e.sleep(2 * time.Second) // let SessionStart hooks finish and release the prompt
+	if !ready {
+		fmt.Fprintf(e.Err, "warning: %s did not confirm readiness — check: hive peek %s\n", name, name)
+	}
+	if compacted {
+		fmt.Fprintf(e.Err, `warning: %s had a long session and resumed FROM A SUMMARY (compaction can take ~2 min).
+Compaction drops detail. Before tasking it: wait until its status is no longer 'working', then
+restate what binds in one 'hive say' — state on disk, scope, boundaries. Do not assume it remembers.
+`, name)
+	}
+	tabPart := ""
+	if tab != "" {
+		tabPart = " tab=" + tab
+	}
+	fmt.Fprintf(e.Out, "spawn: %s  ws=%s%s pane=%s model=%s account=%s cwd=%s\n", name, ws, tabPart, pane, e.Model(), accounts.Label(account), o.Cwd)
+	fmt.Fprintf(e.Out, "sid=%s\n", sid)
+	return nil
+}
+
+// ownKeys are the keys a spawn decides; a resume does not carry them over from the old meta.
+var ownKeys = map[string]bool{"tab_id": true, "home_workspace_id": true, "workspace_id": true, "adopted": true}
+
+func normal(account string) string {
+	if account == "default" {
+		return ""
+	}
+	return account
+}
+
+func (e *Env) retrySleep() time.Duration {
+	v := e.Cfg.String("HIVE_SPAWN_RETRY_SLEEP", "2")
+	f, err := strconv.ParseFloat(v, 64)
+	if err != nil || f < 0 {
+		f = 2
+	}
+	return time.Duration(f * float64(time.Second))
+}
+
+// coordinator decides the HIVE_COORD_PANE of a new drone, registering the calling pane as the
+// front's coordinator when that is what the spawn means. Spawning from a local pane makes that
+// pane the coordinator: a stale remote marker would divert the fleet's mail to another machine.
+// Over ssh there is no calling pane, and a remote registration survives. Nobody is registered by a
+// move (keep), by a drone that spawns, by a session coord-start pinned to another front, by a pane
+// that coordinates another front (its coordinator hands a drone over), nor by a spawn into a named
+// front from a pane that coordinates nothing while that front's coordinator lives elsewhere.
+func (e *Env) coordinator(ctx context.Context, keep bool) string {
+	f, m := e.Front.Front, e.machine()
+	coord, err := e.Herdr.PaneCurrent(ctx)
+	if err != nil {
+		coord = ""
+	}
+	owner, owned := m.FrontOfPane(coord)
+	current := mail.CoordPane(f)
+	if d, _ := e.Cfg.Env("HIVE_DRONE"); d != "" {
+		keep = true
+	}
+	if e.Front.PinnedElsewhere() {
+		keep = true
+	}
+	if owned && paths.Label(owner) != f.Label() {
+		keep = true
+	}
+	if e.Front.Named && !owned && current != "" && herdr.Status(ctx, e.Herdr, current) != "dead" {
+		keep = true
+	}
+	if keep {
+		return current
+	}
+	if coord != "" {
+		mail.RegisterCoord(m, f, coord, e.Err)
+	}
+	return coord
+}
+
+// home is the workspace a new drone opens a tab in: its coordinator's, "" when it gets a
+// workspace of its own (HIVE_DRONE_LAYOUT=workspace, a remote or no coordinator, a pane herdr
+// cannot find).
+func (e *Env) home(ctx context.Context) string {
+	f := e.Front.Front
+	if e.layout() != "tab" || mail.CoordRemote(f) != "" {
+		return ""
+	}
+	pane := mail.CoordPane(f)
+	if pane == "" {
+		return ""
+	}
+	p, err := e.Herdr.PaneGet(ctx, pane)
+	if err != nil {
+		return ""
+	}
+	return p.WorkspaceID
+}
+
+// DialogOf reads the drone's visible screen and classifies the dialog on it; None when the screen
+// cannot be read.
+func (e *Env) DialogOf(ctx context.Context, eng engine.Engine, pane string) engine.Dialog {
+	screen, err := e.Herdr.PaneRead(ctx, pane, herdr.ReadOpts{Lines: 30})
+	if err != nil {
+		return engine.Dialog{Kind: engine.None}
+	}
+	return eng.Dialog(screen)
+}
+
+// Answer gives the answer of an answerable dialog: its text into the pane, then its keys to the
+// agent, with the pauses Claude Code needs between them.
+func (e *Env) Answer(ctx context.Context, name, pane string, d engine.Dialog) error {
+	if d.Text != "" {
+		e.Herdr.PaneSendText(ctx, pane, d.Text)
+		e.sleep(time.Second)
+	}
+	for i, k := range d.Keys {
+		if i > 0 {
+			e.sleep(300 * time.Millisecond)
+		}
+		if err := e.Herdr.AgentSendKeys(ctx, name, k); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// bootstrap answers the startup dialogs: trust (despite --dangerously-skip-permissions, for a new
+// cwd), the bypass consent on a machine's first use, and the resume dialog of a long session
+// revived. herdr reports them all as blocked. A permission dialog is never answered.
+func (e *Env) bootstrap(ctx context.Context, eng engine.Engine, name, pane string, ready bool) (bool, bool) {
+	compacted := false
+	for range 12 {
+		// A ready agent can still sit on the resume dialog when herdr classifies it as idle.
+		d := e.DialogOf(ctx, eng, pane)
+		if ready && d.Kind != engine.Resume {
+			break
+		}
+		switch d.Kind {
+		case engine.Trust:
+			e.Answer(ctx, name, pane, d)
+			e.sleep(2 * time.Second)
+		case engine.Consent:
+			e.Answer(ctx, name, pane, d)
+			e.sleep(2 * time.Second)
+		case engine.Resume:
+			// The summary is preselected and far cheaper; compaction drops detail, hence the warning.
+			e.Answer(ctx, name, pane, d)
+			compacted = true
+			e.sleep(3 * time.Second)
+		}
+		if e.Herdr.AgentWait(ctx, name, []string{"idle", "done"}, 5*time.Second) == nil {
+			ready = true
+		}
+	}
+	return ready, compacted
+}
+
+// output is herdr's output of a failed call as $(… 2>&1) captured it.
+func output(err error) string {
+	var he *herdr.Error
+	if errors.As(err, &he) {
+		if s := strings.TrimRight(he.Output, "\n"); s != "" {
+			return s
+		}
+	}
+	if err == nil {
+		return ""
+	}
+	return err.Error()
+}
+
+func fileExists(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Mode().IsRegular()
+}

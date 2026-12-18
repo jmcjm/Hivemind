@@ -117,3 +117,11 @@ func SetMeta(path string, kv ...string) error {
 	m.Set(kv...)
 	return tmpfile.Write(path, filepath.Base(path)+".", m.JQ(), fi.Mode().Perm())
 }
+
+// CopyKey sets member key to the value it has in from, whatever its type; nothing when from has
+// no such member.
+func (m *Meta) CopyKey(from *Meta, key string) {
+	if v, ok := from.v.Get(key); ok {
+		m.v.Set(key, v)
+	}
+}

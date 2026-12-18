@@ -1,0 +1,230 @@
+package drone
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/archive"
+	"github.com/jmcjm/Hivemind/internal/herdr"
+	"github.com/jmcjm/Hivemind/internal/paths"
+)
+
+// NameRE is what a drone may be called: herdr's agent names, [a-z][a-z0-9_-]{0,31}. The drone's
+// name is its herdr agent name, unique among live agents.
+var NameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
+
+// ValidName reports whether name may name a drone.
+func ValidName(name string) bool { return NameRE.MatchString(name) }
+
+// Tmp is the drone's temp directory, outside its front: spawn creates it and records it in
+// meta.json, so it belongs to the drone, not to its name (rename and move carry it along). ok is
+// false for a name hive would not spawn, and for a recorded path that is not exactly one directory
+// under HIVE_DIR/tmp/: whatever a caller removes with it can never be another drone's directory
+// or the whole tmp/.
+func Tmp(m paths.Machine, f paths.Front, name string) (string, bool) {
+	if !ValidName(name) {
+		return "", false
+	}
+	meta, err := Load(f, name)
+	if err != nil {
+		return "", false
+	}
+	t := meta.Get("tmp")
+	root := m.Dir + "/tmp/"
+	rest, ok := strings.CutPrefix(t, root)
+	if !ok || rest == "" || strings.Contains(t, "..") || strings.Contains(rest, "/") {
+		return "", false
+	}
+	return t, true
+}
+
+// oneComponent reports whether name is a single path component: not empty, not . or .., no
+// slash. Anything else joined under drones/ or mail/ names another directory, up to HIVE_DIR.
+func oneComponent(name string) bool {
+	return name != "" && name != "." && name != ".." && !strings.ContainsRune(name, '/')
+}
+
+// Remove deletes a drone: its temp directory (read from meta.json before the directory goes), its
+// directory, its mailbox and its wake-up marker. Nothing is archived here: the caller decides
+// that, before.
+func Remove(m paths.Machine, f paths.Front, name string) {
+	if t, ok := Tmp(m, f, name); ok {
+		os.RemoveAll(t)
+	}
+	os.RemoveAll(f.DroneDir(name))
+	os.RemoveAll(f.Mailbox(name))
+	os.Remove(f.WakeMarker(name))
+}
+
+// Archive packs the drones' directories and mailboxes into F/archive/<label>-YYYYmmdd-HHMMSS.tar.gz
+// (-2, -3, … when that name is taken: a second archive in the same second must not overwrite the
+// evidence the first one rescued), paths relative to the front so it unpacks straight back over
+// it. It fails when there was nothing to pack, and for a name that is not a single path component.
+func Archive(f paths.Front, label string, names ...string) (string, error) {
+	for _, n := range names {
+		if !oneComponent(n) {
+			return "", fmt.Errorf("not a drone name: %q", n)
+		}
+	}
+	if err := os.MkdirAll(f.Archive, 0o777); err != nil {
+		return "", err
+	}
+	base := filepath.Join(f.Archive, label+"-"+time.Now().Format("20060102-150405"))
+	out := base + ".tar.gz"
+	for i := 2; exists(out); i++ {
+		out = fmt.Sprintf("%s-%d.tar.gz", base, i)
+	}
+	var rel []string
+	for _, n := range names {
+		if isDir(f.DroneDir(n)) {
+			rel = append(rel, "drones/"+n)
+		}
+		if isDir(f.Mailbox(n)) {
+			rel = append(rel, "mail/"+n)
+		}
+	}
+	if len(rel) == 0 {
+		return "", fmt.Errorf("nothing to archive")
+	}
+	if err := archive.TarGz(out, f.Dir, rel...); err != nil {
+		return "", err
+	}
+	return out, nil
+}
+
+// --- where a drone lives in herdr ----------------------------------------------------------
+// A drone opens as a tab in its coordinator's workspace, or in a workspace of its own when its
+// front has no living local coordinator. The coordinator's workspace is shared: nothing may ever
+// close it, or the coordinator's tab, on a drone's behalf. meta.json says what a drone owns:
+// tab_id (its tab; home_workspace_id names the workspace the tab is in), workspace_id (a workspace
+// of its own, the only key older versions of hive close, which is why a drone in a tab never
+// carries it), or neither (an adopted agent sharing its tab: only its pane is its own). Ownership
+// is checked again when closing, against herdr as it is then.
+
+// CoordinatorPanes is the registered coordinator pane of every front.
+func CoordinatorPanes(m paths.Machine) []string {
+	var out []string
+	for _, f := range m.FrontNames() {
+		b, err := os.ReadFile(filepath.Join(m.FrontDir(f), "coord.pane"))
+		if p := strings.TrimRight(string(b), "\n"); err == nil && p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// coordinatorHomes is the workspace (tabs=false) or tab of every front's coordinator pane, asked
+// of herdr: a pane can move. A pane herdr cannot find is no home.
+func coordinatorHomes(ctx context.Context, h herdr.Client, m paths.Machine, tabs bool) []string {
+	var out []string
+	for _, c := range CoordinatorPanes(m) {
+		p, err := h.PaneGet(ctx, c)
+		if err != nil {
+			continue
+		}
+		if tabs {
+			out = append(out, p.TabID)
+		} else {
+			out = append(out, p.WorkspaceID)
+		}
+	}
+	return out
+}
+
+// WorkspaceExclusive reports whether herdr confirms the workspace holds one tab with one pane and
+// no front's coordinator: then it is a drone's own and may be closed. Unknown means no.
+func WorkspaceExclusive(ctx context.Context, h herdr.Client, m paths.Machine, ws string) bool {
+	w, err := h.WorkspaceGet(ctx, ws)
+	if err != nil {
+		return false
+	}
+	tabs := w.TabCount
+	if tabs == 0 {
+		tabs = 1
+	}
+	if w.PaneCount != 1 || tabs != 1 {
+		return false
+	}
+	return !slices.Contains(coordinatorHomes(ctx, h, m, false), ws)
+}
+
+// TabExclusive is the same for a tab: one pane, and not the tab of any front's coordinator.
+func TabExclusive(ctx context.Context, h herdr.Client, m paths.Machine, tab string) bool {
+	t, err := h.TabGet(ctx, tab)
+	if err != nil || t.PaneCount != 1 {
+		return false
+	}
+	return !slices.Contains(coordinatorHomes(ctx, h, m, true), tab)
+}
+
+// Close ends the drone's place in herdr: the tab or workspace it owns, when herdr confirms the
+// drone's pane is still in it and alone there; else only its pane. A drone whose pane is gone has
+// nothing left to close: whatever now sits in its old tab or workspace is not its. It returns what
+// it closed ("tab <id>", "workspace <id>", "pane <id>"), "" when nothing was.
+func Close(ctx context.Context, h herdr.Client, m paths.Machine, f paths.Front, name string) string {
+	meta, err := Load(f, name)
+	if err != nil {
+		return ""
+	}
+	tab, ws, pane := meta.Get("tab_id"), meta.Get("workspace_id"), meta.Get("pane_id")
+	if pane == "" {
+		return ""
+	}
+	p, err := h.PaneGet(ctx, pane)
+	if err != nil {
+		return ""
+	}
+	switch {
+	case tab != "" && p.TabID == tab && TabExclusive(ctx, h, m, tab):
+		if h.TabClose(ctx, tab) == nil {
+			return "tab " + tab
+		}
+		return ""
+	case tab == "" && ws != "" && p.WorkspaceID == ws && WorkspaceExclusive(ctx, h, m, ws):
+		if h.WorkspaceClose(ctx, ws) == nil {
+			return "workspace " + ws
+		}
+		return ""
+	// A drone that owns a tab or a workspace owns at least the tab its pane is alone in.
+	case (tab != "" || ws != "") && p.TabID != "" && TabExclusive(ctx, h, m, p.TabID):
+		if h.TabClose(ctx, p.TabID) == nil {
+			return "tab " + p.TabID
+		}
+		return ""
+	}
+	if h.PaneClose(ctx, pane) == nil {
+		return "pane " + pane
+	}
+	return ""
+}
+
+// WriteMeta writes a new meta.json the way the bash spawn, adopt and rename wrote it.
+func WriteMeta(f paths.Front, name string, m *Meta) error {
+	return os.WriteFile(MetaPath(f, name), m.Python(), 0o666)
+}
+
+// ClearVerdicts removes the sweep's markers (.sweep-*) and, with killed, the .killed marker: a
+// fresh life or a new task invalidates old verdicts.
+func ClearVerdicts(f paths.Front, name string, killed bool) {
+	dir := f.DroneDir(name)
+	ms, _ := filepath.Glob(filepath.Join(dir, ".sweep-*"))
+	for _, p := range ms {
+		os.Remove(p)
+	}
+	if killed {
+		os.Remove(filepath.Join(dir, ".killed"))
+	}
+}
+
+func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}
