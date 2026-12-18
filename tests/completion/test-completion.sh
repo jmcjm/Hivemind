@@ -72,6 +72,9 @@ expect_bash 'all coord kafka kestrel ops:coord ' hive send ''
 expect_bash 'owl ' hive --front ops report ''
 expect_bash 'brief-one.md ' hive task kafka bri
 expect_bash '--dry-run --timer ' hive clean --
+expect_bash 'kafka kestrel ' hive ctx k
+expect_bash 'allow ' hive ctx kafka ''
+expect_bash '800k off ' hive ctx kafka allow ''
 
 # --- the command list and the dispatch -----------------------------------------
 # The labels of the last top-level 'case "${1:-}" in' in skill/hive, internal (_*) ones left out.
