@@ -53,12 +53,18 @@ func oneComponent(name string) bool {
 // Remove deletes a drone: its temp directory (read from meta.json before the directory goes), its
 // directory, its mailbox and its wake-up marker. Nothing is archived here: the caller decides
 // that, before.
+//
+// A name hive would not spawn removes nothing: every removal is one entry of drones/, mail/ or
+// tmp/ (paths.Machine.RemoveAll), never the directory itself or one above it.
 func Remove(m paths.Machine, f paths.Front, name string) {
-	if t, ok := Tmp(m, f, name); ok {
-		os.RemoveAll(t)
+	if !ValidName(name) {
+		return
 	}
-	os.RemoveAll(f.DroneDir(name))
-	os.RemoveAll(f.Mailbox(name))
+	if t, ok := Tmp(m, f, name); ok {
+		m.RemovePath(t)
+	}
+	m.RemoveAll(f.Drones, name)
+	m.RemoveAll(f.Mail, name)
 	os.Remove(f.WakeMarker(name))
 }
 
