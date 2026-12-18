@@ -1,0 +1,8 @@
+{
+ "ts": "2026-12-18 23:07:25",
+ "from": "kafka",
+ "to": "coord",
+ "kind": "done",
+ "subject": "finished a turn (report: no reporting at all)",
+ "body": "word boundary: loud"
+}

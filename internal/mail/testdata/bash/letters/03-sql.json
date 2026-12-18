@@ -1,0 +1,8 @@
+{
+ "ts": "2026-12-18 23:07:24",
+ "from": "sql",
+ "to": "coord",
+ "kind": "decision",
+ "subject": "tab\there esc\u001b[1m cr\r del soh\u0001",
+ "body": "line one\tTAB\nline two\u001b[0m"
+}

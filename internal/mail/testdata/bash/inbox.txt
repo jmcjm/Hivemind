@@ -1,0 +1,55 @@
+── 2026-12-18 23:07:24  from: kafka  [message]
+   plain subject
+   | plain body
+── 2026-12-18 23:07:24  from: kafka  [finished]
+   finished a turn (report: DONE)
+   | Zażółć gęślą jaźń — ✓ 😀 𝄞
+── 2026-12-18 23:07:24  from: sql  [DECISION]
+   tab	here esc[1m cr del soh
+   | line one	TAB
+   | line two[0m
+── 2026-12-18 23:07:24  from: web  [message]
+   quotes " and \ and </script> and 'single'
+   | sep
+   | arator  nbsp
+── 2026-12-18 23:07:24  from: kafka  [finished]
+   finished a turn (report: no report)
+── 2026-12-18 23:07:25  from: kafka  [finished]
+   finished a turn (report: no reporting at all)
+   | word boundary: loud
+── 2026-12-18 23:07:25  from: kafka  [finished]
+   finished a turn (report: no report_x)
+   | underscore is a word character: loud
+── 2026-12-18 23:07:25  from: ops  [message]
+     spaced subject  
+   | leading blank lines
+   | CRLF line
+   | VT
+   | FF
+   |  FS
+   | NEL
+   | 
+   |   trailing
+── 2026-12-18 23:07:25  from: ops  [message]
+   empty body
+── 2026-12-18 23:07:25  from: front:coord@host  [message]
+   sender with colon and at
+   | x
+── ?  unreadable letter: 50-truncated.json — not a letter hive can read; look at the file itself: <BOX>/50-truncated.json
+── ?  unreadable letter: 51-array.json — not a letter hive can read; look at the file itself: <BOX>/51-array.json
+── ?  unreadable letter: 52-latin1.json — not a letter hive can read; look at the file itself: <BOX>/52-latin1.json
+── ?  unreadable letter: 53-bom.json — not a letter hive can read; look at the file itself: <BOX>/53-bom.json
+── ?  from: ?  [message]
+   
+── None  from: None  [finished]
+   None
+── 20260102  from: 7  [message]
+   12.5
+── ?  from: dup-last  [DECISION]
+   last wins
+── ?  from: esc  [message]
+   ż😀
+   | a/b
+── ?  unreadable letter: 60-zero-bytes.json — not a letter hive can read; look at the file itself: <BOX>/60-zero-bytes.json
+── ?  from: ws  [message]
+   surrounding whitespace
