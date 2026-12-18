@@ -1824,7 +1824,23 @@ The report is the only channel to the coordinator — nobody reads your terminal
 Without a written report the task counts as not done.
 If you get stuck or need something: write a report with STATUS: BLOCKED and describe what you need.
 EOF
+  # A planned big task says so: 'Context: large' (or off) turns the drone's context guard off for
+  # this task, 'Context: <N>' (900k, 1m, 900000) sets its limit. Without the line the default limit
+  # holds. Only a line with such a value counts: 'Context: we moved the API last week' is prose.
+  # Each task starts its guard afresh, so a drone given task after task is warned again.
+  local ctxline ctxlimit=""
+  ctxline=$(grep -m1 -iE '^[[:space:]>*-]*Context:[[:space:]]*(large|off|[0-9]+[km]?)[[:space:]]*$' "$staged" \
+            | sed -E 's/^[^:]*:[[:space:]]*//; s/[[:space:]]+$//')
+  if [ -n "$ctxline" ]; then
+    case "${ctxline,,}" in
+      large) ctxlimit=off ;;
+      *) ctxlimit=$(ctx_tokens "$ctxline") || { rm -f "$staged"; die "brief refused: 'Context: $ctxline' — use large, off or a token count (900k)"; } ;;
+    esac
+  fi
   mv -f "$staged" "$dir/brief.md" || die "cannot install the brief for $name"
+  meta_set "$name" ctx_limit "$ctxlimit" || echo "task: warning — could not record the context limit in meta.json" >&2
+  rm -f "$dir/.ctx-guard"
+  [ -n "$ctxlimit" ] && echo "task: context limit of $name for this task: $ctxlimit"
   if [ "$cu_on" = 1 ]; then
     cu_started "$name" "$(front_label "$HIVE_FRONT")" "$(brief_title "$dir/brief.md")"
     meta_set "$name" clickup_task "$clickup" modules "$CU_MODS" impact "$CU_IMPACT" \
@@ -2379,6 +2395,87 @@ cmd_mute() {  # mute <name> [--off] — silences the drone's automatic wake-ups
     echo "mute: $name — Stop/Notification hooks silenced (use for a conversational drone"
     echo "      the human talks to directly; 'hive send coord' from the drone still works)"
   fi
+}
+
+# ctx_tokens <value> — a context limit as hive stores it: 'off', or a token count from '600000',
+# '600k' or '1m'. Fails on anything else.
+ctx_tokens() {
+  local v="${1,,}"
+  case "$v" in
+    off) echo off ;;
+    *[0-9]k) [[ "${v%k}" =~ ^[0-9]+$ ]] && [ "${v%k}" -gt 0 ] && echo $(( ${v%k} * 1000 )) ;;
+    *[0-9]m) [[ "${v%m}" =~ ^[0-9]+$ ]] && [ "${v%m}" -gt 0 ] && echo $(( ${v%m} * 1000000 )) ;;
+    *) [[ "$v" =~ ^[0-9]+$ ]] && [ "$v" -gt 0 ] && echo "$v" ;;
+  esac
+}
+
+# ctx — the drone's context guard (drone-context-guard.sh). A soft limit that catches too many
+# tasks piled onto one drone: over it, the drone stops with a handoff report (STATUS: BLOCKED) and
+# its letter says 'context limit <N>k'. 'allow' lets it go on: the new limit goes to meta.json, the
+# handoff report is archived (the drone has not finished) and the drone is told to continue — only
+# when the guard held it; otherwise only the limit changes. Without
+# a value the limit rises to the drone's last measured context plus 200k, rounded up to 100k.
+# A planned big task sets its limit in the brief instead ('Context: large|off|<N>', see cmd_task).
+cmd_ctx() {  # ctx <name> [allow [<limit>|off]]
+  local name="${1:?usage: hive ctx <name> [allow [<limit>|off]]}"
+  local dir; dir=$(drone_dir "$name")
+  [ -f "$(drone_meta "$name")" ] || unknown_drone "$name"
+  local limit tokens warned
+  read -r limit tokens warned < <(python3 - "$dir/.ctx-guard" "$(meta_get "$name" ctx_limit)" "${HIVE_DRONE_WARN_TOKENS:-600000}" <<'PY'
+import json, sys
+try: st = json.load(open(sys.argv[1]))
+except Exception: st = {}
+if not isinstance(st, dict): st = {}
+limit = sys.argv[2] or sys.argv[3]
+print(limit, st.get('tokens') or '-', st.get('warned_at') or '-')
+PY
+)
+  if [ -z "${2:-}" ]; then
+    local k='?'; [ "$tokens" != - ] && k="~$(( tokens / 1000 ))k"
+    local lk="$limit"; [[ "$limit" =~ ^[0-9]+$ ]] && lk="$(( limit / 1000 ))k"
+    echo "ctx: $name — context $k at its last turn end, limit $lk$([ "$warned" != - ] && echo ", warned at $(( warned / 1000 ))k")"
+    return 0
+  fi
+  [ "$2" = allow ] || die "usage: hive ctx <name> [allow [<limit>|off]]"
+  local new
+  if [ -n "${3:-}" ]; then
+    new=$(ctx_tokens "$3") || die "ctx: not a limit: $3 (a token count such as 800000 or 800k, or off)"
+  else
+    local base=0
+    [ "$tokens" != - ] && base=$tokens
+    [[ "$limit" =~ ^[0-9]+$ ]] && [ "$limit" -gt "$base" ] && base=$limit
+    new=$(( (base + 200000 + 99999) / 100000 * 100000 ))
+  fi
+  meta_set "$name" ctx_limit "$new" || die "ctx: cannot write meta.json of $name"
+  local lk="$new"; [ "$new" != off ] && lk="$(( new / 1000 ))k"
+  # The warning is answered: a letter still pending would call the drone's next report a handoff.
+  # Only a drone the guard held has a handoff to archive and a task to go back to.
+  local held
+  held=$(python3 - "$dir/.ctx-guard" <<'PY' 2>/dev/null
+import json, os, sys
+p = sys.argv[1]
+try: st = json.load(open(p))
+except Exception: sys.exit(0)
+if not isinstance(st, dict): sys.exit(0)
+print('held' if st.get('warned_at') and st.get('held', True) else '')
+st['pending'] = False; st['held'] = False
+tmp = p + '.tmp'
+with open(tmp, 'w') as f: json.dump(st, f)
+os.replace(tmp, p)
+PY
+)
+  if [ "$held" != held ]; then
+    echo "ctx: $name — limit $lk (it was not stopped at its limit: its report stays, nothing sent)"
+    return 0
+  fi
+  local msg="Context limit: the coordinator lets you go on (new limit: $lk)."
+  if [ -f "$dir/report.md" ]; then
+    local prev; prev="$dir/report-$(date +%Y%m%d-%H%M%S).md"
+    mv "$dir/report.md" "$prev" && msg="$msg Your handoff report was archived as $prev."
+  fi
+  rm -f "$dir"/.sweep-*
+  echo "ctx: $name — limit $lk"
+  cmd_say "$name" "$msg Continue the task from where you stopped and write the final report when it is done."
 }
 
 cmd_kill() {  # kill <name> [--purge]
@@ -3889,6 +3986,7 @@ case "${1:-}" in
   wait)   shift; cmd_wait   "$@" ;;
   report) shift; cmd_report "$@" ;;
   mute)   shift; cmd_mute   "$@" ;;
+  ctx)    shift; cmd_ctx    "$@" ;;
   peek)   shift; cmd_peek   "$@" ;;
   kill)   shift; cmd_kill   "$@" ;;
   prune)  shift; cmd_prune  "$@" ;;
@@ -3931,6 +4029,8 @@ hive — command a swarm of Claude Code agents in herdr
   hive wait   [names] [--timeout S]  wait for reports, hard limit (default 300s)
   hive report <name>                 show a drone's report
   hive mute   <name> [--off]         silence automatic wake-ups (conversational drone)
+  hive ctx    <name> [allow [N|off]] the drone's context and limit; 'allow' lets a drone stopped at its
+                                     context limit go on (new limit N, e.g. 900k; without N: +200k)
   hive usage  [--account NAME]       measure the account limits (/usage in a throwaway session)
   hive accounts [--refresh] [--pick] accounts table: limits, resets, status, and the one a spawn takes
                                      (--refresh measures every enabled account; --pick prints the pick and why)

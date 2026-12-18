@@ -76,6 +76,8 @@ If no notification arrived — see "Diagnostics" below.
 | `~/.claude/skills/hivemind/SKILL.md` | doctrine for the coordinator, loaded automatically |
 | `~/.claude/skills/hivemind/hive` | swarm CLI (a wrapper around `herdr`) |
 | `~/.claude/skills/hivemind/drone-ping.sh` | drone hook: reports end of turn / needed decision |
+| `~/.claude/skills/hivemind/drone-context-guard.sh` | run by `drone-ping.sh`: the drone's soft context limit (600k), a handoff report when it is passed |
+| `~/.claude/skills/hivemind/ctx_size.py` | a session's context size read from its transcript, shared by both context guards |
 | `~/.claude/skills/hivemind/coord-creed.md` | the fourteen coordinator rules — single source of truth |
 | `~/.claude/skills/hivemind/coord-creed-inject.sh` | `SessionStart` hook: after a compaction, re-injects the creed + the live board |
 | `~/.claude/skills/hivemind/coord-compact-brief.sh` | `PreCompact` hook: tells the summarizer which coordination state must survive |
@@ -242,7 +244,12 @@ working directory with every request; a project's can be 100 KB the coordinator 
 `hive coord-start -- --continue` (anything after `--` goes to `claude`). `--dry-run` prints the command.
 
 **Auto-compaction for the coordinator only.** Drones keep it off: `drone-settings.json` says
-`"autoCompactEnabled": false` itself, whatever the user's settings say. `coord-settings.json`
+`"autoCompactEnabled": false` itself, whatever the user's settings say. With compaction off Claude
+Code stops a session only at the model's real window, so drones have a soft limit of hive's own:
+past 600k (`HIVE_DRONE_WARN_TOKENS`) a drone writes a handoff report and stops, and its letter says
+`context limit 600k`. The coordinator lets it go on (`hive ctx <drone> allow [N|off]`) or hands the
+rest to a fresh drone; a brief with `Context: large` or `Context: 900k` plans for a big task
+(SKILL.md, "Drone context"). `coord-settings.json`
 turns it on for the coordinator with a 400k window and wires a Stop hook, `coord-context-guard.sh`.
 Once the last call's input passes `HIVE_COORD_WARN_TOKENS` (330k) the guard holds ONE end of turn and
 asks the coordinator to save its state — drones in flight, what each was told, decisions pending —
