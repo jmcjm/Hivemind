@@ -488,4 +488,10 @@ drone lands on" in `skill/SKILL.md`.
   fake tmux and captured panels; `tests/ctx/test-ctx.sh` — quiet mail and coalescing, sweep
   deduplication and background shells, `Rules:` expansion, `coord-start`, the context guard and the
   backstop; `tests/completion/test-completion.sh` — a real Tab in zsh and bash, and the completed
-  commands against the dispatch. None starts a real session.
+  commands against the dispatch; `tests/clickup/test-clickup.sh` — ClickUp tracking against a fake API;
+  `tests/install/test-install.sh` — the files `install.sh` reads besides `hive`; `tests/golden/capture.sh
+  --check` — a scripted session compared byte for byte with the recorded goldens. None starts a real
+  session. `tests/run-all.sh` runs every suite with one exit code (CI runs it on every pull request).
+  `HIVE_SKILL_DIR=<dir>` points the suites at another skill directory: its `hive` and the hook scripts
+  next to it. The suites pin the locale, the time zone and `HOME`, and ignore every `HIVE_*` setting of
+  the calling shell.
