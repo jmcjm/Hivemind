@@ -29,6 +29,8 @@ hive coord-start [--dry-run] [-- ARGS]  start the coordinator in THIS pane: own 
 hive status [--all | names]        swarm state table — NEVER blocks; --all: every front
 hive wait   [names] [--timeout S]  wait for reports, hard limit (default 300 s)
 hive report <name>                 a drone's report
+hive ctx    <name> [allow [N|off]] a drone's context and its limit; allow: a drone stopped at its
+                                   context limit goes on (new limit N such as 900k, off; none: +200k)
 hive peek   <name> [lines]         view of the drone's terminal
 hive kill   <name> [--purge]       kill a drone; an already dead one is archived and removed
                                    (--purge deletes without an archive)
@@ -498,8 +500,8 @@ session: read back your saved state, `hive status`, `hive inbox`.
 `install.sh` puts a short `CLAUDE.md` template into `~/.herdr-hive/coord/` (never over an existing one);
 make it yours — where you keep the coordinator state, which accounts and repos exist.
 
-**`coord-settings.json`** is loaded only by that session (drones have `drone-settings.json`, which says
-`"autoCompactEnabled": false` itself):
+**`coord-settings.json`** is loaded only by that session (drones have `drone-settings.json`; see
+"Drone context" below):
 - `"autoCompactEnabled": true` — overrides a `false` in `~/.claude/settings.json` (`--settings` sits
   above user settings; verified: same threshold, compaction with the override, none without).
 - The window, 400k, is set in its `env` block as `CLAUDE_CODE_AUTO_COMPACT_WINDOW`, not only as the
@@ -529,6 +531,40 @@ make it yours — where you keep the coordinator state, which accounts and repos
 4. Close the old session when its last turn is over (`/exit`). Its own crons die with it. Leave its
    workspace open while drones live in its tabs — closing it would end them all; close the old
    coordinator's tab only. New drones open in the new coordinator's workspace.
+
+## Drone context — no compaction, a soft limit
+
+Drones never compact: `drone-settings.json` says `"autoCompactEnabled": false` itself, whatever the
+user's settings say. An implementer is kept alive for its context (its review verdict comes back to
+it), and a summary would drop exactly that. Nothing in Claude Code stops such a session short of the
+model's real window (measured on 2.1.352: with compaction off, `autoCompactWindow` and
+`CLAUDE_CODE_AUTO_COMPACT_WINDOW` only change what `/context` shows — a session past them keeps
+working), so the limit is hive's own.
+
+**The context guard** (`drone-context-guard.sh`, run by the drone's `Stop` hook `drone-ping.sh`)
+catches a coordinator that piles task after task onto one drone. At every end of a turn it measures
+the drone's context (the last main-thread call's input, as the coordinator's guard does; subagents
+do not count). The first time it is over the drone's limit (default 600k, `HIVE_DRONE_WARN_TOKENS`)
+it holds that one end of turn: the drone finishes its current step, writes `report.md` with
+`STATUS: BLOCKED`, `context limit <N>k` under `## Issues` and a `## Handoff` section (state on disk,
+done, left), and stops. Its letter reads `context limit 600k (context ~612k): handoff (report:
+BLOCKED)` — or `…: no handoff report yet`, loud, when it ended the turn without one. A drone that
+had already reported its task (`report.md` newer than `brief.md`) is not held: its report stays and
+the letter reads `finished a turn (report: DONE), context limit 600k (context ~640k)` — the task is
+done, but do not pile the next one on it. One warning per limit; a raised limit warns again at its
+new value. `hive ctx <drone>` shows the last measured context
+and the limit.
+
+**Your move on such a letter** — triage, not reflex:
+- **The work is one big task that should go on** (a large analysis, a long migration): `hive ctx
+  <drone> allow [<N>|off]`. It records the limit in `meta.json`, archives the handoff report (the
+  drone has not finished) and tells the drone to go on. Without a value the limit rises to the last
+  measured context plus 200k. On a drone the guard did not hold it only changes the limit.
+- **You gave it task after task**: that is what the guard is for. Read the handoff, `hive kill` the
+  drone and give the rest to a fresh one, the handoff report as its starting point.
+- **A big task you plan** never needs the interruption: put `Context: large` (no limit) or
+  `Context: 900k` in its brief. `hive task` records it; the next task without the line goes back to
+  the default, and every task starts the guard afresh.
 
 ## Surviving a compaction
 
@@ -610,6 +646,9 @@ The brief is a contract. The drone knows nothing of your conversation with the u
   "done" with nothing behind it.
 - `hive task` appends the reporting protocol itself — do not rewrite it.
 - With ClickUp tracking on, the header lines `ClickUp:`, `Modules:` and `Impact:` (next section).
+- **A planned big task says so**: a line `Context: large` (or `off`) turns the drone's context guard
+  off for this task, `Context: 900k` sets its limit (see "Drone context"). Without the line the
+  default limit (600k) holds. Only a line with such a value counts; `Context: <a sentence>` is prose.
 
 ## Task tracking in ClickUp (optional)
 
@@ -874,6 +913,7 @@ switches it to `--dangerously-skip-permissions`, so the boundaries must be hard 
 | drone silent, panel shows "Resume from summary" | its context ran out; the session asks how to resume | `hive unblock <drone>` — the sweep names this one explicitly |
 | status `dead` / missing panel | drone killed or crashed | `hive revive <drone>` — conversation history survives |
 | `dead` drones piling up in `status` | directories outlive the sessions | `hive prune --dry-run`, then `hive prune` |
+| letter `context limit 600k …` | the drone's context passed its limit; it wrote a handoff and stopped | "Drone context": `hive ctx <drone> allow [N|off]`, or kill it and hand the rest to a fresh drone |
 | drone `idle`, no report | considered the task done without writing | `hive say <drone> "write the report to <path>"` |
 | trust dialog on a new `--cwd` | folder untrusted in `~/.claude.json` | `hive spawn` pre-seeds trust in the config so it never shows; if it slips through, `hive unblock` answers it (its default button is "No, exit" — never blind-Enter it) |
 | first-run dialog in swarm mode | first spawn on a fresh machine | `hive spawn` handles it itself, like the trust dialog |

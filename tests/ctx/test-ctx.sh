@@ -20,7 +20,8 @@ cleanup() {
 trap cleanup EXIT
 
 SK="$T/skill"; mkdir -p "$SK"
-for f in hive coord-mail-check.sh coord-context-guard.sh coord-settings.json coord-scope.sh; do
+for f in hive coord-mail-check.sh coord-context-guard.sh coord-settings.json coord-scope.sh \
+         ctx_size.py drone-context-guard.sh drone-ping.sh; do
   cp "$SRC/$f" "$SK/$f" || { echo "missing: $SRC/$f" >&2; exit 2; }
 done
 chmod +x "$SK"/hive "$SK"/*.sh 2>/dev/null
@@ -446,6 +447,119 @@ S=$(cat "$SK/coord-settings.json")
 has "auto-compaction on" '"autoCompactEnabled": true' "$S"
 has "the window is set in env (a shell's CLAUDE_CODE_AUTO_COMPACT_WINDOW would beat the key)" '"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000"' "$S"
 has "the guard is the Stop hook" "coord-context-guard.sh" "$S"
+
+# =============================================================================
+section "drone context guard: a soft limit through the real Stop hook"
+mkdir -p "$HOME/.claude/skills/hivemind"; ln -sf "$SK/hive" "$HOME/.claude/skills/hivemind/hive"
+mkdrone g1 wG:p1 idle "test-sid-$$-g1"
+GD="$HIVE_DIR/drones/g1"; GT="$T/g1.jsonl"
+dstop() {  # dstop [stop_hook_active] — one end of g1's turn through drone-ping.sh, as Claude Code runs it
+  printf '{"session_id":"g1","transcript_path":"%s","stop_hook_active":%s}' "$GT" "${1:-false}" \
+    | HIVE_DRONE=g1 bash "$SK/drone-ping.sh" done
+}
+ctxlim() { python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('ctx_limit',''))" "$GD/meta.json"; }
+clear_coord
+usage_line false 2 590000 1000 > "$GT"
+eq "under the limit (600k): the turn ends" "" "$(dstop)"
+eq "with the usual letter" "$NOREP" "$(coord_subjects)"
+clear_coord
+usage_line true 2 900000 0 >> "$GT"
+eq "a subagent's context is not the drone's" "" "$(dstop)"
+clear_coord
+usage_line false 2 610000 2000 >> "$GT"
+O=$(dstop)
+has "over the limit: the end of the turn is held" '"decision": "block"' "$O"
+has "the reason names the limit and the size" "Context limit 600k: this session's context is ~612k" "$O"
+has "and asks for a BLOCKED report with a handoff" "STATUS: BLOCKED" "$O"
+has "written to the drone's report.md" "$GD/report.md" "$O"
+eq "no letter for the held stop: the turn goes on" 0 "$(coord_letters)"
+eq "the stop that ends the held turn is not held again" "" "$(dstop true)"
+eq "a drone that wrote no handoff yet: its letter names the limit" \
+  "context limit 600k (context ~612k): no handoff report yet" "$(coord_subjects)"
+eq "and it is loud (not the quiet 'no report' kind)" 1 "$("$HIVE" _loud)"
+clear_coord
+printf 'STATUS: BLOCKED\n## Issues\ncontext limit 600k\n## Handoff\nleft: all\n' > "$GD/report.md"
+eq "one warning per limit: the next stop passes" "" "$(dstop)"
+eq "the handoff letter names the limit" "context limit 600k (context ~612k): handoff (report: BLOCKED)" "$(coord_subjects)"
+clear_coord
+dstop >/dev/null
+eq "and only once" "finished a turn (report: BLOCKED)" "$(coord_subjects)"
+clear_coord
+run "$HIVE" ctx g1
+eq "hive ctx shows the context and the limit" "ctx: g1 — context ~612k at its last turn end, limit 600k, warned at 600k" "$OUT"
+run "$HIVE" ctx g1 allow 800k
+eq "allow: done" 0 "$RC"
+eq "the new limit is in meta.json" 800000 "$(ctxlim)"
+eq "the handoff report is archived (the drone has not finished)" "0 1" \
+  "$(ls "$GD"/report.md 2>/dev/null | wc -l | tr -d ' ') $(ls "$GD"/report-*.md | wc -l | tr -d ' ')"
+has "the drone is told to go on" "agent prompt g1 Context limit: the coordinator lets you go on (new limit: 800k)" "$(cat "$FAKE_HERDR_LOG")"
+usage_line false 2 700000 1000 >> "$GT"
+eq "under the raised limit: the turn ends" "" "$(dstop)"
+usage_line false 2 805000 1000 >> "$GT"
+has "the raised limit warns again at its own value" "Context limit 800k" "$(dstop)"
+run "$HIVE" ctx g1 allow
+eq "allow without a value: the last context + 200k, rounded up to 100k" 1100000 "$(ctxlim)"
+run "$HIVE" ctx g1 allow off
+usage_line false 2 1500000 1000 >> "$GT"
+eq "allow off: no limit" "" "$(dstop)"
+run "$HIVE" ctx g1 allow lots
+eq "a limit that is not a number is refused" 1 "$RC"
+eq "and changes nothing" off "$(ctxlim)"
+clear_coord
+
+# A drone that reported its task before the turn ended is not held: its report stays, and the
+# letter carries its status with the limit.
+mkdrone g3 wG:p3 idle "test-sid-$$-g3"
+G3="$HIVE_DIR/drones/g3"; touch -d '-1 minute' "$G3/brief.md"
+printf 'STATUS: DONE\n## Result\nall of it\n' > "$G3/report.md"
+usage_line false 2 638000 2000 > "$T/g3.jsonl"
+O=$(printf '{"session_id":"g3","transcript_path":"%s"}' "$T/g3.jsonl" | HIVE_DRONE=g3 bash "$SK/drone-ping.sh" done)
+eq "a drone that already reported is not held" "" "$O"
+eq "its report stays" "STATUS: DONE" "$(head -1 "$G3/report.md")"
+eq "its letter names the limit next to the status" \
+  "finished a turn (report: DONE), context limit 600k (context ~640k)" "$(coord_subjects)"
+clear_coord
+
+# 'allow' answers the warning: the final report of a drone held without a handoff is no handoff.
+mkdrone g4 wG:p4 idle "test-sid-$$-g4"
+G4="$HIVE_DIR/drones/g4"; G4T="$T/g4.jsonl"
+g4stop() { printf '{"session_id":"g4","transcript_path":"%s","stop_hook_active":%s}' "$G4T" "${1:-false}" \
+             | HIVE_DRONE=g4 bash "$SK/drone-ping.sh" done; }
+usage_line false 2 610000 2000 > "$G4T"
+has "g4 is held" '"decision": "block"' "$(g4stop)"
+g4stop true >/dev/null
+eq "and stops without a handoff" "context limit 600k (context ~612k): no handoff report yet" "$(coord_subjects)"
+clear_coord
+run "$HIVE" ctx g4 allow 800k
+printf 'STATUS: DONE\n' > "$G4/report.md"
+usage_line false 2 700000 1000 >> "$G4T"
+g4stop >/dev/null
+eq "after allow, its final letter is a plain DONE, not a handoff" "finished a turn (report: DONE)" "$(coord_subjects)"
+run "$HIVE" ctx g4 allow 900k
+eq "allow on a drone that was not stopped at its limit keeps its report" "STATUS: DONE" "$(head -1 "$G4/report.md")"
+has "and says so" "it was not stopped at its limit" "$OUT"
+clear_coord
+
+mkdrone g2 wG:p2 working "test-sid-$$-g2"
+G2="$HIVE_DIR/drones/g2"
+echo '{"tokens":700000,"limit":600000,"warned_at":600000,"pending":false}' > "$G2/.ctx-guard"
+brief "# Big analysis" "Rules: repo" "Context: large" "" "Read everything."
+run "$HIVE" task g2 "$T/brief.md"
+eq "'Context: large' is recorded as no limit" off \
+  "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
+eq "a new task starts the guard afresh" "" "$(ls "$G2/.ctx-guard" 2>/dev/null)"
+brief "# Bigger" "Rules: repo" "- Context: 900k"
+run "$HIVE" task g2 "$T/brief.md"
+eq "'Context: 900k' sets that limit" 900000 \
+  "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
+brief "# Next" "Rules: repo" "Context: we moved the API last week."
+run "$HIVE" task g2 "$T/brief.md"
+eq "a prose 'Context:' line is no header; a task without one has the default limit" "" \
+  "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
+G3T="$T/g2.jsonl"; usage_line false 2 450000 1000 > "$G3T"
+O=$(printf '{"session_id":"g2","transcript_path":"%s"}' "$G3T" | HIVE_DRONE=g2 HIVE_DRONE_WARN_TOKENS=400000 bash "$SK/drone-ping.sh" done)
+has "HIVE_DRONE_WARN_TOKENS sets the default limit" "Context limit 400k" "$O"
+clear_coord
 
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

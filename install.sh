@@ -46,6 +46,7 @@ echo "== 2/9 Skill files =="
 mkdir -p "$SKILL_DST"
 for f in hive drone-ping.sh coord-mail-check.sh coord-mail-wake.sh coord-scope.sh coord-creed-inject.sh \
          coord-compact-brief.sh coord-context-guard.sh coord-creed.md drone-settings.json \
+         drone-context-guard.sh ctx_size.py \
          coord-settings.json coord-CLAUDE.md accounts.conf.example SKILL.md \
          clickup.sh clickup-sync.sh clickup.conf.example taxonomy.tsv.example; do
   if [ -e "$SKILL_DST/$f" ] && ! cmp -s "$SRC/skill/$f" "$SKILL_DST/$f"; then
@@ -56,7 +57,7 @@ for f in hive drone-ping.sh coord-mail-check.sh coord-mail-wake.sh coord-scope.s
 done
 chmod +x "$SKILL_DST/hive" "$SKILL_DST/drone-ping.sh" "$SKILL_DST/coord-mail-check.sh" "$SKILL_DST/coord-mail-wake.sh" \
          "$SKILL_DST/coord-creed-inject.sh" "$SKILL_DST/coord-compact-brief.sh" \
-         "$SKILL_DST/coord-context-guard.sh" "$SKILL_DST/clickup-sync.sh"
+         "$SKILL_DST/coord-context-guard.sh" "$SKILL_DST/drone-context-guard.sh" "$SKILL_DST/clickup-sync.sh"
 ok "skill in $SKILL_DST"
 # Optional: ClickUp task tracking is off until ~/.herdr-hive/clickup/config exists, and needs jq.
 if [ -f "$HOME/.herdr-hive/clickup/config" ]; then
