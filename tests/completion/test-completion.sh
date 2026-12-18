@@ -31,7 +31,7 @@ if command -v zsh >/dev/null; then
   # candidates leaves the line as it was; one that completes a word drops the space zsh added.
   zsh_tab() {
     local line=$1 want=$2 out c; shift 2
-    out=$(zsh -f "$HERE/tab.zsh" "$ROOT/completion" "$line" 2>&1)
+    out=$(timeout 20 zsh -f "$HERE/tab.zsh" "$ROOT/completion" "$line" 2>&1)
     if ! grep -qxF "BUF:$want:END" <<<"$out"; then bad "zsh: '$line' + Tab -> '$want'" "$out"; return; fi
     for c in "$@"; do
       # The listing's last entry runs straight into the redrawn prompt line ('ops:coordhive send').
