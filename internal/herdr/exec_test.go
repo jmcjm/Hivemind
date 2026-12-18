@@ -86,7 +86,7 @@ func TestExecCalls(t *testing.T) {
 	must(x.TabRename(ctx, "w1:t2", "new"))
 	must(x.WorkspaceClose(ctx, "w9"))
 	must(x.WorkspaceRename(ctx, "w9", "new"))
-	must(x.AgentStart(ctx, "d", "w1:p9", 60*time.Second, []string{"--model", "opus", "--append-system-prompt", "a b"}))
+	must(x.AgentStart(ctx, "d", "claude", "w1:p9", 60*time.Second, []string{"--model", "opus", "--append-system-prompt", "a b"}))
 	must(x.AgentPrompt(ctx, "d", "Read it -- now"))
 	must(x.AgentSendKeys(ctx, "d", "down"))
 	must(x.AgentWait(ctx, "d", []string{"idle", "done"}, 5*time.Second))
@@ -128,16 +128,16 @@ func TestExecFailures(t *testing.T) {
 	ctx := context.Background()
 
 	t.Setenv("FAKE_AGENT_START_BUSY", "1")
-	err := x.AgentStart(ctx, "d", "p", time.Minute, nil)
+	err := x.AgentStart(ctx, "d", "claude", "p", time.Minute, nil)
 	if !HasCode(err, "agent_pane_busy") {
 		t.Errorf("first start: err = %v, want agent_pane_busy", err)
 	}
-	if err := x.AgentStart(ctx, "d", "p", time.Minute, nil); err != nil {
+	if err := x.AgentStart(ctx, "d", "claude", "p", time.Minute, nil); err != nil {
 		t.Errorf("second start: %v", err)
 	}
 	t.Setenv("FAKE_AGENT_START_BUSY", "0")
 	t.Setenv("FAKE_AGENT_START_FAIL", "1")
-	if err := x.AgentStart(ctx, "d", "p", time.Minute, nil); !HasCode(err, "spawn_failed") || HasCode(err, "agent_not_ready") {
+	if err := x.AgentStart(ctx, "d", "claude", "p", time.Minute, nil); !HasCode(err, "spawn_failed") || HasCode(err, "agent_not_ready") {
 		t.Errorf("failed start: err = %v, want spawn_failed only", err)
 	}
 
