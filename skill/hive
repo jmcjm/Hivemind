@@ -3871,6 +3871,7 @@ HIVE_COMMANDS=(
   "sweep:reconciliation pass"             "gate:the machine window for full gates"
   "ct:ClickUp task tracking"              "usage:measure the account limits"
   "accounts:accounts table and the one a spawn takes"
+  "ctx:a drone's context and its limit"
 )
 
 # Flags that take a value: the word after one of them is that value, not an argument.
@@ -3950,6 +3951,7 @@ cmd_complete() {
     gate)     case $n in 0) what="enter release status queue force-release" ;;
                          1) case "${pos[0]}" in queue) what="set pop clear list" ;; force-release) what=drones ;; esac ;;
                          *) [ "${pos[0]}" = queue ] && [ "${pos[1]}" = set ] && what=drones ;; esac ;;
+    ctx)      case $n in 0) what=drones ;; 1) what=allow ;; 2) [ "${pos[1]}" = allow ] && what=ctx-limit ;; esac ;;
     usage)    flags="--account --timeout --cwd" ;;
     accounts) flags="--refresh --pick" ;;
     ct)
@@ -3987,6 +3989,7 @@ cmd_complete() {
       local f; for f in $(front_names); do [ "$(front_dir "$f")" = "$fdir" ] || echo "$f:coord"; done ;;
     fronts) echo words; front_names ;;
     named-fronts) echo words; front_names | tail -n +2 ;;
+    ctx-limit) echo words; printf 'off\tno context limit for the drone\n800k\ta limit in tokens (800000 or 800k)\n' ;;
     *)      echo words; printf '%s\n' $what ;;
   esac
 }
