@@ -64,6 +64,8 @@ func NewRoot(app *App, extra ...*cobra.Command) *cobra.Command {
 		root.AddCommand(app.stubCmd(s))
 	}
 	root.AddCommand(accountsCmd(app), usageCmd(app), usageParseCmd())
+	root.AddCommand(sendCmd(app), inboxCmd(app), statusCmd(app), reportCmd(app), peekCmd(app), muteCmd(app),
+		frontCmd(app), frontsCmd(app))
 	root.AddCommand(extra...)
 	return root
 }
