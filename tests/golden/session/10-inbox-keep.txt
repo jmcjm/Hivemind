@@ -1,0 +1,11 @@
+$ hive inbox --keep
+--- stdout
+── <TIME>  from: kafka  [finished]
+   finished a turn (report: DONE)
+   | all green
+── <TIME>  from: sql  [DECISION]
+   which index?
+   | option A
+   | option B
+--- stderr
+--- exit 0

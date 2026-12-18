@@ -1,0 +1,6 @@
+$ hive status
+--- stdout
+watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json
+no drones
+--- stderr
+--- exit 0

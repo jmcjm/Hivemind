@@ -1,0 +1,5 @@
+$ hive gate force-release sql its\ drone\ is\ gone
+--- stdout
+gate: coord CLOSED the window of drone sql — its drone is gone
+--- stderr
+--- exit 0

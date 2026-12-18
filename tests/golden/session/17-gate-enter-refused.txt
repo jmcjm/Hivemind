@@ -1,0 +1,9 @@
+$ env HIVE_DRONE=picker hive gate enter third
+--- stdout
+--- stderr
+gate: REFUSED — 2 open window(s) at capacity 2:
+  <TIME> kafka ENTER full suite, ~5 min
+  <TIME> sql ENTER browser proofs
+      You do not enter. Wait for a NAMED release or write to the coordinator.
+      If a window is DEAD (its drone is gone): hive gate force-release <drone> '<reason>'
+--- exit 3

@@ -1,0 +1,5 @@
+$ env HIVE_DRONE=kafka hive gate release done
+--- stdout
+gate: kafka RELEASE done
+--- stderr
+--- exit 0
