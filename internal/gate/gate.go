@@ -1,0 +1,385 @@
+// Package gate is the machine gate: a small number of exclusive windows (HIVE_GATE_CAPACITY,
+// default 2) for anything that eats the whole machine, such as full test gates and browser proofs,
+// and the coordinator's queue of who goes next.
+//
+// gate.log holds one line per act, "<date -Is> <who> ENTER|RELEASE <desc…>", appended in time
+// order, so the state of a window is the last record of its who. The log, the queue and the lock
+// are the machine's, shared by every front. Entering and changing the queue take .gate-lock
+// (flock, 10 s), the same lock file the bash version took with flock(1).
+package gate
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jmcjm/Hivemind/internal/lock"
+	"github.com/jmcjm/Hivemind/internal/paths"
+)
+
+// Exit codes of the gate commands. Scripts and drones read them.
+const (
+	OK        = 0
+	Usage     = 2 // no description, no reason, unknown subcommand
+	Refused   = 3 // enter at capacity; status busy, full or in collision
+	NoEntries = 4 // status: the log holds no ENTER at all
+	LockWait  = 5 // the gate lock was not obtained within 10 s
+)
+
+// UsageLine is printed for an unknown subcommand.
+const UsageLine = "usage: hive gate enter|release|status|queue|force-release [description]"
+
+// LockTimeout is how long enter, release and queue changes wait for .gate-lock.
+const LockTimeout = 10 * time.Second
+
+// Gate runs the gate commands of one caller.
+type Gate struct {
+	Machine paths.Machine
+	// Who is the caller as the log names it: the drone, coord, or <front>:coord.
+	Who string
+	// Capacity is HIVE_GATE_CAPACITY as given, "" for the default 2. A value that is not a
+	// whole number never refuses an entry and never reads as full, as in the bash version.
+	Capacity string
+	Out, Err io.Writer
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+// Who names the caller: HIVE_DRONE when set, else coord, or <front>:coord for a named front. Two
+// coordinators both logged as plain coord would release each other's windows.
+func Who(drone, front string) string {
+	switch {
+	case drone != "":
+		return drone
+	case front != "":
+		return front + ":coord"
+	}
+	return "coord"
+}
+
+func (g *Gate) now() time.Time {
+	if g.Now != nil {
+		return g.Now()
+	}
+	return time.Now()
+}
+
+// Stamp is date -Is: local time to the second with a numeric zone, 2026-12-19T00:45:37+01:00.
+func Stamp(t time.Time) string { return t.Format("2006-01-02T15:04:05-07:00") }
+
+func (g *Gate) capacity() (int, bool) {
+	c := g.Capacity
+	if c == "" {
+		c = "2"
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(c))
+	return n, err == nil
+}
+
+func blank(s string) bool { return strings.TrimFunc(s, unicode.IsSpace) == "" }
+
+func (g *Gate) lock() (func(), int) {
+	unlock, err := lock.Flock(g.Machine.GateLock, LockTimeout)
+	if err != nil {
+		fmt.Fprintln(g.Err, "gate: cannot take the gate lock (10 s) — try again.")
+		return nil, LockWait
+	}
+	return unlock, OK
+}
+
+func (g *Gate) append(who, kind, desc string) error {
+	f, err := os.OpenFile(g.Machine.GateLog, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(f, "%s %s %s %s\n", Stamp(g.now()), who, kind, desc)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// Enter records an ENTER for the caller, refused without a description and at capacity.
+func (g *Gate) Enter(desc string) int {
+	if blank(desc) {
+		fmt.Fprintln(g.Err, "gate: ENTER WITHOUT A DESCRIPTION — not recording.")
+		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: hive gate enter '<desc, ~N min>'")
+		fmt.Fprintln(g.Err, "      If you did not invoke this on purpose: check for BACKTICKS in echo messages.")
+		return Usage
+	}
+	unlock, rc := g.lock()
+	if rc != OK {
+		return rc
+	}
+	defer unlock()
+	open := openWindows(g.Machine.GateLog)
+	if c, ok := g.capacity(); ok {
+		if len(open) >= c {
+			fmt.Fprintf(g.Err, "gate: REFUSED — %d open window(s) at capacity %d:\n", len(open), c)
+			for _, l := range open {
+				fmt.Fprintln(g.Err, "  "+l)
+			}
+			fmt.Fprintln(g.Err, "      You do not enter. Wait for a NAMED release or write to the coordinator.")
+			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): hive gate force-release <drone> '<reason>'")
+			return Refused
+		}
+		if len(open) >= 1 {
+			fmt.Fprintf(g.Out, "gate: entering as window %d of %d — already open:\n", len(open)+1, c)
+			for _, l := range open {
+				fmt.Fprintln(g.Out, "  "+l)
+			}
+		}
+	}
+	if err := g.append(g.Who, "ENTER", desc); err != nil {
+		fmt.Fprintf(g.Err, "gate: cannot write %s: %v\n", g.Machine.GateLog, err)
+		return 1
+	}
+	fmt.Fprintf(g.Out, "gate: %s ENTER %s\n", g.Who, desc)
+	return OK
+}
+
+// Release records a RELEASE of the caller's own window.
+func (g *Gate) Release(desc string) int {
+	unlock, rc := g.lock()
+	if rc != OK {
+		return rc
+	}
+	defer unlock()
+	if err := g.append(g.Who, "RELEASE", desc); err != nil {
+		fmt.Fprintf(g.Err, "gate: cannot write %s: %v\n", g.Machine.GateLog, err)
+		return 1
+	}
+	fmt.Fprintf(g.Out, "gate: %s RELEASE %s\n", g.Who, desc)
+	return OK
+}
+
+// ForceRelease closes another's window, the only way out of a window a dead drone left open. A
+// reason is required: closing someone else's window without one is ignoring the gate.
+func (g *Gate) ForceRelease(victim, reason string) int {
+	if blank(reason) {
+		fmt.Fprintln(g.Err, "gate: force-release WITHOUT A REASON — not recording.")
+		return Usage
+	}
+	if err := g.append(victim, "RELEASE", "RELEASED BY "+g.Who+": "+reason); err != nil {
+		fmt.Fprintf(g.Err, "gate: cannot write %s: %v\n", g.Machine.GateLog, err)
+		return 1
+	}
+	fmt.Fprintf(g.Out, "gate: %s CLOSED the window of drone %s — %s\n", g.Who, victim, reason)
+	return OK
+}
+
+// Status prints the queue and every open window: 0 free, 3 busy, full or in collision, 4 when
+// the log has no ENTER at all (which does not mean free).
+func (g *Gate) Status() int {
+	q := g.Machine.GateQueue
+	if nonEmpty(q) {
+		fmt.Fprintln(g.Out, "queue (coordinator's assignment, top first):")
+		var b bytes.Buffer
+		g.printQueue(&b)
+		for _, l := range splitLines(b.String()) {
+			fmt.Fprintln(g.Out, "  "+l)
+		}
+	} else {
+		fmt.Fprintln(g.Out, `queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.`)
+	}
+	open := openWindows(g.Machine.GateLog)
+	data, _ := os.ReadFile(g.Machine.GateLog)
+	if !bytes.Contains(data, []byte(" ENTER ")) {
+		fmt.Fprintln(g.Out, "gate: NO ENTRIES in the log — that does NOT mean free. Ask.")
+		return NoEntries
+	}
+	if len(open) == 0 {
+		fmt.Fprintln(g.Out, "gate: FREE (no window is open)")
+		return OK
+	}
+	n := len(open)
+	c, ok := g.capacity()
+	label := g.Capacity
+	if label == "" {
+		label = "2"
+	}
+	switch {
+	case ok && n > c:
+		fmt.Fprintf(g.Out, "gate: COLLISION — %d open windows over capacity %s:\n", n, label)
+	case ok && n >= c:
+		fmt.Fprintf(g.Out, "gate: FULL (%d of %s windows):\n", n, label)
+	default:
+		fmt.Fprintf(g.Out, "gate: BUSY (%d of %s windows):\n", n, label)
+	}
+	for _, l := range open {
+		fmt.Fprintln(g.Out, "  "+l)
+	}
+	return Refused
+}
+
+// Queue is `gate queue [list|set <names…>|pop|clear]`. Changes take the gate's lock: with several
+// fronts their coordinators share the one queue.
+func (g *Gate) Queue(args []string) int {
+	sub := "list"
+	if len(args) > 0 {
+		sub, args = args[0], args[1:]
+	}
+	qf := g.Machine.GateQueue
+	switch sub {
+	case "set", "pop", "clear":
+		unlock, rc := g.lock()
+		if rc != OK {
+			return rc
+		}
+		defer unlock()
+	}
+	switch sub {
+	case "set":
+		var b strings.Builder
+		for _, a := range args {
+			for _, n := range strings.Split(a, " ") {
+				for _, w := range strings.Split(n, "\n") {
+					if w != "" {
+						b.WriteString(w + "\n")
+					}
+				}
+			}
+		}
+		if err := os.WriteFile(qf, []byte(b.String()), 0o666); err != nil {
+			fmt.Fprintf(g.Err, "gate: cannot write %s: %v\n", qf, err)
+			return 1
+		}
+		fmt.Fprintln(g.Out, "queue set:")
+		g.printQueue(g.Out)
+	case "pop":
+		if !nonEmpty(qf) {
+			fmt.Fprintln(g.Out, "queue empty")
+			return OK
+		}
+		data, _ := os.ReadFile(qf)
+		head, rest, _ := bytes.Cut(data, []byte("\n"))
+		tmp := qf + ".tmp"
+		if os.WriteFile(tmp, rest, 0o666) == nil {
+			os.Rename(tmp, qf)
+		}
+		fmt.Fprintf(g.Out, "popped: %s\n", head)
+	case "clear":
+		if err := os.WriteFile(qf, nil, 0o666); err != nil {
+			fmt.Fprintf(g.Err, "gate: cannot write %s: %v\n", qf, err)
+			return 1
+		}
+		fmt.Fprintln(g.Out, "queue cleared")
+	default:
+		if nonEmpty(qf) {
+			g.printQueue(g.Out)
+		} else {
+			fmt.Fprintln(g.Out, "queue empty")
+		}
+	}
+	return OK
+}
+
+// printQueue numbers the queue and marks who is in a window now, and who already had one since
+// the queue was set (a RELEASE after the queue file's mtime): pop is done by a human, and the
+// queue must not go on saying "waiting" about someone the log says is done.
+func (g *Gate) printQueue(w io.Writer) {
+	qf := g.Machine.GateQueue
+	since := "0"
+	if fi, err := os.Stat(qf); err == nil {
+		since = Stamp(fi.ModTime())
+	} else {
+		since = Stamp(time.Unix(0, 0))
+	}
+	recs := records(g.Machine.GateLog)
+	released := map[string]bool{}
+	last := map[string]string{}
+	for _, r := range recs {
+		if r.kind == "RELEASE" && r.stamp > since {
+			released[r.who] = true
+		}
+		last[r.who] = r.kind
+	}
+	data, err := os.ReadFile(qf)
+	if err != nil {
+		return
+	}
+	i := 0
+	for _, n := range splitLines(string(data)) {
+		if n == "" {
+			continue
+		}
+		i++
+		switch {
+		case last[n] == "ENTER":
+			fmt.Fprintf(w, "%2d. %s  <- IN THE WINDOW NOW (not waiting)\n", i, n)
+		case released[n]:
+			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: hive gate queue pop)\n", i, n)
+		default:
+			fmt.Fprintf(w, "%2d. %s  (waiting)\n", i, n)
+		}
+	}
+}
+
+type record struct {
+	stamp, who, kind string
+	line             string
+}
+
+// records reads gate.log as awk split it: fields separated by runs of blanks.
+func records(path string) []record {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []record
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 16*1024*1024)
+	for sc.Scan() {
+		line := sc.Text()
+		fs := strings.FieldsFunc(line, func(r rune) bool { return r == ' ' || r == '\t' })
+		r := record{line: line}
+		if len(fs) > 0 {
+			r.stamp = fs[0]
+		}
+		if len(fs) > 1 {
+			r.who = fs[1]
+		}
+		if len(fs) > 2 {
+			r.kind = fs[2]
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// openWindows lists the last record of every who whose last record is an ENTER, sorted.
+func openWindows(path string) []string {
+	last := map[string]record{}
+	for _, r := range records(path) {
+		last[r.who] = r
+	}
+	var open []string
+	for _, r := range last {
+		if r.kind == "ENTER" {
+			open = append(open, r.line)
+		}
+	}
+	slices.Sort(open)
+	return open
+}
+
+func nonEmpty(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.Size() > 0
+}
+
+func splitLines(s string) []string {
+	s = strings.TrimSuffix(s, "\n")
+	if s == "" {
+		return nil
+	}
+	return strings.Split(s, "\n")
+}

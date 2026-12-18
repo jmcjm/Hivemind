@@ -39,14 +39,6 @@ var stubs = []stubSpec{
 	{use: "wait", short: "wait for reports", flags: []flagSpec{v("timeout")}, args: all(drones)},
 	{use: "clean", short: "retention for the swarm's data", flags: []flagSpec{b("dry-run"), b("timer")}},
 	{use: "sweep", short: "reconciliation pass"},
-	{use: "gate", short: "the machine window for full gates", args: func(app *App) cobra.CompletionFunc {
-		return Tree(app, map[string]Candidates{
-			"":              static("enter", "release", "status", "queue", "force-release"),
-			"queue":         static("set", "pop", "clear", "list"),
-			"force-release": drones,
-			"queue set *":   drones,
-		})
-	}},
 }
 
 func (app *App) stubCmd(s stubSpec) *cobra.Command {
