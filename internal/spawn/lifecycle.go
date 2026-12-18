@@ -1,0 +1,529 @@
+package spawn
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
+	"github.com/jmcjm/Hivemind/internal/herdr"
+	"github.com/jmcjm/Hivemind/internal/paths"
+)
+
+// ReportArchive is where kill keeps a copy of the drone's report (HIVE_REPORT_ARCHIVE, a template
+// with {hive}, {front} and {drone}), "" when no copy is kept.
+func (e *Env) ReportArchive(name string) string {
+	t := e.Cfg.String("HIVE_REPORT_ARCHIVE", "")
+	if t == "" {
+		return ""
+	}
+	return strings.NewReplacer("{hive}", e.machine().Dir, "{front}", e.Front.Label(), "{drone}", name).Replace(t)
+}
+
+// Kill ends a drone. A living drone's tab (or workspace, or pane) is closed and its directory
+// stays, marked .killed: a living drone is usually killed for its report. A dead one is archived
+// and removed. purge removes it with its mailbox and history, without an archive. Its temp files
+// go in every case: nothing resumes them, and they run to gigabytes.
+func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
+	f, m := e.Front.Front, e.machine()
+	// A name hive would not spawn is no drone: '..' would name the front's directory.
+	if !drone.ValidName(name) {
+		return e.UnknownDrone(name)
+	}
+	if fi, err := os.Stat(f.DroneDir(name)); err != nil || !fi.IsDir() {
+		return e.UnknownDrone(name)
+	}
+	// The report is evidence: copied out before anything is closed or removed.
+	if dst := e.ReportArchive(name); dst != "" {
+		if data, err := os.ReadFile(filepath.Join(f.DroneDir(name), "report.md")); err == nil {
+			if os.MkdirAll(filepath.Dir(dst), 0o777) == nil && os.WriteFile(dst, data, 0o666) == nil {
+				fmt.Fprintf(e.Out, "kill: report of %s kept as %s\n", name, dst)
+			} else {
+				fmt.Fprintf(e.Err, "kill: warning — could not copy the report of %s to %s\n", name, dst)
+			}
+		}
+	}
+	// The state is read BEFORE anything is closed: afterwards every drone looks dead.
+	state := drone.State(ctx, e.Herdr, f, name)
+	closed := drone.Close(ctx, e.Herdr, m, f, name)
+	os.Remove(f.WakeMarker(name))
+	if t, ok := drone.Tmp(m, f, name); ok {
+		os.RemoveAll(t)
+	}
+	if purge {
+		drone.Remove(m, f, name)
+		fmt.Fprintf(e.Out, "kill: %s (removed along with mailbox and history)\n", name)
+		return nil
+	}
+	if state == "dead" {
+		// A corpse is archived and removed, as prune does, so it stops haunting hive status.
+		arch, err := drone.Archive(f, "kill-"+name, name)
+		if err != nil {
+			return Die("kill: %s is dead but archiving failed — nothing removed", name)
+		}
+		drone.Remove(m, f, name)
+		fmt.Fprintf(e.Out, "kill: %s was already dead — archived to %s and removed\n", name, arch)
+		return nil
+	}
+	// Concluded on purpose: the sweep must not keep reporting it as an anomaly.
+	touch(filepath.Join(f.DroneDir(name), ".killed"))
+	if closed == "" {
+		closed = "nothing"
+	}
+	fmt.Fprintf(e.Out, "kill: %s (%s closed, report kept)\n", name, closed)
+	return nil
+}
+
+// Prune removes dead drones (all of the front's, or the named ones) after archiving them, unless
+// purge. Living drones are never touched, not even a blocked one. With herdr unreachable every
+// drone would read as dead: nothing is pruned then.
+func (e *Env) Prune(ctx context.Context, names []string, purge, dry bool) error {
+	f, m := e.Front.Front, e.machine()
+	if len(names) == 0 {
+		names = drone.Names(f)
+	}
+	if len(names) == 0 {
+		fmt.Fprintln(e.Out, "prune: no drones")
+		return nil
+	}
+	if !e.Herdr.Reachable(ctx) {
+		return Die("prune: herdr server unreachable (down, or older than this client) — every drone would read as dead; nothing pruned")
+	}
+	var dead []string
+	for _, n := range names {
+		if fi, err := os.Stat(f.DroneDir(n)); !drone.ValidName(n) || err != nil || !fi.IsDir() {
+			fmt.Fprintf(e.Err, "prune: unknown drone: %s\n", n)
+			continue
+		}
+		if st := drone.State(ctx, e.Herdr, f, n); st == "dead" {
+			dead = append(dead, n)
+		} else {
+			fmt.Fprintf(e.Out, "prune: keeping %s (%s)\n", n, st)
+		}
+	}
+	if len(dead) == 0 {
+		fmt.Fprintln(e.Out, "prune: nothing to prune (0 dead drones)")
+		return nil
+	}
+	if dry {
+		how := " after archiving"
+		if purge {
+			how = " without archiving"
+		}
+		fmt.Fprintf(e.Out, "prune: would remove %d dead drone(s)%s:\n", len(dead), how)
+		for _, n := range dead {
+			fmt.Fprintf(e.Out, "  %s\n", n)
+		}
+		return nil
+	}
+	arch := ""
+	if !purge {
+		a, err := drone.Archive(f, "prune", dead...)
+		if err != nil {
+			return Die("prune: archiving failed — nothing removed (use --purge to delete without an archive)")
+		}
+		arch = a
+	}
+	for _, n := range dead {
+		drone.Remove(m, f, n)
+	}
+	fmt.Fprintf(e.Out, "prune: removed %d dead drone(s): %s\n", len(dead), strings.Join(dead, " "))
+	if arch != "" {
+		fmt.Fprintf(e.Out, "prune: archive %s\n", arch)
+	}
+	return nil
+}
+
+// Rename gives a drone another name: its tab (or its own workspace), its herdr agent and its
+// directory follow.
+func (e *Env) Rename(ctx context.Context, old, new string) error {
+	f, m := e.Front.Front, e.machine()
+	if !drone.ValidName(new) {
+		return Die("name '%s' rejected: herdr requires [a-z][a-z0-9_-]{0,31}", new)
+	}
+	if _, err := os.Lstat(f.DroneDir(new)); err == nil {
+		return Die("drone %s already exists — pick another name", new)
+	}
+	if err := e.NameFreeElsewhere(new); err != nil {
+		return err
+	}
+	meta, err := drone.Load(f, old)
+	if err != nil {
+		return e.UnknownDrone(old)
+	}
+	ws, pane, tab := meta.Get("workspace_id"), meta.Get("pane_id"), meta.Get("tab_id")
+	// A drone in a tab renames its tab: the workspace is its coordinator's. A workspace's label
+	// follows the drone only while the workspace is still its own alone.
+	if tab != "" {
+		e.Herdr.TabRename(ctx, tab, new)
+	} else if ws != "" && drone.WorkspaceExclusive(ctx, e.Herdr, m, ws) {
+		e.Herdr.WorkspaceRename(ctx, ws, new)
+	}
+	e.Herdr.AgentRename(ctx, pane, new)
+	if err := os.Rename(f.DroneDir(old), f.DroneDir(new)); err != nil {
+		return Die("rename: could not move %s to %s", f.DroneDir(old), f.DroneDir(new))
+	}
+	meta.Set("name", new)
+	if err := drone.WriteMeta(f, new, meta); err != nil {
+		return Die("rename: could not write %s", drone.MetaPath(f, new))
+	}
+	fmt.Fprintf(e.Out, "rename: %s -> %s\n", old, new)
+	return nil
+}
+
+// Unblock answers the dialog a drone is stuck on: resume (the preselected summary), trust (down
+// to "Yes" first: the default button quits Claude Code), consent (option 2). A permission dialog
+// or a question is a decision and is refused. It returns Silent (exit 1) when there was no dialog
+// to answer or one is still shown after answering.
+func (e *Env) Unblock(ctx context.Context, name string) error {
+	meta, pane, err := e.paneOf(name)
+	if err != nil {
+		return err
+	}
+	eng := engineOf(meta)
+	d := e.DialogOf(ctx, eng, pane)
+	switch d.Kind {
+	case engine.Resume, engine.Trust, engine.Consent:
+		if e.Answer(ctx, name, pane, d) != nil {
+			return Die("unblock: could not send the key to %s", name)
+		}
+	case engine.Permission, engine.Question:
+		return Die("unblock: %s waits on a PERMISSION dialog — that is a decision, not a formality. Look first: hive peek %s", name, name)
+	default:
+		fmt.Fprintf(e.Out, "unblock: %s is not stuck on a dialog hive can answer (status: %s) — nothing sent\n", name, herdr.Status(ctx, e.Herdr, pane))
+		return Silent
+	}
+	for range 10 {
+		e.sleep(time.Second)
+		if e.DialogOf(ctx, eng, pane).Kind == engine.None {
+			fmt.Fprintf(e.Out, "unblock: %s answered (%s dialog cleared, status: %s)\n", name, d.Kind, herdr.Status(ctx, e.Herdr, pane))
+			return nil
+		}
+	}
+	fmt.Fprintf(e.Err, "unblock: %s still shows a dialog after answering — look: hive peek %s\n", name, name)
+	return Silent
+}
+
+// Adopt pulls a Claude Code started outside hive into the swarm as drone name. It records what
+// the agent owns (a workspace it is alone in, else a tab it is alone in, else only its pane), so
+// kill and revive never close more. An adopted drone has no swarm env until revive.
+func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
+	f, m := e.Front.Front, e.machine()
+	if _, err := accounts.AccountDir(m.Home, account); err != nil {
+		return Die("%s", err)
+	}
+	account = normal(account)
+	if !drone.ValidName(name) {
+		return Die("name '%s' rejected: herdr requires [a-z][a-z0-9_-]{0,31}", name)
+	}
+	if fileExists(drone.MetaPath(f, name)) {
+		return Die("drone %s already exists — pick another name", name)
+	}
+	if err := e.NameFreeElsewhere(name); err != nil {
+		return err
+	}
+	p, err := e.Herdr.PaneGet(ctx, pane)
+	if err != nil {
+		return Die("no such pane: %s", pane)
+	}
+	eng, _ := engine.Get(engine.Default)
+	if p.Agent != eng.HerdrKind() {
+		agent := p.Agent
+		if agent == "" {
+			agent = "nothing"
+		}
+		return Die("pane %s does not host a claude agent (it hosts: %s)", pane, agent)
+	}
+	pane, ws := p.PaneID, p.WorkspaceID
+	// --resume looks the session up by the directory Claude Code runs in: the foreground cwd.
+	cwd := p.ForegroundCwd
+	if cwd == "" {
+		cwd = p.Cwd
+	}
+	sid := ""
+	if p.AgentSession != nil && p.AgentSession.Kind == "id" {
+		sid = p.AgentSession.Value
+	}
+	// Adopting the coordinator's pane, or another drone's, would hand its place to the wrong owner.
+	if cf, ok := m.FrontOfPane(pane); ok {
+		return Die("pane %s is the coordinator's pane (front %s)", pane, paths.Label(cf))
+	}
+	for _, fr := range m.FrontNames() {
+		fd := m.Front(fr)
+		for _, n := range drone.Names(fd) {
+			if dm, err := drone.Load(fd, n); err == nil && dm.Get("pane_id") == pane {
+				return Die("pane %s already belongs to drone %s", pane, n)
+			}
+		}
+	}
+	if _, err := e.Herdr.WorkspaceGet(ctx, ws); err != nil {
+		return Die("herdr could not describe workspace %s — cannot tell what the agent owns; nothing adopted", ws)
+	}
+	tab, ownWS := "", ""
+	if drone.WorkspaceExclusive(ctx, e.Herdr, m, ws) {
+		ownWS = ws
+	} else {
+		tab = p.TabID
+		if tab == "" || !drone.TabExclusive(ctx, e.Herdr, m, tab) {
+			tab = ""
+			fmt.Fprintf(e.Err, "adopt: %s shares its tab — the drone owns only its pane; kill and revive close just that pane\n", pane)
+		}
+	}
+	// The name is claimed in herdr first: agent names are unique among live agents.
+	if e.Herdr.AgentRename(ctx, pane, name) != nil {
+		return Die("herdr refused the name '%s' (taken by another live agent?) — nothing adopted", name)
+	}
+	if ownWS != "" {
+		e.Herdr.WorkspaceRename(ctx, ws, name)
+	} else if tab != "" {
+		e.Herdr.TabRename(ctx, tab, name)
+	}
+	if err := os.MkdirAll(f.DroneDir(name), 0o777); err != nil {
+		return Die("cannot create %s", f.DroneDir(name))
+	}
+	drone.ClearVerdicts(f, name, true)
+	meta := drone.NewMeta()
+	meta.Set("name", name, "pane_id", pane, "session_id", sid, "cwd", cwd, "account", account)
+	meta.SetBool("adopted", true)
+	if ownWS != "" {
+		meta.Set("workspace_id", ownWS)
+	} else {
+		meta.Set("home_workspace_id", ws)
+		if tab != "" {
+			meta.Set("tab_id", tab)
+		}
+	}
+	if err := drone.WriteMeta(f, name, meta); err != nil {
+		return Die("cannot write %s", drone.MetaPath(f, name))
+	}
+	tabPart := ""
+	if tab != "" {
+		tabPart = " tab=" + tab
+	}
+	fmt.Fprintf(e.Out, "adopt: %s  ws=%s%s pane=%s account=%s cwd=%s\n", name, ws, tabPart, pane, accounts.Label(account), cwd)
+	var missing []string
+	if sid == "" {
+		missing = append(missing, "session_id")
+	}
+	if cwd == "" {
+		missing = append(missing, "cwd")
+	}
+	if len(missing) > 0 {
+		fmt.Fprintf(e.Err, "warning: herdr reported no %s — 'hive revive' would lose the history and refuses to run for %s\n", strings.Join(missing, " and "), name)
+		return nil
+	}
+	fmt.Fprintf(e.Out, "sid=%s\n", sid)
+	fmt.Fprintf(e.Out, "note: an adopted agent has no swarm hooks (it will not report in), no swarm env and no mail protocol.\nFull integration: hive revive %s   (restart with --resume; the conversation history survives)\n", name)
+	return nil
+}
+
+// Revive restarts a drone with --resume, its conversation history intact. It comes back on the
+// account it ran on; given names another; with accounts.conf and no HIVE_ACCOUNT pin it moves only
+// off an account without room, to one that sees its transcript. Every refusal comes before
+// anything is closed.
+func (e *Env) Revive(ctx context.Context, name, given string, accountGiven bool) error {
+	f, m := e.Front.Front, e.machine()
+	if err := e.CheckLayout(); err != nil {
+		return err
+	}
+	meta, err := drone.Load(f, name)
+	if err != nil {
+		return e.UnknownDrone(name)
+	}
+	cwd, sid, was := meta.Get("cwd"), meta.Get("session_id"), meta.Get("account")
+	account := was
+	if accountGiven {
+		account = given
+	}
+	if sid == "" || cwd == "" {
+		return Die("revive: %s has no recorded session id or cwd — it cannot be resumed; nothing closed", name)
+	}
+	eng, err := engine.ForMeta(meta)
+	if err != nil {
+		return Die("revive: %s — nothing closed", err)
+	}
+	if err := eng.ValidateMeta(meta); err != nil {
+		return Die("revive: %s — nothing closed", err)
+	}
+	if !accountGiven && e.Accounts.Auto() {
+		wasL := accounts.Label(was)
+		n, why, err := e.Accounts.Pick(sid, wasL)
+		if err != nil {
+			if _, print := accounts.ExitCode(err); print {
+				fmt.Fprintf(e.Err, "hive: %s\n", err)
+			}
+			return Die("revive: no account for %s — nothing closed. To bring it back where it ran: hive revive %s --account %s", name, name, wasL)
+		}
+		account = n
+		if n == wasL {
+			fmt.Fprintf(e.Out, "revive: %s stays on %s — %s\n", name, n, why)
+		} else {
+			fmt.Fprintf(e.Out, "revive: %s moves %s -> %s — %s\n", name, wasL, n, why)
+		}
+	}
+	accDir, err := accounts.AccountDir(m.Home, account)
+	if err != nil {
+		return Die("%s", err)
+	}
+	// A move between accounts resumes only when the target sees the transcript (a shared
+	// projects/). Checked while the drone still lives.
+	if accounts.Label(normal(account)) != accounts.Label(was) && !e.Accounts.SeesSession(accDir, sid) {
+		return Die("revive: account '%s' does not see session %s (projects/ not shared with the drone's account?) — nothing closed", accounts.Label(normal(account)), sid)
+	}
+	drone.Close(ctx, e.Herdr, m, f, name)
+	return e.Spawn(ctx, Options{Name: name, Cwd: cwd, Account: account, AccountGiven: true, Resume: true})
+}
+
+// In returns the environment of another front: what a command does there, it does as if run
+// with --front <name>.
+func (e *Env) In(front string) *Env {
+	c := *e
+	m := e.machine()
+	c.Front = paths.Resolved{Front: m.Front(front), Machine: m, Named: true,
+		Inherited: e.Front.Inherited, InheritedSet: e.Front.InheritedSet}
+	return &c
+}
+
+// Move hands a drone to another front's coordinator. Its directory and mailbox go along, and a
+// living drone is restarted there with --resume: its environment names its front, and a running
+// process cannot be given another. It is told the new paths of its brief and report.
+func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
+	m := e.machine()
+	if to != paths.DefaultLabel && !(paths.ValidFront(to) && isDir(filepath.Join(m.Fronts, to))) {
+		return Die("move: unknown front '%s' — hive fronts lists them", to)
+	}
+	// An unreachable server makes every living drone read as dead, and a living drone moved as a
+	// dead one keeps running with its old front and paths.
+	if !e.Herdr.Reachable(ctx) {
+		return Die("move: herdr server unreachable (down, or older than this client) — every drone would read as dead; nothing moved")
+	}
+	if err := e.CheckLayout(); err != nil {
+		return err
+	}
+	from, ok := m.DroneFront(name)
+	if !ok {
+		return Die("move: unknown drone: %s", name)
+	}
+	fromL, toL := paths.Label(from), paths.Label(to)
+	if fromL == toL {
+		return Die("move: %s already belongs to front %s", name, toL)
+	}
+	src := e.In(fromL)
+	sf := src.Front.Front
+	srcDir := sf.DroneDir(name)
+	st := drone.State(ctx, e.Herdr, sf, name)
+	live := st != "dead"
+	meta, _ := drone.Load(sf, name)
+	if meta == nil {
+		meta = drone.NewMeta()
+	}
+	cwd, sid, account := meta.Get("cwd"), meta.Get("session_id"), meta.Get("account")
+	if live {
+		if st == "working" && !force {
+			return Die("move: %s is working — the move restarts it and would cut its turn off. Wait until its turn ends, or pass --force", name)
+		}
+		if meta.Get("adopted") == "True" {
+			return Die("move: %s is adopted and has no swarm env yet — revive it where it is first: hive --front %s revive %s", name, fromL, name)
+		}
+		if sid == "" || cwd == "" {
+			return Die("move: %s has no recorded session id or cwd — it could not be resumed in front %s; nothing moved", name, toL)
+		}
+		if eng, err := engine.ForMeta(meta); err != nil {
+			return Die("move: %s — nothing moved", err)
+		} else if err := eng.ValidateMeta(meta); err != nil {
+			return Die("move: %s — nothing moved", err)
+		}
+	}
+	dst := e.In(toL)
+	df := dst.Front.Front
+	dstDir := df.DroneDir(name)
+	if _, err := os.Lstat(dstDir); err == nil {
+		return Die("move: %s exists already — nothing moved", dstDir)
+	}
+	if live {
+		drone.Close(ctx, e.Herdr, m, sf, name)
+	}
+	os.MkdirAll(df.Drones, 0o777)
+	os.MkdirAll(df.Mail, 0o777)
+	if err := os.Rename(srcDir, dstDir); err != nil {
+		closed := ""
+		if live {
+			closed = " — it is closed already: hive --front " + fromL + " revive " + name
+		}
+		return Die("move: could not move %s to %s%s", srcDir, dstDir, closed)
+	}
+	// A mailbox the new front has already (an inbox run, a letter sent there first) takes the
+	// letters; they are never nested under it where nobody reads.
+	smail, dmail := sf.Mailbox(name), df.Mailbox(name)
+	if isDir(smail) {
+		if _, err := os.Lstat(dmail); err == nil {
+			letters, _ := filepath.Glob(filepath.Join(smail, "*.json"))
+			okAll := true
+			for _, l := range letters {
+				if os.Rename(l, filepath.Join(dmail, filepath.Base(l))) != nil {
+					okAll = false
+				}
+			}
+			// rmdir, not a recursive remove: a letter still being written keeps the old mailbox.
+			if !okAll || os.Remove(smail) != nil {
+				fmt.Fprintf(e.Err, "move: warning — letters stayed behind in %s\n", smail)
+			}
+		} else if os.Rename(smail, dmail) != nil {
+			fmt.Fprintf(e.Err, "move: warning — the mailbox stayed behind in %s\n", smail)
+		}
+	}
+	os.Remove(sf.WakeMarker(name))
+	drone.ClearVerdicts(df, name, false)
+	// The brief tells the drone where its report goes; hive wrote that path, so hive moves it.
+	bp := filepath.Join(dstDir, "brief.md")
+	if fileExists(bp) {
+		data, err := os.ReadFile(bp)
+		if err == nil {
+			err = writeAtomic(bp, []byte(strings.ReplaceAll(string(data), srcDir+"/", dstDir+"/")))
+		}
+		if err != nil {
+			fmt.Fprintf(e.Err, "move: warning — %s still names the old paths\n", bp)
+		}
+	}
+	fmt.Fprintf(e.Out, "move: %s  front %s -> %s\n", name, fromL, toL)
+	if !live {
+		fmt.Fprintf(e.Out, "move: %s was not running — bring it back in its new front: hive --front %s revive %s\n", name, toL, name)
+		return nil
+	}
+	if err := dst.Spawn(ctx, Options{Name: name, Cwd: cwd, Account: accounts.Label(account), AccountGiven: true, Resume: true, KeepCoord: true}); err != nil {
+		if msg := err.Error(); msg != "" {
+			fmt.Fprintf(e.Err, "hive: %s\n", msg)
+		}
+		return Die("move: %s moved to front %s but did not start there — resume it: hive --front %s revive %s", name, toL, toL, name)
+	}
+	// Its conversation still names the old paths; one line puts it right.
+	quiet := *dst
+	quiet.Out = io.Discard
+	if err := quiet.Say(ctx, name, []string{"hive: you were moved to front '" + toL + "' — 'coord' is now that front's coordinator. Your files moved with you: the brief is " +
+		dstDir + "/brief.md, the report goes to " + dstDir + "/report.md (the old paths are gone). Nothing else changed."}, nil); err != nil {
+		if msg := err.Error(); msg != "" {
+			fmt.Fprintf(e.Err, "hive: %s\n", msg)
+		}
+		fmt.Fprintf(e.Err, "move: could not tell %s its new paths — tell it: report to %s/report.md\n", name, dstDir)
+	}
+	return nil
+}
+
+func touch(p string) {
+	if f, err := os.OpenFile(p, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o666); err == nil {
+		f.Close()
+	}
+	now := time.Now()
+	os.Chtimes(p, now, now)
+}
+
+func isDir(p string) bool {
+	fi, err := os.Stat(p)
+	return err == nil && fi.IsDir()
+}

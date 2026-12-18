@@ -205,6 +205,14 @@ func Python(v *Value, indent int, ascii bool) []byte {
 	return b.Bytes()
 }
 
+// PythonLine returns json.dumps(v, ensure_ascii=ascii) without indent: one line, ", " and ": "
+// between members.
+func PythonLine(v *Value, ascii bool) []byte {
+	var b bytes.Buffer
+	encode(&b, v, style{spaced: true, ascii: ascii}, 0)
+	return b.Bytes()
+}
+
 // JQ returns what `jq .` prints for v: two-space indent, non-ASCII as is, DEL escaped, and a
 // trailing newline. Numbers keep the literal they were read with.
 func JQ(v *Value) []byte {
@@ -217,6 +225,7 @@ func JQ(v *Value) []byte {
 type style struct {
 	indent    string
 	multiline bool
+	spaced    bool // one line with Python's default separators ", " and ": "
 	ascii     bool // Python ensure_ascii
 	jq        bool
 }
@@ -242,7 +251,7 @@ func encode(b *bytes.Buffer, v *Value, s style, depth int) {
 		for i, m := range v.Obj {
 			sep(b, s, depth+1, i)
 			b.WriteString(quote(m.Name, s))
-			if s.multiline {
+			if s.multiline || s.spaced {
 				b.WriteString(": ")
 			} else {
 				b.WriteByte(':')
@@ -269,6 +278,9 @@ func encode(b *bytes.Buffer, v *Value, s style, depth int) {
 func sep(b *bytes.Buffer, s style, depth, i int) {
 	if i > 0 {
 		b.WriteByte(',')
+		if s.spaced {
+			b.WriteByte(' ')
+		}
 	}
 	if s.multiline {
 		b.WriteByte('\n')
