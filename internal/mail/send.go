@@ -128,7 +128,7 @@ func (p *Poster) Deliver(ctx context.Context, f paths.Front, to string, m Messag
 		m.Kind = "msg"
 	}
 	if to == "coord" {
-		if remote := CoordRemote(f); remote != "" && p.forward(ctx, f, remote, m) {
+		if remote := CoordRemote(f); remote != "" && p.Forward(ctx, f, remote, m) {
 			fmt.Fprintf(out, "send: %s -> coord@%s: %s\n", m.From, remote, m.Subject)
 			return nil
 		}
@@ -154,8 +154,9 @@ func RemoteCommand(front string, m Message, host string) string {
 	return b.String()
 }
 
-// forward hands the letter to the remote coordinator's hive over ssh, the body on stdin.
-func (p *Poster) forward(ctx context.Context, f paths.Front, remote string, m Message) bool {
+// Forward hands the letter to the remote coordinator's hive over ssh, the body on stdin, and
+// reports whether the remote send succeeded. The sweep retries stranded letters through it.
+func (p *Poster) Forward(ctx context.Context, f paths.Front, remote string, m Message) bool {
 	ssh := p.SSH
 	if ssh == "" {
 		ssh = "ssh"
