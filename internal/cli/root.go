@@ -63,6 +63,7 @@ func NewRoot(app *App, extra ...*cobra.Command) *cobra.Command {
 	for _, s := range stubs {
 		root.AddCommand(app.stubCmd(s))
 	}
+	root.AddCommand(accountsCmd(app), usageCmd(app), usageParseCmd())
 	root.AddCommand(extra...)
 	return root
 }

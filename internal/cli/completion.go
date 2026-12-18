@@ -99,7 +99,7 @@ func namedFronts(app *App, cmd *cobra.Command) ([]cobra.Completion, cobra.ShellC
 	return words(app.completionFront(cmd).Machine.FrontNames()[1:]...), noFiles
 }
 
-func accounts(app *App, cmd *cobra.Command) ([]cobra.Completion, cobra.ShellCompDirective) {
+func accountCandidates(app *App, cmd *cobra.Command) ([]cobra.Completion, cobra.ShellCompDirective) {
 	return words(AccountNames(app.completionFront(cmd).Machine)...), noFiles
 }
 

@@ -1,0 +1,382 @@
+package accounts
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/config"
+	"github.com/jmcjm/Hivemind/internal/lock"
+	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/usage"
+)
+
+// Engine is the accounts machinery of one hive process: the config, the cache, measurement and
+// the pick. Progress and refusals go to Stderr, as the bash engine printed them; an error it
+// returns has been reported there already, unless it is an *Error, which the caller prints.
+type Engine struct {
+	Conf    string // accounts.conf
+	Cache   string // usage-cache.json
+	Lock    string // .usage-lock
+	Dir     string // HIVE_DIR
+	Home    string // $HOME
+	Example string // accounts.conf.example shipped next to hive; "" when unknown
+	Config  *config.Config
+	Stderr  io.Writer
+
+	// Sessions are the measurement sessions open in this process; the commands kill them when
+	// the process is terminated (Sessions.OnSignal).
+	Sessions *usage.Sessions
+	// Capture tunes the tmux polling; the zero value is hive's.
+	Capture usage.Options
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+// New returns the engine for the machine's paths. skillDir is the directory hive was run from,
+// where accounts.conf.example lies; "" when unknown.
+func New(cfg *config.Config, m paths.Machine, skillDir string, stderr io.Writer) *Engine {
+	e := &Engine{Conf: m.AccountsConf, Cache: m.UsageCache, Lock: m.UsageLock, Dir: m.Dir, Home: m.Home,
+		Config: cfg, Stderr: stderr, Sessions: &usage.Sessions{}}
+	if skillDir != "" {
+		e.Example = filepath.Join(skillDir, "accounts.conf.example")
+	}
+	return e
+}
+
+func (e *Engine) now() int64 {
+	if e.Now != nil {
+		return e.Now().Unix()
+	}
+	return time.Now().Unix()
+}
+
+func (e *Engine) say(format string, a ...any) { fmt.Fprintf(e.Stderr, format+"\n", a...) }
+
+// reported is an error whose message is on Stderr already.
+type reported struct{ code int }
+
+func (r reported) Error() string { return fmt.Sprintf("exit %d", r.code) }
+
+// ExitCode is the exit code an error of the engine stands for, and whether its message still has
+// to be printed (as "hive: <err>").
+func ExitCode(err error) (code int, print bool) {
+	var r reported
+	if errors.As(err, &r) {
+		return r.code, false
+	}
+	var ae *Error
+	if errors.As(err, &ae) {
+		return ae.Code, true
+	}
+	return 1, true
+}
+
+func (e *Engine) report(err error) error {
+	var ae *Error
+	if errors.As(err, &ae) {
+		e.say("hive: accounts: %s", ae.Msg)
+		return reported{ae.Code}
+	}
+	return err
+}
+
+// Exists reports whether there is anything named accounts.conf: a directory there is a broken
+// config to refuse, not a missing one.
+func (e *Engine) Exists() bool {
+	_, err := os.Stat(e.Conf)
+	return err == nil
+}
+
+// Auto reports whether the account is hive's to choose: accounts.conf exists and HIVE_ACCOUNT does
+// not pin one. (--account is the caller's to check: it always wins.)
+func (e *Engine) Auto() bool {
+	return e.Config.String("HIVE_ACCOUNT", "") == "" && e.Exists()
+}
+
+// Check validates accounts.conf and reports what is wrong on Stderr. The error's code is 2 when
+// the config is missing, 1 when it is broken.
+func (e *Engine) Check() (*Conf, error) {
+	c, err := LoadConf(e.Conf, e.Example)
+	if err != nil {
+		return nil, e.report(err)
+	}
+	return c, nil
+}
+
+// LoadCache reads usage-cache.json.
+func (e *Engine) LoadCache() *Cache { return LoadCache(e.Cache) }
+
+// Due names the enabled accounts to measure now: all of them, or (all=false) those whose last
+// attempt is older than max_age.
+func Due(c *Conf, cache *Cache, all bool, now int64) []string {
+	var names []string
+	for _, a := range c.Accounts {
+		en := cache.Get(a.Name)
+		tried := 0.0
+		if en.Measured {
+			tried = en.MeasuredAt.Float64()
+		}
+		if en.Error != nil {
+			tried = max(tried, en.ErrorAt.Float64())
+		}
+		if !a.Disabled && (all || float64(now)-tried > float64(c.MaxAge*60)) {
+			names = append(names, a.Name)
+		}
+	}
+	return names
+}
+
+// Timeout is HIVE_USAGE_TIMEOUT: the bound in seconds on each step of a measurement.
+func (e *Engine) Timeout() int { return e.Config.Secs("HIVE_USAGE_TIMEOUT", 45) }
+
+// Refresh measures the enabled accounts (all of them, or those whose measurement is older than
+// max_age) in parallel, one throwaway session each, and stores the result. Serialised by a lock:
+// two spawns that both find the cache stale measure once. The wait for the lock covers a whole
+// measurement: both steps and the rest.
+func (e *Engine) Refresh(all bool) error {
+	timeout := e.Timeout()
+	patience := 2*timeout + 60
+	unlock, err := lock.Flock(e.Lock, time.Duration(patience)*time.Second)
+	if err != nil {
+		e.say("hive: accounts: another measurement holds the lock (%d s) — nothing measured", patience)
+		return reported{1}
+	}
+	defer unlock()
+	// Decided under the lock: a measurement another process has just stored makes this one a no-op.
+	c, err := e.Check()
+	if err != nil {
+		return err
+	}
+	names := Due(c, e.LoadCache(), all, e.now())
+	if len(names) == 0 {
+		return nil
+	}
+	usage.Sweep()
+	e.say("accounts: measuring %s — /usage in a throwaway session each, up to %ds per step", strings.Join(names, " "), timeout)
+	results := make([]usage.Result, len(names))
+	var wg sync.WaitGroup
+	for i, n := range names {
+		wg.Go(func() { results[i] = e.Measure(n, timeout, "") })
+	}
+	wg.Wait()
+	return e.store(names, results)
+}
+
+// store puts the results of a refresh into the cache.
+func (e *Engine) store(names []string, results []usage.Result) error {
+	cache := e.LoadCache()
+	now := e.now()
+	for i, name := range names {
+		r := results[i]
+		var why string
+		var fresh *Panel
+		if r.Code == 0 {
+			fresh, why = ParsePanel(pyDecode([]byte(r.Panel)), now)
+			if why != "" {
+				// Evidence for whoever has to teach the parser the new panel.
+				keep := filepath.Join(filepath.Dir(e.Cache), "usage-panel-"+name+".txt")
+				if os.WriteFile(keep, []byte(r.Panel), 0o666) == nil {
+					why += " (raw panel kept in " + keep + ")"
+				}
+			}
+		} else {
+			why = fmt.Sprintf("measurement failed (exit %d)", r.Code)
+			for j := len(r.Errs) - 1; j >= 0; j-- {
+				if l := pyStrip(r.Errs[j]); l != "" {
+					why = errPrefix.ReplaceAllString(l, "")
+					break
+				}
+			}
+		}
+		if fresh != nil {
+			cache.Set(name, fresh.Entry())
+			continue
+		}
+		// A failed attempt keeps the last good numbers: usage only grows inside a window, so they
+		// still say something. An account that cannot run Claude Code at all has nothing to keep.
+		var en Entry
+		if r.Code != 3 {
+			en = cache.Get(name)
+			en.fresh = false
+		}
+		en.Error, en.ErrorAt, en.Unusable = &why, Int(now), r.Code == 3
+		cache.Set(name, en)
+		e.say("accounts: %s: %s", name, why)
+	}
+	if err := cache.Save(e.Cache); err != nil {
+		e.say("hive: accounts: cannot write %s: %s", e.Cache, readError(err))
+		return reported{1}
+	}
+	return nil
+}
+
+var errPrefix = regexp.MustCompile(`^hive: (usage: )?`)
+
+// UsageHome is the directory /usage is measured in, created when missing. It is hive's own and empty:
+// no project hooks, MCP servers or CLAUDE.md load there, and trusting it for an account trusts
+// nothing else. Never $HOME: Claude Code looks for trust in the parent directories too.
+func (e *Engine) UsageHome() (string, error) {
+	d := filepath.Join(e.Dir, "usage-cwd")
+	if fi, err := os.Stat(d); err == nil && fi.IsDir() {
+		return d, nil
+	}
+	if err := os.MkdirAll(filepath.Dir(d), 0o777); err != nil {
+		return "", fmt.Errorf("hive: usage: cannot create %s", d)
+	}
+	if err := os.Mkdir(d, 0o700); err != nil && !os.IsExist(err) {
+		return "", fmt.Errorf("hive: usage: cannot create %s", d)
+	}
+	_ = os.Chmod(d, 0o700)
+	return d, nil
+}
+
+// Precheck is what must hold before a measurement: tmux, the directory when one is given, the
+// account. code is 3 when the account cannot run Claude Code at all, 1 otherwise; msg is the line
+// for stderr.
+func (e *Engine) Precheck(account, cwd string) (code int, msg string) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		return 1, "hive: usage: tmux not found"
+	}
+	if cwd != "" {
+		if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || syscall.Access(cwd, 1) != nil {
+			return 1, "hive: usage: no such directory: " + cwd
+		}
+	}
+	if _, err := AccountDir(e.Home, account); err != nil {
+		return 3, "hive: " + err.Error()
+	}
+	// AccountDir vouches for a named account only. The default one has to be past its onboarding
+	// too: /usage typed into the first-run screens would answer their questions.
+	if IsDefault(account) && !Onboarded(ConfigFile(e.Home, "")) {
+		return 3, "hive: account 'default' never finished onboarding — run once interactively: claude"
+	}
+	return 0, ""
+}
+
+// Measure captures the /usage panel of one account. With cwd "" it runs in hive's own
+// measurement directory, pre-trusted for the account; a cwd given instead has to be trusted by
+// the account already: the trust dialog is not answered on purpose.
+func (e *Engine) Measure(account string, timeout int, cwd string) usage.Result {
+	own := cwd == ""
+	if own {
+		d, err := e.UsageHome()
+		if err != nil {
+			return usage.Result{Code: 1, Errs: []string{err.Error()}}
+		}
+		cwd = d
+	}
+	if code, msg := e.Precheck(account, cwd); code != 0 {
+		return usage.Result{Code: code, Errs: []string{msg}}
+	}
+	if abs, err := filepath.Abs(cwd); err == nil {
+		cwd = abs // the trust key in .claude.json is the absolute path
+	}
+	dir, _ := AccountDir(e.Home, account)
+	if own {
+		EnsureTrusted(e.Home, dir, cwd)
+	}
+	return usage.Capture(e.Sessions, usage.Target{Label: Label(normal(account)), ConfigDir: dir}, timeout, cwd, e.Capture)
+}
+
+// normal maps "default" to "".
+func normal(account string) string {
+	if account == "default" {
+		return ""
+	}
+	return account
+}
+
+// Room says whether the named account has room for a drone, on the stored measurements: what a
+// spawn on a named account checks, after Refresh(false). ok is false when the account is disabled,
+// unusable, full or over its threshold; why says which.
+func (e *Engine) Room(name string) (bool, string, error) {
+	c, err := e.Check()
+	if err != nil {
+		return false, "", err
+	}
+	ok, why := Room(c, e.LoadCache(), name, e.now())
+	return ok, why, nil
+}
+
+// Pick is the account a drone lands on when nobody named one: its name and the reason for it.
+// Stale measurements are refreshed first: landing a drone on an account that filled up an hour
+// ago costs more than the seconds /usage takes.
+// A revive passes the drone's session id and the account it runs on (own, "default" for the
+// default one). The drone then keeps its account for as long as that account has room, and moves
+// only off one that is over its threshold, full, unusable or disabled, to an account that sees
+// the session's transcript.
+// Progress and refusals go to Stderr; an error has been reported there.
+func (e *Engine) Pick(sid, own string) (name, reason string, err error) {
+	if _, err := e.Check(); err != nil { // a broken accounts.conf is reported once, before anything is measured
+		return "", "", toReported(err)
+	}
+	if err := e.Refresh(false); err != nil {
+		e.say("hive: accounts: picking on the measurements already stored")
+	}
+	c, err := e.Check()
+	if err != nil {
+		return "", "", toReported(err)
+	}
+	cache, now := e.LoadCache(), e.now()
+	left := ""
+	if own != "" {
+		ok, why := Room(c, cache, own, now)
+		if ok {
+			return own, why, nil
+		}
+		left = own + " has no room (" + why + "); "
+	}
+	ranked := Rank(c, cache, now)
+	if len(ranked) == 0 {
+		e.say("hive: accounts: %s", Refusal(c, cache, now))
+		return "", "", reported{1}
+	}
+	note := ""
+	for _, r := range ranked {
+		// AccountDir has the last word on whether an account can run a drone; the cache may be behind.
+		dir, err := AccountDir(e.Home, r.Name)
+		if err != nil {
+			note += "; " + r.Name + " cannot run Claude Code"
+			continue
+		}
+		if sid != "" && !e.SeesSession(dir, sid) {
+			note += "; " + r.Name + " does not see session " + sid
+			continue
+		}
+		reason := r.Reason
+		// Its own account can still top the ranking, as the last resort: then the drone stays after all.
+		if left != "" && r.Name != own {
+			reason = left + r.Name + ": " + reason
+		}
+		return r.Name, reason + note, nil
+	}
+	e.say("hive: accounts: no selectable account can take this drone%s", note)
+	return "", "", reported{1}
+}
+
+// SeesSession reports whether the account with this config dir ("" the default account) sees the
+// transcript of a session: projects/*/<sid>.jsonl.
+func (e *Engine) SeesSession(configDir, sid string) bool {
+	if configDir == "" {
+		configDir = filepath.Join(e.Home, ".claude")
+	}
+	m, _ := filepath.Glob(filepath.Join(configDir, "projects", "*", sid+".jsonl"))
+	return len(m) > 0
+}
+
+// toReported maps an error of the pick to exit code 1, as account_pick returned.
+func toReported(err error) error {
+	if _, print := ExitCode(err); print {
+		return err
+	}
+	return reported{1}
+}

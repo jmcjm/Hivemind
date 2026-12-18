@@ -1,0 +1,59 @@
+{
+ "accounts": {
+  "alpha": {
+   "measured_at": 1760000001,
+   "session_pct": 35,
+   "session_reset": null,
+   "session_reset_text": "4:10pm (Europe/Berlin)",
+   "week_pct": 10,
+   "week_reset": 1760500000,
+   "week_reset_text": "Oct 15, 9am (Europe/Berlin)"
+  },
+  "beta": {
+   "measured_at": 1760000000.5,
+   "session_pct": null,
+   "session_reset": null,
+   "session_reset_text": null,
+   "week_pct": 99.5,
+   "week_reset": null,
+   "week_reset_text": "tomorrow at noon",
+   "error": "the /usage panel was not understood: no \"Current week (all models)\" section\u001b \\ é   <&>",
+   "error_at": 0
+  },
+  "ghost": {
+   "error": "account 'ghost' is not logged in — run: CLAUDE_CONFIG_DIR=/h/.claude-ghost claude   (then /login)",
+   "error_at": 1760000100,
+   "unusable": true
+  },
+  "bad": {},
+  "flag": {},
+  "big": {
+   "measured_at": 123456789012345678901234567890,
+   "session_pct": 1.5e-07,
+   "session_reset": null,
+   "session_reset_text": null,
+   "week_pct": 100.0,
+   "week_reset": 1.2345678901234568e+16,
+   "week_reset_text": null
+  },
+  "list": {},
+  "fresh": {
+   "session_pct": null,
+   "session_reset": null,
+   "session_reset_text": null,
+   "week_pct": 60,
+   "week_reset": 1762344000,
+   "week_reset_text": "Nov 5, 1pm (Europe/Warsaw)",
+   "measured_at": 1762267200
+  },
+  "new": {
+   "session_pct": 35,
+   "session_reset": 1760019000,
+   "session_reset_text": "4:10pm (Europe/Berlin)",
+   "week_pct": 10,
+   "week_reset": 1760511600,
+   "week_reset_text": "Oct 15, 9am (Europe/Berlin)",
+   "measured_at": 1760000000
+  }
+ }
+}

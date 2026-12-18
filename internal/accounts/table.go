@@ -1,0 +1,167 @@
+package accounts
+
+import (
+	"fmt"
+	"io"
+	"math"
+	"strings"
+	"time"
+)
+
+// clockAt is an epoch as "%b %d %H:%M" in local time, with English month names whatever the
+// locale, as Python's time.strftime printed them.
+func clockAt(t float64) string {
+	tm := time.Unix(int64(math.Floor(t)), 0).In(time.Local)
+	return fmt.Sprintf("%s %02d %02d:%02d", tm.Month().String()[:3], tm.Day(), tm.Hour(), tm.Minute())
+}
+
+// TableOptions are what the table needs from the process.
+type TableOptions struct {
+	Color  bool   // stdout is a terminal and NO_COLOR is unset
+	Pinned string // HIVE_ACCOUNT
+	Home   string // where the accounts' configs live, for the e-mail column
+	Now    int64
+}
+
+type cell struct {
+	color string
+	text  string
+}
+
+// Table writes the `hive accounts` table.
+func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
+	paint := func(code, s string, width int) string {
+		out := s
+		if o.Color && code != "" {
+			out = "\x1b[" + code + "m" + s + "\x1b[0m"
+		}
+		return out + strings.Repeat(" ", max(0, width-pyLen(s)))
+	}
+	kindColor := map[Kind]string{KindOK: "32", KindOver: "33", KindNoData: "33", KindOverHard: "31", KindFull: "31",
+		KindUnusable: "31", KindDisabled: "2"}
+	now := o.Now
+	ranked := Rank(c, cache, now)
+	selected, haveSelected := o.Pinned, o.Pinned != ""
+	if !haveSelected && len(ranked) > 0 {
+		selected, haveSelected = ranked[0].Name, true
+	}
+	// The session columns stay only while some measurement still has a session limit (an older
+	// Claude Code); with the week alone they would be two columns of '-' on every row.
+	withSession := false
+	for _, a := range c.Accounts {
+		if !a.Disabled && viewOf(cache.Get(a.Name), now).session.pct != nil {
+			withSession = true
+		}
+	}
+	var rows [][]cell
+	var measured []float64
+	for _, a := range c.Accounts {
+		e := cache.Get(a.Name)
+		kind, text := status(a, e, now)
+		v := viewOf(e, now)
+		if !a.Disabled && v.measured {
+			measured = append(measured, v.measuredAt.Float64())
+		}
+		pct := func(key string) cell {
+			if !v.measured || a.Disabled || v.win(key).pct == nil {
+				return cell{"", "-"}
+			}
+			p := v.win(key).pct
+			code := "32"
+			switch {
+			case p.Float64() >= 100:
+				code = "31"
+			case p.Float64() >= float64(a.threshold(key)):
+				code = "33"
+			}
+			return cell{code, p.String() + "%"}
+		}
+		reset := func(key string, relative bool) cell {
+			if a.Disabled || !v.measured {
+				return cell{"", "-"}
+			}
+			win := v.win(key)
+			if win.reset != nil && win.reset.Truthy() {
+				s := clockAt(win.reset.Float64())
+				if relative {
+					s += " (in " + until(win.reset.Float64()-float64(now)) + ")"
+				}
+				return cell{"", s}
+			}
+			if win.text != nil && *win.text != "" {
+				return cell{"", *win.text}
+			}
+			return cell{"", "-"}
+		}
+		color := kindColor[kind]
+		if haveSelected && a.Name == selected {
+			text += " <- SELECTED"
+			if o.Pinned != "" {
+				text += " (HIVE_ACCOUNT)"
+			}
+			color = "32"
+		}
+		threshold := a.limits()
+		if a.Hard {
+			threshold += " hard"
+		}
+		row := []cell{{color, a.Name}, {"", "claude"}, {"", fmt.Sprint(a.Prio)}, {"", threshold}, {"", Email(o.Home, a.Name)}}
+		if withSession {
+			row = append(row, pct("session"), reset("session", true))
+		}
+		row = append(row, pct("week"), reset("week", false), cell{color, text})
+		rows = append(rows, row)
+	}
+	if len(measured) == 0 {
+		fmt.Fprintln(w, "usage: never measured — run: hive accounts --refresh")
+	} else {
+		oldest := float64(now) - minOf(measured)
+		line := "usage from " + age(oldest) + " ago"
+		if oldest > float64(c.MaxAge*60) {
+			line += fmt.Sprintf(" — STALE (max_age %d min): a spawn re-measures before it picks; "+
+				"refresh now: hive accounts --refresh", c.MaxAge)
+		}
+		fmt.Fprintln(w, line)
+	}
+	head := []string{"ACCOUNT", "ENGINE", "PRIO", "THRESHOLD", "EMAIL"}
+	if withSession {
+		head = append(head, "SESSION", "SESSION RESET")
+	}
+	head = append(head, "WEEK", "WEEK RESET", "STATUS")
+	widths := make([]int, len(head))
+	for i, h := range head {
+		widths[i] = pyLen(h)
+		for _, r := range rows {
+			widths[i] = max(widths[i], pyLen(r[i].text))
+		}
+	}
+	parts := make([]string, len(head))
+	for i, h := range head {
+		parts[i] = pyLJust(h, widths[i])
+	}
+	fmt.Fprintln(w, pyRStrip(strings.Join(parts, "  ")))
+	for _, r := range rows {
+		for i, c := range r {
+			parts[i] = paint(c.color, c.text, widths[i])
+		}
+		fmt.Fprintln(w, pyRStrip(strings.Join(parts, "  ")))
+	}
+	switch {
+	case o.Pinned != "":
+		line := "HIVE_ACCOUNT=" + o.Pinned + " is set: spawn uses it and the automatic selection is off"
+		if _, ok := c.Find(o.Pinned); !ok {
+			line += " (" + o.Pinned + " is not in accounts.conf)"
+		}
+		fmt.Fprintln(w, line)
+	case len(ranked) == 0:
+		fmt.Fprintln(w, "no account is selectable: a spawn without --account is refused until a limit resets")
+	}
+}
+
+func minOf(xs []float64) float64 {
+	m := xs[0]
+	for _, x := range xs[1:] {
+		m = min(m, x)
+	}
+	return m
+}
