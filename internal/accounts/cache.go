@@ -4,11 +4,12 @@ import (
 	"bytes"
 	"encoding/json/jsontext"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/jmcjm/Hivemind/internal/pytext"
 )
 
 // Num is a JSON number of the cache as Python held it: an int, or a float when the literal had a
@@ -54,46 +55,7 @@ func (n Num) String() string {
 }
 
 // pyFloat is repr() of a Python float.
-func pyFloat(f float64) string {
-	switch {
-	case math.IsInf(f, 1):
-		return "inf"
-	case math.IsInf(f, -1):
-		return "-inf"
-	case math.IsNaN(f):
-		return "nan"
-	}
-	e := strconv.FormatFloat(f, 'e', -1, 64) // d.ddddde±XX, shortest round trip
-	mant, expS, _ := strings.Cut(e, "e")
-	exp, _ := strconv.Atoi(expS)
-	neg := strings.HasPrefix(mant, "-")
-	digits := strings.Replace(strings.TrimPrefix(mant, "-"), ".", "", 1)
-	sign := ""
-	if neg {
-		sign = "-"
-	}
-	if exp >= -4 && exp < 16 {
-		var s string
-		switch {
-		case exp < 0:
-			s = "0." + strings.Repeat("0", -exp-1) + digits
-		case exp+1 >= len(digits):
-			s = digits + strings.Repeat("0", exp+1-len(digits)) + ".0"
-		default:
-			s = digits[:exp+1] + "." + digits[exp+1:]
-		}
-		return sign + s
-	}
-	m := digits[:1]
-	if len(digits) > 1 {
-		m += "." + digits[1:]
-	}
-	es := "+"
-	if exp < 0 {
-		es, exp = "-", -exp
-	}
-	return fmt.Sprintf("%s%se%s%02d", sign, m, es, exp)
-}
+func pyFloat(f float64) string { return pytext.FloatRepr(f) }
 
 // Entry is the cache's record of one account, with every field of the type the engine relies on.
 // A hand-edited field of the wrong type is dropped on load, so it ends as "no data", never as a
