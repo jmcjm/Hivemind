@@ -63,6 +63,7 @@ account_home() {  # account_home <name> <email> — a logged-in, onboarded accou
     "$2" "$HOME" > "$cfg"
 }
 world() {  # a clean HOME, HIVE_DIR and stand-in state: accounts default, alpha, beta, gamma, delta
+  unset HIVE_NOW
   rm -rf "${T:?}"/*; mkdir -p "$HOME/.claude/projects" "$HIVE_DIR" "$FAKE_TMUX_DIR" "$FAKE_PANELS"
   : > "$FAKE_HERDR_LOG"; : > "$FAKE_TMUX_DIR/log"
   account_home default owner@example.com
@@ -71,11 +72,14 @@ world() {  # a clean HOME, HIVE_DIR and stand-in state: accounts default, alpha,
 conf() { cat > "$HIVE_DIR/accounts.conf"; }
 # cache <name>:<age s>:<session %|->:<session reset in s|->:<week %>:<week reset in s|-> ...
 # A session '-' is a measurement of a panel without a session limit (session fields null).
+# It freezes hive's clock at the moment the cache was written (HIVE_NOW, until the next world), so a
+# reset written as 'in 2h' renders as 'in 2h00m', not as 'in 1h59m' when a second ticks in between.
 cache() {
-  python3 - "$HIVE_DIR/usage-cache.json" "$@" <<'PY'
-import json, sys, time
-now, acc = int(time.time()), {}
-for spec in sys.argv[2:]:
+  export HIVE_NOW; HIVE_NOW=$(date +%s)
+  python3 - "$HIVE_DIR/usage-cache.json" "$HIVE_NOW" "$@" <<'PY'
+import json, sys
+now, acc = int(sys.argv[2]), {}
+for spec in sys.argv[3:]:
     name, age, sp, sr, wp, wr = spec.split(':')
     acc[name] = {'measured_at': now - int(age),
                  'session_pct': None if sp == '-' else int(sp), 'session_reset': None if sr == '-' else now + int(sr), 'session_reset_text': None,
@@ -321,7 +325,7 @@ has "HIVE_ACCOUNT: the table says the selection is off" "HIVE_ACCOUNT=beta is se
 
 # a cache somebody edited by hand: valid JSON, wrong types
 printf '{"accounts":{"alpha":{"measured_at":"yesterday","session_pct":"12","week_pct":5},"beta":["x"],"gamma":{"measured_at":%s,"session_pct":10,"session_reset":"soon","week_pct":20,"week_reset":null},"delta":7}}' \
-  "$(date +%s)" > "$HIVE_DIR/usage-cache.json"
+  "${HIVE_NOW:-$(date +%s)}" > "$HIVE_DIR/usage-cache.json"
 run "$HIVE" accounts
 eq "a cache with wrong types: the table still comes out" 0 "$RC"
 hasnt "a cache with wrong types: no Python traceback" "Traceback" "$ERR$OUT"

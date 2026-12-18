@@ -873,7 +873,9 @@ except ImportError:
 
 conf_path, cache_path, example_path, cmd, args = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5:]
 HOME = os.path.expanduser('~')
-now = int(time.time())
+# HIVE_NOW (epoch seconds) freezes the clock: a seam for the test suites, which render a cache they
+# wrote and must not see a second tick between the two.
+now = int(os.environ.get('HIVE_NOW') or time.time())
 
 def fail(msg, code=1):
     print('hive: accounts: ' + msg, file=sys.stderr)
