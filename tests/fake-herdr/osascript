@@ -1,3 +1,5 @@
 #!/usr/bin/env bash
 # Stand-in for osascript: records the call to $FAKE_HERDR_LOG, so no test ever reaches a real desktop.
 printf '%s\n' "osascript $*" >> "${FAKE_HERDR_LOG:?FAKE_HERDR_LOG must be set}"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/calllog.sh"
+fake_call_log osascript "$@"

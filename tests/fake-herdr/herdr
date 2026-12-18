@@ -18,16 +18,35 @@
 #   FAKE_TOAST_SHOWN=0    'notification show' answers like herdr with no client attached (not
 #                         shown); by default it answers "shown", as herdr does once it has handed
 #                         the notification to a client — whether or not that client displays it
+#   FAKE_SCREENS=<dir>    'pane read <pane>' prints <dir>/<pane> (nothing when that file is missing):
+#                         the screen a test scripts, for the human-typing guard, dialogs and peek.
+#                         Every input call (agent prompt, agent send-keys, pane send-keys, pane
+#                         send-text) then moves any <dir>/<pane>.next over <dir>/<pane>: the screen
+#                         after the keys landed
+#   FAKE_STATUS_AFTER_PROMPT=<s>  once an 'agent prompt' has been made, 'pane get' reports status <s>
+#                         (a drone that took the prompt and started its turn)
+# Every call is also written whole, one JSON array per call, to $FAKE_HERDR_LOG.jsonl (calllog.sh).
 printf '%s\n' "$*" >> "${FAKE_HERDR_LOG:?FAKE_HERDR_LOG must be set}"
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/calllog.sh"
+fake_call_log herdr "$@"
 if [ "${FAKE_HERDR_DOWN:-0}" = 1 ]; then
   echo '{"error":{"code":"server_not_running","message":"fake herdr is down"}}' >&2
   exit 1
 fi
 case "$1 ${2:-}" in
+  "agent prompt"|"agent send-keys"|"pane send-keys"|"pane send-text")
+    if [ -n "${FAKE_SCREENS:-}" ]; then
+      for f in "$FAKE_SCREENS"/*.next; do [ -f "$f" ] && mv -f "$f" "${f%.next}"; done
+    fi ;;
+esac
+case "$1 ${2:-}" in
   "workspace list")    echo '{"result":{"type":"workspace_list","workspaces":[]}}' ;;
   "workspace create")  [ "${FAKE_WORKSPACE_CREATE_FAIL:-0}" = 1 ] && exit 1
                        echo '{"result":{"workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}' ;;
   "pane get")          case " ${FAKE_DEAD_PANES:-} " in *" ${3:-} "*) exit 1 ;; esac
+                       if [ -n "${FAKE_STATUS_AFTER_PROMPT:-}" ] && grep -q '^agent prompt ' "$FAKE_HERDR_LOG"; then
+                         FAKE_AGENT_STATUS=$FAKE_STATUS_AFTER_PROMPT
+                       fi
                        tab="${3%%:*}:t${3##*:p}"
                        for m in ${FAKE_PANE_TABS:-}; do [ "${m%%=*}" = "${3:-}" ] && tab="${m#*=}"; done
                        printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"%s","tab_id":"%s","agent":"claude","agent_status":"%s","agent_session":{"kind":"id","value":"%s"}}}}\n' \
@@ -55,7 +74,7 @@ case "$1 ${2:-}" in
                        echo '{"result":{"type":"ok"}}' ;;
   "pane current")      [ "${FAKE_NO_CURRENT_PANE:-0}" = 1 ] && exit 1
                        echo '{"result":{"pane":{"pane_id":"w1:p1"}}}' ;;
-  "pane read")         : ;;
+  "pane read")         if [ -n "${FAKE_SCREENS:-}" ] && [ -f "$FAKE_SCREENS/${3:-}" ]; then cat "$FAKE_SCREENS/$3"; fi ;;
   "notification show") if [ "${FAKE_TOAST_SHOWN:-1}" = 0 ]; then
                          echo '{"result":{"type":"notification_show","shown":false,"reason":"disabled"}}'
                        else echo '{"result":{"type":"notification_show","shown":true,"reason":"shown"}}'; fi ;;
