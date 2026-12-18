@@ -54,7 +54,7 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 	closed := drone.Close(ctx, e.Herdr, m, f, name)
 	os.Remove(f.WakeMarker(name))
 	if t, ok := drone.Tmp(m, f, name); ok {
-		os.RemoveAll(t)
+		m.RemovePath(t)
 	}
 	if purge {
 		drone.Remove(m, f, name)
