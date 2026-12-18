@@ -241,7 +241,7 @@ const (
 // front (F/.stranded-notice). The marker goes down before the alert, so the rest of a burst
 // finds it at once, and comes off again when no channel took the alert. via names the channel.
 func (p *Poster) StrandedNotice(ctx context.Context, f paths.Front) (outcome int, via string) {
-	mark := f.Dir + "/.stranded-notice"
+	mark := StrandedMark(f)
 	if m, ok := mtime(mark); ok && time.Now().Unix()-m < strandedLimit {
 		return NoticeHeld, ""
 	}
