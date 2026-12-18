@@ -24,7 +24,8 @@ fi
 export MAIL_KIND_LABELS='{"decision":"DECISION","done":"finished"}'
 
 die() { echo "hive: $*" >&2; exit 1; }
-command -v herdr >/dev/null || die "herdr not found in PATH"
+# Tab completion reads only the disk, so it works where herdr is not installed yet.
+[ "${1:-}" = _complete ] || command -v herdr >/dev/null || die "herdr not found in PATH"
 
 # --- fronts -----------------------------------------------------------------
 # A front is an independent swarm with a coordinator of its own: its drones, its mailboxes, its
@@ -123,7 +124,9 @@ elif [ -z "${HIVE_DRONE:-}" ] && [ -d "$FRONTS_DIR" ]; then
   HIVE_FRONT=$(front_of_pane "${HERDR_PANE_ID:-}") || HIVE_FRONT=""
 fi
 [ "${HIVE_FRONT:-}" = default ] && HIVE_FRONT=""
-if [ -n "${HIVE_FRONT:-}" ]; then
+# A Tab is not checked: under a stale HIVE_FRONT it still completes the commands, and a front that
+# is gone simply has no drones to offer.
+if [ -n "${HIVE_FRONT:-}" ] && [ "${1:-}" != _complete ]; then
   front_valid "$HIVE_FRONT" || die "front '$HIVE_FRONT' rejected: [a-z][a-z0-9_-]{0,15}, not 'default'"
   # 'hive front' manages the fronts themselves and must work with a front that is gone.
   case "${1:-}" in front|fronts) ;; *)
@@ -131,8 +134,11 @@ if [ -n "${HIVE_FRONT:-}" ]; then
   esac
 fi
 front_use "${HIVE_FRONT:-}"
-# Never for a named front that does not exist: that is how a typo would become a front.
-[ -z "$HIVE_FRONT" ] || [ -d "$FRONT_DIR" ] && mkdir -p "$DRONES_DIR" "$MAIL_DIR"
+# Never for a named front that does not exist: that is how a typo would become a front. Never on a
+# Tab either: completion only reads.
+if [ "${1:-}" != _complete ] && { [ -z "$HIVE_FRONT" ] || [ -d "$FRONT_DIR" ]; }; then
+  mkdir -p "$DRONES_DIR" "$MAIL_DIR"
+fi
 
 # --- helpers --------------------------------------------------------------
 
@@ -3696,6 +3702,150 @@ cmd_gate() {  # gate enter|release|status|queue|force-release [description]
   esac
 }
 
+# --- shell completion ---------------------------------------------------------
+# completion/_hive (zsh) and completion/hive.bash call 'hive _complete' on every Tab: the commands,
+# their flags and the names they take are known here, next to the dispatch, so the installed
+# completion files never go stale. Everything comes from disk — no herdr, no network, no ClickUp.
+# HIVE_COMMANDS is every command the dispatch below takes, with its line in the completion menu;
+# tests/completion/test-completion.sh fails when the two lists differ.
+HIVE_COMMANDS=(
+  "spawn:new drone"                       "task:send a brief to a drone"
+  "say:ad-hoc message to a drone"         "clear:clear a drone's input field"
+  "send:swarm mail"                       "inbox:read and consume a mailbox"
+  "watch:the coordinator's mail watcher"  "coord:register this pane as the coordinator"
+  "coord-start:start the coordinator session in this pane"
+  "front:add, describe or remove a front" "fronts:every front and its state"
+  "move:hand a drone to another front"    "status:swarm state table"
+  "wait:wait for reports"                 "report:show a drone's report"
+  "mute:silence a drone's wake-ups"       "peek:view a drone's terminal"
+  "kill:kill a drone"                     "prune:clear out dead drones"
+  "clean:retention for the swarm's data"  "rename:rename a drone"
+  "revive:resurrect a drone with its history"
+  "adopt:pull an outside Claude Code into the swarm"
+  "unblock:answer the dialog a drone is stuck on"
+  "sweep:reconciliation pass"             "gate:the machine window for full gates"
+  "ct:ClickUp task tracking"              "usage:measure the account limits"
+  "accounts:accounts table and the one a spawn takes"
+)
+
+# Flags that take a value: the word after one of them is that value, not an argument.
+comp_valued() {
+  case "$1" in
+    --cwd|--account|--front|--timeout|--body|--remote|--for|--hook|--desc|--desc-text|--module|--area|\
+    --name|--type|--parent|--status|--comment|--impact|--task|--not-dup|--checklist|--manual|--add) return 0 ;;
+  esac
+  return 1
+}
+comp_drones() { local d; for d in "$1"/drones/*/; do [ -d "$d" ] && { d=${d%/}; echo "${d##*/}"; }; done; return 0; }
+comp_accounts() {
+  echo default
+  [ -f "$ACCOUNTS_CONF" ] && awk '$1 == "account" && $2 != "" { print $2 }' "$ACCOUNTS_CONF"
+  local d; for d in "$HOME"/.claude-*/; do [ -f "$d.credentials.json" ] && { d=${d%/}; echo "${d##*/.claude-}"; }; done
+  return 0
+}
+
+# cmd_complete <cword> <word>... — what may stand at word <cword> of the command line <word>...
+# (word 0 is 'hive' itself). Prints the kind — words, files, dirs or none — then for 'words' one
+# candidate per line, optionally followed by a tab and its description. The shell filters by prefix.
+cmd_complete() {
+  local cword="${1:-0}"; shift || true
+  local -a w=("$@")
+  local cur="${w[cword]:-}" prev="" fdir="$FRONT_DIR" i=1 j c
+  [ "$cword" -gt 0 ] && prev="${w[cword-1]:-}"
+  if [ "${w[1]:-}" = --front ]; then
+    [ "$cword" -eq 2 ] && { echo words; front_names; return; }
+    fdir=$(front_dir "${w[2]:-}"); i=3
+  fi
+  if [ "$cword" -le "$i" ]; then
+    echo words
+    if [[ "$cur" == -* ]]; then [ "$i" -eq 1 ] && printf -- '--front\tact on that front\n'; return; fi
+    for c in "${HIVE_COMMANDS[@]}"; do printf '%s\t%s\n' "${c%%:*}" "${c#*:}"; done
+    return
+  fi
+  local cmd="${w[i]}"
+  # The value of a flag.
+  case "$prev" in
+    --cwd)     echo dirs; return ;;
+    --desc)    echo files; return ;;
+    --account) echo words; comp_accounts | sort -u; return ;;
+    --front)   echo words; front_names; return ;;
+  esac
+  comp_valued "$prev" && { echo none; return; }
+  # The arguments before the current word, flags and their values left out; after '--' nothing more.
+  local -a pos=()
+  for ((j=i+1; j<cword; j++)); do
+    case "${w[j]}" in
+      --) [ "$cmd" = coord-start ] && { echo none; return; } ;;
+      -*) comp_valued "${w[j]}" && j=$((j+1)) ;;
+      *)  pos+=("${w[j]}") ;;
+    esac
+  done
+  local n=${#pos[@]} flags="" what=none
+  case "$cmd" in
+    spawn)    flags="--cwd --account --resume --force" ;;
+    task)     case $n in 0) what=drones ;; 1) what=files ;; esac ;;
+    say|clear|report|peek|unblock) [ "$n" -eq 0 ] && what=drones ;;
+    mute)     flags="--off"; [ "$n" -eq 0 ] && what=drones ;;
+    kill)     flags="--purge"; [ "$n" -eq 0 ] && what=drones ;;
+    rename)   [ "$n" -eq 0 ] && what=drones ;;
+    revive)   flags="--account"; [ "$n" -eq 0 ] && what=drones ;;
+    adopt)    flags="--account" ;;
+    send)     flags="--body"; [ "$n" -eq 0 ] && what=targets ;;
+    inbox)    flags="--keep"; [ "$n" -eq 0 ] && what=boxes ;;
+    watch)    flags="--once --replace" ;;
+    coord)    flags="--remote" ;;
+    coord-start) flags="--dry-run --" ;;
+    status)   flags="--all"; what=drones ;;
+    wait)     flags="--timeout"; what=drones ;;
+    prune)    flags="--purge --dry-run"; what=drones ;;
+    clean)    flags="--dry-run --timer" ;;
+    move)     flags="--force"; case $n in 0) what=drones ;; 1) what=fronts ;; esac ;;
+    front)    case $n in 0) what="add describe rm list" ;;
+                         1) case "${pos[0]}" in describe|rm) what=named-fronts ;; esac ;; esac ;;
+    gate)     case $n in 0) what="enter release status queue force-release" ;;
+                         1) case "${pos[0]}" in queue) what="set pop clear list" ;; force-release) what=drones ;; esac ;;
+                         *) [ "${pos[0]}" = queue ] && [ "${pos[1]}" = set ] && what=drones ;; esac ;;
+    usage)    flags="--account --timeout --cwd" ;;
+    accounts) flags="--refresh --pick" ;;
+    ct)
+      case "${pos[0]:-}" in
+        '')    what="find new show set check apply stale todo sync ack decision help" ;;
+        find)  flags="--module --area --front --closed" ;;
+        new)   flags="--area --module --name --desc --desc-text --type --parent --status --not-dup" ;;
+        set)   flags="--status --comment --desc --desc-text --area --module --type --parent --front" ;;
+        check) flags="--module --impact --task" ;;
+        apply) flags="--yes"; [ "$n" -eq 1 ] && what=files ;;
+        stale) flags="--yes" ;;
+        todo)  flags="--checklist" ;;
+        ack)   flags="--manual"; [ "$n" -eq 1 ] && what=drones ;;
+        decision)
+          case "${pos[1]:-}" in
+            '')     what="new answer info list number" ;;
+            new)    flags="--name --task --desc --front" ;;
+            answer) flags="--comment" ;;
+            info)   flags="--add --comment --desc" ;;
+            list)   flags="--front --all --open --info" ;;
+            number) flags="--yes" ;;
+          esac ;;
+      esac ;;
+  esac
+  if [[ "$cur" == -* ]]; then
+    echo words; [ -n "$flags" ] && printf '%s\n' $flags; return
+  fi
+  case "$what" in
+    none)   echo none ;;
+    files)  echo files ;;
+    drones) echo words; comp_drones "$fdir" ;;
+    boxes)  echo words; echo coord; comp_drones "$fdir" ;;
+    targets)
+      echo words; printf 'coord\nall\n'; comp_drones "$fdir"
+      local f; for f in $(front_names); do [ "$(front_dir "$f")" = "$fdir" ] || echo "$f:coord"; done ;;
+    fronts) echo words; front_names ;;
+    named-fronts) echo words; front_names | tail -n +2 ;;
+    *)      echo words; printf '%s\n' $what ;;
+  esac
+}
+
 case "${1:-}" in
   spawn)  shift; cmd_spawn  "$@" ;;
   task)   shift; cmd_task   "$@" ;;
@@ -3754,6 +3904,7 @@ case "${1:-}" in
           . "$SKILL_DIR/clickup.sh"; ct_main "$@" ;;
   usage)  shift; cmd_usage  "$@" ;;
   accounts) shift; cmd_accounts "$@" ;;
+  _complete) shift; cmd_complete "$@" ;;                    # internal, for completion/_hive and hive.bash
   _usage-parse) shift; accounts_py parse "${1:?missing panel file}" ${2:+"$2"} ;;   # internal, for tests/accounts
   *) cat <<'EOF'
 hive — command a swarm of Claude Code agents in herdr
