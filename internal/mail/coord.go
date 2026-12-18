@@ -2,7 +2,11 @@ package mail
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -104,3 +108,38 @@ func touch(p string) error {
 	now := time.Now()
 	return os.Chtimes(p, now, now)
 }
+
+// RegisterCoord makes pane the coordinator's pane of front f (bash coord_register). It clears
+// what belonged to the previous coordinator: a remote registration, a wake-up marker of
+// pre-watcher versions, the unwatched-mail alert's rate limit, and a recorded session id.
+//
+// One pane coordinates one front: another front registered in the same pane loses it, and warn
+// gets "coord: pane <p> leaves front <f> — front <f> has no coordinator now". That front's
+// watcher, armed in this pane, is retired with it (its owner and listener marks go): left
+// running, it would keep a live heartbeat and nobody would hear that the front's mail goes
+// unheard. An empty pane is refused.
+func RegisterCoord(m paths.Machine, f paths.Front, pane string, warn io.Writer) error {
+	if pane == "" {
+		return errors.New("coord: no herdr pane to register — run it inside the herdr pane of the coordinator")
+	}
+	for _, name := range m.FrontNames() {
+		o := m.Front(name)
+		if o.Dir == f.Dir {
+			continue
+		}
+		if CoordPane(o) == pane {
+			for _, p := range []string{o.CoordPane, o.CoordSession, o.WatchOwner, o.WatchFor} {
+				os.Remove(p)
+			}
+			fmt.Fprintf(warn, "coord: pane %s leaves front %s — front %s has no coordinator now\n", pane, name, name)
+		}
+	}
+	for _, p := range []string{f.CoordRemote, f.WakeMarker("coord"), StrandedMark(f), f.CoordSession} {
+		os.Remove(p)
+	}
+	return os.WriteFile(f.CoordPane, []byte(pane+"\n"), 0o666)
+}
+
+// StrandedMark is F/.stranded-notice, the rate limit of the unwatched-mail alert. Arming a
+// watcher or registering a coordinator removes it: that incident is over.
+func StrandedMark(f paths.Front) string { return filepath.Join(f.Dir, ".stranded-notice") }
