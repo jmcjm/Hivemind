@@ -90,7 +90,7 @@ func TestCommands(t *testing.T) {
 		{name: "no argument: help, exit 0", args: nil, code: 0, stdout: "Available Commands:"},
 		{name: "unknown command: exit 1", args: []string{"bogus"}, code: 1, stderr: "hive: unknown command \"bogus\" for \"hive\"\n"},
 		{name: "version", args: []string{"version"}, code: 0, stdout: "hive v9.9.9 abc\n"},
-		{name: "stub refuses", args: []string{"status", "--all"}, code: 1, stderr: "hive: status: not implemented in the Go build yet — use the bash hive\n"},
+		{name: "stub refuses", args: []string{"prune", "--dry-run"}, code: 1, stderr: "hive: prune: not implemented in the Go build yet — use the bash hive\n"},
 		{name: "stub refuses unknown flags too", args: []string{"say", "beta", "--", "fix", "--force"}, code: 1, stderr: "hive: say: not implemented in the Go build yet — use the bash hive\n"},
 		{name: "unknown front", args: []string{"--front", "nope", "status"}, code: 1, stderr: "hive: unknown front 'nope' — create it: hive front add nope\n"},
 		{name: "empty --front", args: []string{"--front", "", "send", "coord", "x"}, code: 1, stderr: "hive: usage: hive --front <name> <command> ...\n"},
@@ -100,6 +100,9 @@ func TestCommands(t *testing.T) {
 		{name: "herdr missing", env: map[string]string{"PATH": "/nonexistent"}, args: []string{"status"}, code: 1, stderr: "hive: herdr not found in PATH\n"},
 		{name: "version without herdr", env: map[string]string{"PATH": "/nonexistent"}, args: []string{"version"}, code: 0, stdout: "hive v9.9.9"},
 		{name: "completion script without herdr", env: map[string]string{"PATH": "/nonexistent"}, args: []string{"completion", "zsh"}, code: 0, stdout: "#compdef hive"},
+		{name: "send: a subject with dashes is not a flag", args: []string{"send", "beta", "-x -- --force", "--body", "-b"}, code: 0, stdout: "send: coord -> beta: -x -- --force\n"},
+		{name: "send: --front before the command", args: []string{"--front", "web", "send", "alpha", "--", "--body", "x"}, code: 0, stdout: "send: coord -> alpha: --\n"},
+		{name: "send: unknown front of an address", args: []string{"send", "nope:coord", "s", "--body", ""}, code: 1, stderr: "send: unknown front 'nope' — not sent to nope:coord\n"},
 		{name: "bash completion script", args: []string{"completion", "bash"}, code: 0, stdout: "__start_hive"},
 	}
 	for _, tc := range cases {
