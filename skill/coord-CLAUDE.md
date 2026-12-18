@@ -30,6 +30,11 @@ compaction.
   the context is near the threshold, save the state first, then end the turn.
 - Restart through `hive coord-start -- --continue` (or `-- --resume <id>`), never a bare `claude --resume`:
   that comes back without the compaction settings and without the guard.
+- Style rules that must hold for the whole session go into `style.md` beside this file, not here:
+  `hive coord-start` appends it to the system prompt, where hundreds of thousands of tokens of drone
+  reports cannot bury it. Optional one-line nudges: `mail-reminder.txt` (added to every mail wake-up)
+  and `prompt-reminder.txt` (added to every message the user types). A front can override each in
+  its own directory. See the hivemind skill, "Coordinator context".
 - No session crons for outside sources: a timer outside the session mails `coord` when something
   happened (see the README of hivemind, "Watching outside sources").
 

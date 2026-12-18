@@ -45,7 +45,7 @@ fi
 echo "== 2/9 Skill files =="
 mkdir -p "$SKILL_DST"
 for f in hive drone-ping.sh coord-mail-check.sh coord-mail-wake.sh coord-scope.sh coord-creed-inject.sh \
-         coord-compact-brief.sh coord-context-guard.sh coord-creed.md drone-settings.json \
+         coord-prompt-reminder.sh coord-compact-brief.sh coord-context-guard.sh coord-creed.md drone-settings.json \
          drone-context-guard.sh ctx_size.py \
          coord-settings.json coord-CLAUDE.md accounts.conf.example SKILL.md \
          clickup.sh clickup-sync.sh clickup.conf.example taxonomy.tsv.example; do
@@ -56,7 +56,7 @@ for f in hive drone-ping.sh coord-mail-check.sh coord-mail-wake.sh coord-scope.s
   cp "$SRC/skill/$f" "$SKILL_DST/$f"
 done
 chmod +x "$SKILL_DST/hive" "$SKILL_DST/drone-ping.sh" "$SKILL_DST/coord-mail-check.sh" "$SKILL_DST/coord-mail-wake.sh" \
-         "$SKILL_DST/coord-creed-inject.sh" "$SKILL_DST/coord-compact-brief.sh" \
+         "$SKILL_DST/coord-creed-inject.sh" "$SKILL_DST/coord-compact-brief.sh" "$SKILL_DST/coord-prompt-reminder.sh" \
          "$SKILL_DST/coord-context-guard.sh" "$SKILL_DST/drone-context-guard.sh" "$SKILL_DST/clickup-sync.sh"
 ok "skill in $SKILL_DST"
 # Optional: ClickUp task tracking is off until ~/.herdr-hive/clickup/config exists, and needs jq.
@@ -277,6 +277,7 @@ bash -n "$SKILL_DST/coord-mail-check.sh"    || die "coord-mail-check.sh: syntax 
 bash -n "$SKILL_DST/coord-scope.sh"         || die "coord-scope.sh: syntax error"
 bash -n "$SKILL_DST/coord-creed-inject.sh"  || die "coord-creed-inject.sh: syntax error"
 bash -n "$SKILL_DST/coord-compact-brief.sh" || die "coord-compact-brief.sh: syntax error"
+bash -n "$SKILL_DST/coord-prompt-reminder.sh" || die "coord-prompt-reminder.sh: syntax error"
 bash -n "$SKILL_DST/coord-context-guard.sh" || die "coord-context-guard.sh: syntax error"
 python3 -c "import json;json.load(open('$SKILL_DST/drone-settings.json'))" || die "drone-settings.json: invalid JSON"
 python3 -c "import json;json.load(open('$SKILL_DST/coord-settings.json'))" || die "coord-settings.json: invalid JSON"

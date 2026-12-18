@@ -972,6 +972,24 @@ t_wake_letter_exits_2_with_pointer() {
   [ "$(letters)" = 1 ] || fail "the listener consumed the letter"
 }
 
+t_wake_line_carries_the_mail_reminder() {
+  mkdir -p "$HIVE_DIR/coord"
+  printf '  Answer in the owner'"'"'s voice.  \nsecond line\n' > "$HIVE_DIR/coord/mail-reminder.txt"
+  wake "$T/w" Stop; sleep 2
+  send_coord kafka msg "need a decision"
+  wake_done "$T/w"
+  assert_contains "$T/w" "HIVE-MAIL kafka [message] need a decision — Answer in the owner's voice."
+  assert_not_contains "$T/w" "second line"
+  # Capped: a paragraph on the first line is cut, not carried whole.
+  printf '%*s\n' 500 '' | tr ' ' y > "$HIVE_DIR/coord/mail-reminder.txt"
+  "$HIVE" inbox > /dev/null
+  wake "$T/c" Stop; sleep 2
+  send_coord sql msg "again"
+  wake_done "$T/c"
+  local n; n=$(head -1 "$T/c" | wc -m)
+  [ "$n" -le 260 ] || fail "the reminder was not capped: the line is $n characters"
+}
+
 t_wake_announced_letter_is_not_news_again() {
   wake "$T/a" Stop; sleep 2
   send_coord kafka msg "first"; wake_done "$T/a"
@@ -1375,6 +1393,84 @@ t_coord_start_runs_in_the_fronts_home() {
   HIVE_FRONT=wms "$HIVE" coord-start --dry-run > "$T/out" 2>&1 || fail "dry run failed: $(cat "$T/out")"
   assert_contains "$T/out" "for front wms and run in $HIVE_DIR/coord/wms"
   assert_contains "$T/out" "HIVE_FRONT=wms"
+}
+
+t_coord_start_appends_the_style_card() {
+  "$HIVE" coord-start --dry-run > "$T/none" 2>&1 || fail "dry run failed: $(cat "$T/none")"
+  assert_not_contains "$T/none" "--append-system-prompt"
+  mkdir -p "$HIVE_DIR/coord"
+  printf 'Shared card.\nSecond line.\n' > "$HIVE_DIR/coord/style.md"
+  "$HIVE" coord-start --dry-run -- --continue > "$T/shared" 2>&1 || fail "dry run failed: $(cat "$T/shared")"
+  # The whole card, its newline included, in one argument, and a restart's own flags after it.
+  assert_contains "$T/shared" "--append-system-prompt \$'Shared card.\\nSecond line.' --continue"
+  # A named front without a card of its own takes the shared one, and so does one whose own card is
+  # blank; with a card, its own.
+  front_add wms
+  HIVE_FRONT=wms "$HIVE" coord-start --dry-run > "$T/inherit" 2>&1
+  assert_contains "$T/inherit" "Shared card."
+  mkdir -p "$HIVE_DIR/coord/wms"
+  printf '\n \n' > "$HIVE_DIR/coord/wms/style.md"
+  HIVE_FRONT=wms "$HIVE" coord-start --dry-run > "$T/blankfront" 2>&1
+  assert_contains "$T/blankfront" "Shared card."
+  printf 'Front card.\n' > "$HIVE_DIR/coord/wms/style.md"
+  HIVE_FRONT=wms "$HIVE" coord-start --dry-run -- --resume abc > "$T/front" 2>&1
+  assert_contains "$T/front" "--append-system-prompt Front\\ card. --resume abc"
+  assert_not_contains "$T/front" "Shared card."
+  # HIVE_COORD_STYLE names another file; a missing one is an error, not a silent start without it.
+  printf 'Env card.\n' > "$T/env.md"
+  HIVE_COORD_STYLE="$T/env.md" "$HIVE" coord-start --dry-run > "$T/env" 2>&1
+  assert_contains "$T/env" "Env\\ card."
+  HIVE_COORD_STYLE="$T/gone.md" "$HIVE" coord-start --dry-run > "$T/gone" 2>&1 && fail "a missing HIVE_COORD_STYLE started anyway"
+  assert_contains "$T/gone" "HIVE_COORD_STYLE names $T/gone.md, which is not a file"
+  # Over the limit: refused, with the size and the limit named.
+  head -c 9000 /dev/zero | tr '\0' x > "$HIVE_DIR/coord/style.md"
+  "$HIVE" coord-start --dry-run > "$T/big" 2>&1 && fail "an oversized card started anyway"
+  assert_contains "$T/big" "is 9000 bytes, over the limit of 8192"
+  # Blank is no card.
+  printf ' \n\n' > "$HIVE_DIR/coord/style.md"
+  "$HIVE" coord-start --dry-run > "$T/blank" 2>&1 || fail "a blank card failed: $(cat "$T/blank")"
+  assert_not_contains "$T/blank" "--append-system-prompt"
+}
+
+t_prompt_reminder_only_in_the_coordinator() {
+  local hook="$ROOT/skill/coord-prompt-reminder.sh"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 bash "$hook" > "$T/nofile"
+  [ -s "$T/nofile" ] && fail "a reminder without a file: $(cat "$T/nofile")"
+  mkdir -p "$HIVE_DIR/coord"
+  printf 'Write like the owner.\nnot this line\n' > "$HIVE_DIR/coord/prompt-reminder.txt"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=S1 bash "$hook" > "$T/mine"
+  assert_contains "$T/mine" '"hookEventName": "UserPromptSubmit", "additionalContext": "Write like the owner."'
+  assert_not_contains "$T/mine" "not this line"
+  echo '{"session_id":"S1"}' | FAKE_SESSION_ID=OTHER bash "$hook" > "$T/other"
+  [ -s "$T/other" ] && fail "the reminder reached a session that is not the coordinator"
+  echo '{"session_id":"S1"}' | HIVE_DRONE=kafka FAKE_SESSION_ID=S1 bash "$hook" > "$T/drone"
+  [ -s "$T/drone" ] && fail "the reminder reached a drone"
+  echo '{"session_id":"S1","agent_id":"a1"}' | FAKE_SESSION_ID=S1 bash "$hook" > "$T/sub"
+  [ -s "$T/sub" ] && fail "the reminder reached a subagent"
+  # A named front's coordinator: the shared file while its own is blank, then its own.
+  front_add wms
+  echo "w3:p1" > "$HIVE_DIR/fronts/wms/coord.pane"
+  mkdir -p "$HIVE_DIR/coord/wms"
+  printf '   \n' > "$HIVE_DIR/coord/wms/prompt-reminder.txt"
+  echo '{"session_id":"S1"}' | HIVE_FRONT=wms HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$hook" > "$T/blankfront"
+  assert_contains "$T/blankfront" '"additionalContext": "Write like the owner."'
+  printf 'Front voice.\n' > "$HIVE_DIR/coord/wms/prompt-reminder.txt"
+  echo '{"session_id":"S1"}' | HIVE_FRONT=wms HERDR_PANE_ID=w3:p1 FAKE_SESSION_ID=S1 bash "$hook" > "$T/front"
+  assert_contains "$T/front" '"additionalContext": "Front voice."'
+}
+
+t_prompt_reminder_survives_a_nested_session() {
+  # The coordinator ran 'claude -p' in its pane: herdr now holds that NESTED session's id for the
+  # pane. The hook's own session is still the coordinator — the process its mail listener serves.
+  local hook="$ROOT/skill/coord-prompt-reminder.sh"
+  mkdir -p "$HIVE_DIR/coord"
+  printf 'Write like the owner.\n' > "$HIVE_DIR/coord/prompt-reminder.txt"
+  echo $$ > "$HIVE_DIR/.watch-coord.for"
+  echo '{"session_id":"S1"}' | HERDR_PANE_ID=w1:p1 HIVE_WAKE_FOR=$$ FAKE_SESSION_ID=NESTED bash "$hook" > "$T/mine"
+  assert_contains "$T/mine" '"additionalContext": "Write like the owner."'
+  # The nested session itself, a process the listener does not serve, gets nothing.
+  echo '{"session_id":"NESTED"}' | HERDR_PANE_ID=w1:p1 HIVE_WAKE_FOR=1 FAKE_SESSION_ID=S1 bash "$hook" > "$T/nested"
+  [ -s "$T/nested" ] && fail "the reminder reached a session the listener does not serve"
 }
 
 t_gate_is_shared_and_names_the_fronts_coordinator() {

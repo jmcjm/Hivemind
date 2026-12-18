@@ -96,5 +96,8 @@ args=(--once --for "$owner" --hook "$$")
 [ "$event" = SessionStart ] && args+=(--replace)
 line=$(HIVE_FRONT="$front" "$SKILL_DIR/hive" watch "${args[@]}" 2>/dev/null)
 [ -n "$line" ] || exit 0
+# The moment the coordinator is about to write is the moment its style drifts: the owner's one-line
+# reminder ($HIVE_COORD_DIR/[<front>/]mail-reminder.txt) rides along with the wake-up when there is one.
+suffix=$(hive_coord_site_line "$front" mail-reminder.txt) && line="$line — $suffix"
 printf '%s\n' "$line" >&2
 exit 2

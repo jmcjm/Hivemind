@@ -500,6 +500,30 @@ session: read back your saved state, `hive status`, `hive inbox`.
 `install.sh` puts a short `CLAUDE.md` template into `~/.herdr-hive/coord/` (never over an existing one);
 make it yours — where you keep the coordinator state, which accounts and repos exist.
 
+**The owner's style, where the writing happens.** Style rules in a `CLAUDE.md` are read once, at the
+top of a conversation that a long session buries under hundreds of thousands of tokens of drone
+reports; the session drifts back to the default assistant register long before any compaction. Three
+optional site files, kept beside the coordinator's `CLAUDE.md` and never shipped, put them where the
+answer gets written. A named front's coordinator reads `$HIVE_COORD_DIR/<front>/<file>` first and
+falls back to the shared `$HIVE_COORD_DIR/<file>`, also when its own is blank; no file with any text
+means nothing changes.
+- `style.md` — the **style card**: `coord-start` passes the whole file to `claude
+  --append-system-prompt`, one argument, lines intact (verified: rules on its later lines are obeyed).
+  `HIVE_COORD_STYLE` names another file (a missing one is an error). Capped at `HIVE_COORD_STYLE_MAX`
+  (8192 bytes): a longer card refuses to start, with its size in the message, since it rides along with
+  every request. The system prompt is built by every start, so `-- --continue` and `-- --resume <id>`
+  keep the card; a bare `claude --resume` loses it with the rest of `coord-settings.json`.
+  `--dry-run` shows the flag and which card it came from.
+- `mail-reminder.txt` — its first line is appended to every `HIVE-MAIL` wake-up line
+  (`coord-mail-wake.sh`), after ` — `.
+- `prompt-reminder.txt` — its first line is added as `additionalContext` to every message the owner
+  types (`coord-prompt-reminder.sh`, a `UserPromptSubmit` hook in `coord-settings.json`, self-scoped to
+  the registered coordinator like the other coordinator hooks: drones, subagents and other sessions
+  get nothing). It knows the coordinator by the process its mail listener serves, as
+  `coord-mail-wake.sh` does, so a `claude -p` run in the coordinator's pane cannot silence it.
+Both one-liners are trimmed and capped at 200 characters (`HIVE_COORD_LINE_MAX`). Edits take effect on
+the next wake-up or prompt; the card on the next `coord-start`.
+
 **`coord-settings.json`** is loaded only by that session (drones have `drone-settings.json`; see
 "Drone context" below):
 - `"autoCompactEnabled": true` — overrides a `false` in `~/.claude/settings.json` (`--settings` sits
@@ -518,6 +542,8 @@ make it yours — where you keep the coordinator state, which accounts and repos
   when the context falls back under the threshold (after the compaction). `HIVE_COORD_GUARD_MSG`
   replaces the text (`{k}` = the context in thousands) — name the place you keep the state there.
   State: `~/.herdr-hive/.context-guard`.
+- **Prompt reminder** (`coord-prompt-reminder.sh`, UserPromptSubmit hook): the owner's
+  `prompt-reminder.txt` line next to each typed message (above).
 - The PreCompact (`coord-compact-brief.sh`) and SessionStart:compact (`coord-creed-inject.sh`) hooks stay
   in `~/.claude/settings.json`: they scope themselves to the registered coordinator, and Claude Code
   runs an identical handler from two settings files once, so nothing would double if they were copied.
@@ -594,6 +620,11 @@ never printed: Claude Code caps hook output at 10,000 characters and replaces an
 2,000-character preview and a file path, so a `CLAUDE.md` of any size printed here would push the
 creed and the board out of the context with it. The board is capped at 12 drones for the same reason,
 and a test keeps the whole injection under 9,000 characters.
+
+The voice is not left to the injection alone: a style card (`style.md`, see "Coordinator context")
+sits in the system prompt, which a compaction never touches, and the `mail-reminder.txt` and
+`prompt-reminder.txt` lines come back with every wake-up and every typed message, before and after a
+compaction alike.
 
 `startup` is deliberately excluded — nothing is registered as coordinator that early, and injecting
 into every fresh session on the machine would leak swarm text into unrelated work. That case belongs
