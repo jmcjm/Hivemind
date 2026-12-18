@@ -1999,6 +1999,12 @@ cmd_watch() {  # watch [--once] [--for PID] [--hook PID] [--replace]
   fi
   local f m flag path item n=0 nq=0 last_beat=$SECONDS last_remind=$SECONDS oldest unread
   local remind; remind=$(secs HIVE_MAIL_REMIND 600)
+  # The mailbox is scanned every HIVE_WATCH_TICK seconds (default 1, fractions allowed) and the
+  # heartbeat touched every HIVE_WATCH_BEAT (default 10, well inside the 30 s coord_watched allows).
+  # Both exist for the test suites, which run the watcher faster; nothing else sets them.
+  local tick="${HIVE_WATCH_TICK:-1}" beat
+  [[ "$tick" =~ ^[0-9]*\.?[0-9]+$ && ! "$tick" =~ ^0*\.?0*$ ]] || tick=1
+  beat=$(secs HIVE_WATCH_BEAT 10)
   # A burst is gathered until the mailbox has been still for HIVE_WATCH_COALESCE seconds, but never
   # held longer than HIVE_WATCH_COALESCE_MAX: one notification per burst, not one per letter.
   local coalesce coalesce_max; coalesce=$(secs HIVE_WATCH_COALESCE 3); coalesce_max=$(secs HIVE_WATCH_COALESCE_MAX 15)
@@ -2020,7 +2026,7 @@ cmd_watch() {  # watch [--once] [--for PID] [--hook PID] [--replace]
     [ "$once" = 1 ] && { watch_told ${loud[@]+"${!loud[@]}"}; return 0; }
   fi
   while :; do
-    sleep 1
+    sleep "$tick"
     # Orphaned: the session listened for, or the process that started us, is gone. $PPID is fixed
     # at start, so this holds even after the orphan was reparented.
     kill -0 "$listener" 2>/dev/null && kill -0 "$hook" 2>/dev/null || exit 0
@@ -2062,7 +2068,7 @@ cmd_watch() {  # watch [--once] [--for PID] [--hook PID] [--replace]
     seen=()
     for f in ${now[@]+"${!now[@]}"}; do seen[$f]=1; done
     for f in ${loud[@]+"${!loud[@]}"}; do [ -n "${now[$f]:-}" ] || unset 'loud[$f]'; done
-    [ $((SECONDS - last_beat)) -ge 10 ] || continue
+    [ $((SECONDS - last_beat)) -ge "$beat" ] || continue
     touch "$WATCH_BEAT"; last_beat=$SECONDS
     # Loud mail the coordinator heard but never took with 'hive inbox' (a letter handled without it,
     # a turn that ended first): remind it here, every HIVE_MAIL_REMIND, in its own session — long
@@ -3420,17 +3426,20 @@ sweep_state() {
 # turns a drone waiting on its tests into a false stall and restarts its bgstall clock.
 # /proc changes under the scan: a process that exits between the listing and the read of its
 # cmdline leaves an empty argv — the norm, not an accident, while drones build and test.
+# HIVE_PROC_ROOT (default /proc) is where the scan looks: a seam for the test suites, which point
+# it at a directory that cannot be listed to make the scan fail.
 drone_bg_shells() {
-  [ -d /proc/self ] || { echo 0; return 0; }
+  local proc="${HIVE_PROC_ROOT:-/proc}"
+  [ -d "$proc/self" ] || { echo 0; return 0; }
   local n
-  n=$(python3 - "$(meta_get "$1" session_id 2>/dev/null)" "$1" <<'PY' 2>/dev/null
+  n=$(python3 - "$(meta_get "$1" session_id 2>/dev/null)" "$1" "$proc" <<'PY' 2>/dev/null
 import os,sys
-sid,name=sys.argv[1].encode(),sys.argv[2].encode()
+sid,name,proc=sys.argv[1].encode(),sys.argv[2].encode(),sys.argv[3]
 def argv(p):
     try:
-        with open(f'/proc/{p}/cmdline','rb') as f: return f.read().split(b'\0')
+        with open(f'{proc}/{p}/cmdline','rb') as f: return f.read().split(b'\0')
     except OSError: return []
-pids=[p for p in os.listdir('/proc') if p.isdigit()]
+pids=[p for p in os.listdir(proc) if p.isdigit()]
 claudes=[p for p in pids if os.path.basename((argv(p) or [b''])[0]) == b'claude']
 owner=None
 if sid:   # spawn and revive pass the session id on the command line
@@ -3438,14 +3447,14 @@ if sid:   # spawn and revive pass the session id on the command line
 if owner is None:   # an adopted drone: its environment names it once revive gave it the swarm env
     for p in claudes:
         try:
-            with open(f'/proc/{p}/environ','rb') as f: env=f.read().split(b'\0')
+            with open(f'{proc}/{p}/environ','rb') as f: env=f.read().split(b'\0')
         except OSError: continue
         if b'HIVE_DRONE='+name in env: owner=p; break
 if owner is None: print(0); sys.exit(0)
 n=0
 for p in pids:
     try:
-        with open(f'/proc/{p}/stat') as f: ppid=f.read().rsplit(')',1)[1].split()[1]
+        with open(f'{proc}/{p}/stat') as f: ppid=f.read().rsplit(')',1)[1].split()[1]
     except (OSError,IndexError): continue
     if ppid==owner and b'/shell-snapshots/snapshot-' in b' '.join(argv(p)): n+=1
 print(n)
