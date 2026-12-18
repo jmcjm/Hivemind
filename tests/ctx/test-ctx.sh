@@ -201,32 +201,25 @@ for i in 1 2 3 4 5 6 7 8 9 10; do "$HIVE" sweep >/dev/null 2>&1; done
 kill "$CHURN" 2>/dev/null; wait "$CHURN" 2>/dev/null
 eq "process churn during the scan raises no false stall (10 passes)" 0 "$(sweep_count d2)"
 eq "and does not restart the bgwait clock" "$BGM" "$(stat -c %Y "$HIVE_DIR/drones/d2/.sweep-bgwait" 2>/dev/null)"
-# A scan that fails outright: a python3 that dies on the /proc scan and runs everything else.
-REALPY=$(command -v python3); mkdir -p "$T/badpy"
-cat > "$T/badpy/python3" <<EOF
-#!/usr/bin/env bash
-if [ "\${1:-}" = - ]; then
-  s=\$(cat); case "\$s" in *shell-snapshots*) exit 1 ;; esac
-  printf '%s\n' "\$s" | exec "$REALPY" "\$@"
-fi
-exec "$REALPY" "\$@"
-EOF
-chmod +x "$T/badpy/python3"
-run env PATH="$T/badpy:$PATH" "$HIVE" sweep
+# A scan that fails outright: a process table that exists but cannot be listed (HIVE_PROC_ROOT).
+mkdir -p "$T/noproc/self"; chmod 111 "$T/noproc"
+badscan() { HIVE_PROC_ROOT="$T/noproc" "$HIVE" "$@"; }
+run badscan sweep
 has "a failed /proc scan is logged as unknown" "d2 background shells unknown" "$OUT"
 eq "and raises nothing" 0 "$(sweep_count d2)"
 eq "and leaves the bgwait marker as it was" "$BGM" "$(stat -c %Y "$HIVE_DIR/drones/d2/.sweep-bgwait" 2>/dev/null)"
 noscan() { coord_subjects | grep -c 'SWEEP: cannot scan /proc for drone d2' || true; }
-for i in 2 3 4 5; do env PATH="$T/badpy:$PATH" "$HIVE" sweep >/dev/null 2>&1; done
+for i in 2 3 4 5; do badscan sweep >/dev/null 2>&1; done
 eq "five failed scans in a row: still nothing" 0 "$(noscan)"
-env PATH="$T/badpy:$PATH" "$HIVE" sweep >/dev/null 2>&1
+badscan sweep >/dev/null 2>&1
 eq "the sixth (HIVE_SWEEP_NOSCAN) tells the coordinator the scan keeps failing" 1 "$(noscan)"
-env PATH="$T/badpy:$PATH" "$HIVE" sweep >/dev/null 2>&1
+badscan sweep >/dev/null 2>&1
 eq "once" 1 "$(noscan)"
 touch -d '2 hours ago' "$HIVE_DIR/drones/d2/.sweep-noscan"
-env PATH="$T/badpy:$PATH" "$HIVE" sweep >/dev/null 2>&1
+badscan sweep >/dev/null 2>&1
 eq "and again after HIVE_SWEEP_RENOTIFY while the scan keeps failing" 2 "$(noscan)"
 eq "still without a stall alert or a restarted bgwait clock" "0 $BGM" "$(sweep_count d2) $(stat -c %Y "$HIVE_DIR/drones/d2/.sweep-bgwait" 2>/dev/null)"
+chmod 755 "$T/noproc"
 "$HIVE" sweep >/dev/null 2>&1
 eq "a scan that works again clears the count" no "$([ -e "$HIVE_DIR/drones/d2/.sweep-bgunknown" ] && echo yes || echo no)"
 touch -d '3 hours ago' "$HIVE_DIR/drones/d2/.sweep-bgwait"
