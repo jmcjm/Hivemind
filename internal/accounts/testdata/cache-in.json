@@ -1,0 +1,8 @@
+{"other": 1, "accounts": {"alpha": {"x": 1, "measured_at": 1760000000, "session_pct": 35, "session_reset": "soon", "session_reset_text": "4:10pm (Europe/Berlin)", "week_pct": 10, "week_reset": 1760500000, "week_reset_text": "Oct 15, 9am (Europe/Berlin)", "measured_at": 1760000001},
+ "beta": {"week_pct": 99.5, "measured_at": 1760000000.5, "week_reset_text": "tomorrow at noon", "error": "the /usage panel was not understood: no \"Current week (all models)\" section\u001b \\ \u00e9 \u2028 <&>", "error_at": 0.0},
+ "ghost": {"error": "account 'ghost' is not logged in — run: CLAUDE_CONFIG_DIR=/h/.claude-ghost claude   (then /login)", "error_at": 1760000100, "unusable": true},
+ "bad": {"measured_at": "yesterday", "session_pct": "12", "week_pct": 5},
+ "flag": {"measured_at": true, "week_pct": 5, "error": 7, "unusable": true},
+ "big": {"measured_at": 123456789012345678901234567890, "week_pct": 1e2, "session_pct": 1.5e-7, "week_reset": 12345678901234567.0},
+ "list": ["x"],
+ "fresh": {"measured_at": 1, "week_pct": 1}}}
