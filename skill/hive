@@ -2120,6 +2120,27 @@ coord_register() {
 # then its front's own (what the front is about), and the shared one is edited once for all.
 HIVE_COORD_DIR="${HIVE_COORD_DIR:-$HIVE_DIR/coord}"
 coord_home() { if [ -n "$HIVE_FRONT" ]; then echo "$HIVE_COORD_DIR/$HIVE_FRONT"; else echo "$HIVE_COORD_DIR"; fi; }
+
+# The coordinator's style card: a short text Claude Code appends to the session's system prompt, so
+# the owner's voice rules sit next to the instructions the model weighs most instead of at the top
+# of a CLAUDE.md buried under a long session's drone reports. It is a site file, never shipped:
+# $HIVE_COORD_DIR/<front>/style.md for a named front, else $HIVE_COORD_DIR/style.md; HIVE_COORD_STYLE
+# names another file. No file, or an empty one, means no flag: the session starts as it always did.
+# Claude Code takes the card in a single argument, so its lines survive as they are (coord-start
+# execs claude itself, no herdr command line in between); the cap keeps it a card, not a manual,
+# and far under the kernel's 128 KiB limit for one argument.
+HIVE_COORD_STYLE_MAX="${HIVE_COORD_STYLE_MAX:-8192}"
+coord_style_file() {  # the card this front's coordinator gets; fails when there is none
+  if [ -n "${HIVE_COORD_STYLE:-}" ]; then echo "$HIVE_COORD_STYLE"; return 0; fi
+  # A blank card is no card: a front's own, left empty, falls back to the shared one.
+  local f c
+  for f in "$(coord_home)/style.md" "$HIVE_COORD_DIR/style.md"; do
+    [ -f "$f" ] || continue
+    c=$(cat "$f" 2>/dev/null) || { echo "$f"; return 0; }   # unreadable: coord-start says so
+    [ -n "${c//[[:space:]]/}" ] && { echo "$f"; return 0; }
+  done
+  return 1
+}
 cmd_coord_start() {  # coord-start [--dry-run] [-- <claude args>...] — the coordinator session, in this pane
   [ -n "${HIVE_DRONE:-}" ] && die "coord-start starts the coordinator — not from inside drone $HIVE_DRONE"
   local dry=0
@@ -2139,17 +2160,35 @@ cmd_coord_start() {  # coord-start [--dry-run] [-- <claude args>...] — the coo
   local pane; pane=$(herdr pane current --current 2>/dev/null | jqp "print(r['pane']['pane_id'])")
   [ -n "$pane" ] || die "coord-start: run it in the herdr pane that is to host the coordinator (no current pane)"
   local -a argv=(claude --dangerously-skip-permissions --model "${HIVE_COORD_MODEL:-opus}"
-                 --settings "$settings" ${extra[@]+"${extra[@]}"})
+                 --settings "$settings")
+  local style card="" size
+  # A file named on purpose and missing is a typo, not a choice to start without a card.
+  [ -z "${HIVE_COORD_STYLE:-}" ] || [ -f "$HIVE_COORD_STYLE" ] \
+    || die "coord-start: HIVE_COORD_STYLE names $HIVE_COORD_STYLE, which is not a file"
+  if style=$(coord_style_file); then
+    [ -r "$style" ] || die "coord-start: cannot read the style card $style"
+    size=$(wc -c < "$style" | tr -d ' ')
+    [ "$size" -le "$HIVE_COORD_STYLE_MAX" ] \
+      || die "coord-start: the style card $style is $size bytes, over the limit of $HIVE_COORD_STYLE_MAX (HIVE_COORD_STYLE_MAX) — shorten it; it rides along with every request"
+    card=$(cat "$style")
+    # Only whitespace is no card: an empty flag would be noise in every request.
+    if [ -n "${card//[[:space:]]/}" ]; then argv+=(--append-system-prompt "$card"); else card=""; fi
+  fi
+  # After the card: a restart with '-- --continue' or '--resume <id>' keeps it, since the system
+  # prompt is built by each start, never read back from the transcript.
+  argv+=(${extra[@]+"${extra[@]}"})
   local front; front=$(front_label "$HIVE_FRONT")
   if [ "$dry" = 1 ]; then
     printf 'coord-start: would register %s for front %s and run in %s:\n ' "$pane" "$front" "$home"
     printf ' %q' "HIVE_FRONT=$front" "${argv[@]}"; printf '\n'
+    if [ -n "$card" ]; then echo "coord-start: style card $style ($size bytes)"; else echo "coord-start: no style card"; fi
     return 0
   fi
   mkdir -p "$home"
   ensure_trusted "$home" "${CLAUDE_CONFIG_DIR:-}"
   coord_register "$pane"
   echo "coord: $pane — starting the coordinator of front $front in $home"
+  [ -n "$card" ] && echo "coord: style card $style appended to the system prompt"
   echo "coord: the mail listener arms itself in the new session"
   cd "$home" || die "coord-start: cannot enter $home"
   # The session, its hooks and every command it runs carry the front from here on.

@@ -85,6 +85,7 @@ If no notification arrived — see "Diagnostics" below.
 | `~/.claude/skills/hivemind/drone-settings.json` | `Stop`/`Notification` hooks **for drones only**; auto-compaction off |
 | `~/.claude/skills/hivemind/coord-settings.json` | loaded by `hive coord-start` only: auto-compaction with a 400k window, the context guard |
 | `~/.claude/skills/hivemind/coord-context-guard.sh` | coordinator `Stop` hook: asks to save the state once the context nears compaction |
+| `~/.claude/skills/hivemind/coord-prompt-reminder.sh` | coordinator `UserPromptSubmit` hook (in `coord-settings.json`): adds the owner's `prompt-reminder.txt` line to each typed message |
 | `~/.claude/skills/hivemind/coord-CLAUDE.md` | the template `install.sh` copies to `~/.herdr-hive/coord/CLAUDE.md` |
 | `~/.claude/skills/hivemind/accounts.conf.example` | commented example of the accounts file — never read by `hive` |
 | `~/.claude/skills/hivemind/clickup.sh`, `clickup-sync.sh` | optional ClickUp task tracking: `hive ct`, the brief's task gate, reports applied to their tasks |
@@ -242,6 +243,21 @@ coordinator's, enters `~/.herdr-hive/coord/` and starts Claude Code there with
 working directory with every request; a project's can be 100 KB the coordinator never needs.
 `install.sh` puts a short template there once — edit it, it is yours. Restart the same way:
 `hive coord-start -- --continue` (anything after `--` goes to `claude`). `--dry-run` prints the command.
+
+**The owner's style, kept in front of the coordinator.** Style rules in a `CLAUDE.md` are read once and
+end up under hundreds of thousands of tokens of drone reports; a long session drifts back to the
+default register. Three optional site files fix that, none shipped with hivemind. Each is looked up in
+`~/.herdr-hive/coord/<front>/` for a named front, then in `~/.herdr-hive/coord/` (a blank front file
+falls back to the shared one); without one, nothing changes.
+
+| File | Goes to | Limit |
+|---|---|---|
+| `style.md` | the system prompt: `coord-start` passes it to `claude --append-system-prompt` (`HIVE_COORD_STYLE` names another file) | `HIVE_COORD_STYLE_MAX`, 8192 bytes; over it `coord-start` refuses to start |
+| `mail-reminder.txt` | appended to every `HIVE-MAIL` wake-up line, after ` — ` | first line, 200 characters (`HIVE_COORD_LINE_MAX`) |
+| `prompt-reminder.txt` | `additionalContext` of every message the owner types (`coord-prompt-reminder.sh`, coordinator session only) | first line, 200 characters |
+
+The card survives restarts through `coord-start -- --continue` / `-- --resume <id>`, since every start
+builds the system prompt again, and compactions, which never touch the system prompt.
 
 **Auto-compaction for the coordinator only.** Drones keep it off: `drone-settings.json` says
 `"autoCompactEnabled": false` itself, whatever the user's settings say. With compaction off Claude

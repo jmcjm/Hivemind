@@ -85,6 +85,49 @@ hive_is_coordinator_session() {
   return 1
 }
 
+# hive_hook_owner — the PID of the Claude Code process a hook runs for: the first ancestor that is not
+# the shell the hook command runs in. HIVE_WAKE_FOR names it instead (tests). Fails when none is found.
+hive_hook_owner() {
+  if [ -n "${HIVE_WAKE_FOR:-}" ]; then printf '%s\n' "$HIVE_WAKE_FOR"; return 0; fi
+  local p=$PPID c
+  while :; do
+    c=$(ps -o comm= -p "$p" 2>/dev/null) || return 1
+    c=${c##*/}; c=${c#-}
+    case "$c" in sh|bash|dash|zsh|ksh|fish) p=$(ps -o ppid= -p "$p" 2>/dev/null | tr -d ' ') ;; *) break ;; esac
+    [ "${p:-0}" -gt 1 ] 2>/dev/null || return 1
+  done
+  printf '%s\n' "$p"
+}
+
+# hive_is_listening_coordinator <owner pid> — true when that Claude Code process holds a front's mail
+# listener (.watch-coord.for) in the pane still registered for the front; HIVE_SESSION_FRONT then
+# names the front. The session id herdr keeps for the pane cannot decide this alone: a 'claude -p'
+# the coordinator runs in a Bash call reports its own id for the same pane and would hide the real
+# coordinator until its next SessionStart. A session carrying HIVE_FRONT is checked against that front.
+hive_is_listening_coordinator() {
+  local owner="${1:-}" f d
+  HIVE_SESSION_FRONT=""
+  [ -n "$owner" ] && [ -n "${HERDR_PANE_ID:-}" ] || return 1
+  [ -n "${HIVE_DRONE:-}" ] && return 1
+  [ -n "${HIVE_DIR:-}" ] || HIVE_DIR="$HOME/.herdr-hive"
+  local -a fronts=()
+  if [ -n "${HIVE_FRONT+x}" ]; then
+    fronts=("${HIVE_FRONT:-default}")
+  else
+    fronts=(default)
+    for d in "$HIVE_DIR"/fronts/*/; do [ -d "$d" ] && fronts+=("$(basename "$d")"); done
+  fi
+  for f in "${fronts[@]}"; do
+    d=$(hive_front_dir "$f")
+    [ ! -s "$d/coord.remote" ] \
+      && [ "$(cat "$d/coord.pane" 2>/dev/null)" = "$HERDR_PANE_ID" ] \
+      && [ "$(cat "$d/.watch-coord.for" 2>/dev/null)" = "$owner" ] || continue
+    HIVE_SESSION_FRONT="$f"
+    return 0
+  done
+  return 1
+}
+
 # hive_hook_field <payload-json> <key>... — prints one value per line, empty when absent.
 hive_hook_field() {
   local payload="$1"; shift
@@ -96,4 +139,31 @@ for k in sys.argv[2:]:
     v=d.get(k)
     print(v if isinstance(v,str) else ('' if v is None else str(v)))
 " "$payload" "$@" 2>/dev/null
+}
+
+# hive_coord_site_line <front> <file name> — the first line of a site file the owner keeps beside the
+# coordinator's CLAUDE.md: $HIVE_COORD_DIR/<front>/<file> for a named front, else the shared
+# $HIVE_COORD_DIR/<file>. Trimmed and capped at HIVE_COORD_LINE_MAX characters (200): it rides
+# along with a mail wake-up or a prompt, where a paragraph would cost more than it reminds. Prints
+# nothing, and fails, when neither file has a first line that is not blank.
+hive_coord_site_line() {
+  [ -n "${HIVE_DIR:-}" ] || HIVE_DIR="$HOME/.herdr-hive"
+  local base="${HIVE_COORD_DIR:-$HIVE_DIR/coord}" f line="" max="${HIVE_COORD_LINE_MAX:-200}"
+  local -a files=()
+  case "${1:-}" in ''|default) ;; *) files+=("$base/$1/$2") ;; esac
+  files+=("$base/$2")
+  # A blank file is no file: the front's own, left empty, falls back to the shared one.
+  for f in "${files[@]}"; do
+    [ -f "$f" ] || continue
+    line=""
+    IFS= read -r line < "$f" || true
+    line=${line//$'\r'/}
+    line="${line#"${line%%[![:space:]]*}"}"
+    line="${line%"${line##*[![:space:]]}"}"
+    [ -n "$line" ] && break
+  done
+  [ -n "$line" ] || return 1
+  [[ "$max" =~ ^[0-9]+$ ]] || max=200
+  [ "${#line}" -le "$max" ] || line="${line:0:max-3}..."
+  printf '%s\n' "$line"
 }

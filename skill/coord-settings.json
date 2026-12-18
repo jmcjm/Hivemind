@@ -18,6 +18,18 @@
           }
         ]
       }
+    ],
+    "UserPromptSubmit": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "timeout": 10,
+            "command": "bash \"$HOME/.claude/skills/hivemind/coord-prompt-reminder.sh\""
+          }
+        ]
+      }
     ]
   }
 }
