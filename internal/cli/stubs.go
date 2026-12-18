@@ -39,7 +39,7 @@ func all(g Candidates) func(*App) cobra.CompletionFunc {
 }
 
 var stubs = []stubSpec{
-	{use: "spawn", short: "new drone", flags: []flagSpec{{name: "cwd", valued: true, dir: true}, vc("account", accounts), b("resume"), b("force")}},
+	{use: "spawn", short: "new drone", flags: []flagSpec{{name: "cwd", valued: true, dir: true}, vc("account", accountCandidates), b("resume"), b("force")}},
 	{use: "task", short: "send a brief to a drone", args: pos(drones, files)},
 	{use: "say", short: "ad-hoc message to a drone", args: pos(drones)},
 	{use: "clear", short: "clear a drone's input field", args: pos(drones)},
@@ -68,8 +68,8 @@ var stubs = []stubSpec{
 	{use: "prune", short: "clear out dead drones", flags: []flagSpec{b("purge"), b("dry-run")}, args: all(drones)},
 	{use: "clean", short: "retention for the swarm's data", flags: []flagSpec{b("dry-run"), b("timer")}},
 	{use: "rename", short: "rename a drone", args: pos(drones)},
-	{use: "revive", short: "resurrect a drone with its history", flags: []flagSpec{vc("account", accounts)}, args: pos(drones)},
-	{use: "adopt", short: "pull an outside Claude Code into the swarm", flags: []flagSpec{vc("account", accounts)}},
+	{use: "revive", short: "resurrect a drone with its history", flags: []flagSpec{vc("account", accountCandidates)}, args: pos(drones)},
+	{use: "adopt", short: "pull an outside Claude Code into the swarm", flags: []flagSpec{vc("account", accountCandidates)}},
 	{use: "unblock", short: "answer the dialog a drone is stuck on", args: pos(drones)},
 	{use: "sweep", short: "reconciliation pass"},
 	{use: "gate", short: "the machine window for full gates", args: func(app *App) cobra.CompletionFunc {
@@ -80,8 +80,6 @@ var stubs = []stubSpec{
 			"queue set *":   drones,
 		})
 	}},
-	{use: "usage", short: "measure the account limits", flags: []flagSpec{vc("account", accounts), v("timeout"), {name: "cwd", valued: true, dir: true}}},
-	{use: "accounts", short: "accounts table and the one a spawn takes", flags: []flagSpec{b("refresh"), b("pick")}},
 }
 
 func (app *App) stubCmd(s stubSpec) *cobra.Command {
