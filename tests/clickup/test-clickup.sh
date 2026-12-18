@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/clickup/test-clickup.sh [skill-dir] — ClickUp task tracking: off without a config, the
+# tests/clickup/test-clickup.sh [skill-dir]  (default: $HIVE_SKILL_DIR, else skill/) — ClickUp task tracking: off without a config, the
 # taxonomy, 'hive ct' (find, new, show, set, check, apply, stale, todo, sync, ack, decision), the 'hive task'
 # gate with its collisions, clickup-sync applying reports, drone-ping's subject, 'hive move', and the
 # API token never reaching argv, a letter or a log.
@@ -9,14 +9,16 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-SRC="$(readlink -f "${1:-$HERE/../../skill}")"
+. "$HERE/../lib/env.sh"
+SRC="$(hive_skill_dir "$HERE/../.." "${1:-}")" || exit 2
 T="$(mktemp -d)"; ERRF="$(mktemp)"
 trap 'rm -rf "$T" "$ERRF"' EXIT
 
 SK="$T/skill"; mkdir -p "$SK"
-for f in hive clickup.sh clickup-sync.sh coord-scope.sh drone-ping.sh; do
+for f in hive clickup.sh clickup-sync.sh drone-ping.sh; do
   cp "$SRC/$f" "$SK/$f" || { echo "missing: $SRC/$f" >&2; exit 2; }
 done
+[ -e "$SRC/coord-scope.sh" ] && cp "$SRC/coord-scope.sh" "$SK/"   # the bash hooks' library, when staged
 chmod +x "$SK"/hive "$SK"/*.sh
 HIVE="$SK/hive"
 echo "testing: $SRC"

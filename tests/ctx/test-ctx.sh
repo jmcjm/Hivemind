@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/ctx/test-ctx.sh [skill-dir] — what keeps the coordinator's context small:
+# tests/ctx/test-ctx.sh [skill-dir]  (default: $HIVE_SKILL_DIR, else skill/) — what keeps the coordinator's context small:
 # the watcher's quiet filter and burst coalescing, the sweep's per-state deduplication and its
 # background-shell check, 'Rules:' expansion and the refusal without boundaries, coord-start,
 # the Stop backstop counting only loud mail, the context guard and coord-settings.json.
@@ -9,23 +9,29 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-SRC="$(readlink -f "${1:-$HERE/../../skill}")"
+. "$HERE/../lib/env.sh"
+SRC="$(hive_skill_dir "$HERE/../.." "${1:-}")" || exit 2
 T="$(mktemp -d)"; ERRF="$(mktemp)"
 BG_PIDS=()
 cleanup() {
   local p
   for p in ${BG_PIDS[@]+"${BG_PIDS[@]}"}; do kill "$p" 2>/dev/null; done
-  rm -rf "$T" "$ERRF"
+  chmod -R u+rwx "$T" 2>/dev/null; rm -rf "$T" "$ERRF"
 }
 trap cleanup EXIT
 
+# hive, the hooks run here and the settings file asserted on are required. coord-scope.sh,
+# ctx_size.py and drone-context-guard.sh are the bash hooks' helpers (drone-ping.sh runs the guard
+# itself): copied when the stage has them, which a compiled hive's stage does not.
 SK="$T/skill"; mkdir -p "$SK"
-for f in hive coord-mail-check.sh coord-context-guard.sh coord-settings.json coord-scope.sh \
-         ctx_size.py drone-context-guard.sh drone-ping.sh; do
-  cp "$SRC/$f" "$SK/$f" || { echo "missing: $SRC/$f" >&2; exit 2; }
+for f in hive coord-mail-check.sh coord-context-guard.sh coord-settings.json drone-ping.sh; do
+  cp -p "$SRC/$f" "$SK/$f" || { echo "missing: $SRC/$f" >&2; exit 2; }
 done
-chmod +x "$SK"/hive "$SK"/*.sh 2>/dev/null
+for f in coord-scope.sh ctx_size.py drone-context-guard.sh; do
+  [ -e "$SRC/$f" ] && cp -p "$SRC/$f" "$SK/"
+done
 HIVE="$SK/hive"
+SKILL="$SK"   # run_hook runs the hooks of the copy
 echo "testing: $SRC"
 
 export TZ=UTC
@@ -389,15 +395,16 @@ unset FAKE_CURRENT_PANE
 section "Stop backstop: only loud mail holds the coordinator's turn"
 echo "wC:p1" > "$HIVE_DIR/coord.pane"; echo idle > "$FAKE_PANES/wC:p1.status"; echo "coord-sid" > "$FAKE_PANES/wC:p1.sid"
 send_as a done "$NOREP"
-run bash -c "echo '{\"session_id\":\"coord-sid\"}' | bash '$SK/coord-mail-check.sh'"
+mail_check() { printf '%s\n' "$1" | run_hook coord-mail-check; }   # mail_check <payload>
+run mail_check '{"session_id":"coord-sid"}'
 eq "only quiet mail: the turn may end" "" "$OUT"
 send_as b msg "a real question"
-run bash -c "echo '{\"session_id\":\"coord-sid\"}' | bash '$SK/coord-mail-check.sh'"
+run mail_check '{"session_id":"coord-sid"}'
 has "loud mail: the turn is held" '"decision": "block"' "$OUT"
 has "and the count is of loud letters" "1 unread letter(s)" "$OUT"
-run bash -c "python3 -c 'import json; print(json.dumps({\"session_id\":\"coord-sid\",\"last_assistant_message\":\"x\"*200000}))' | bash '$SK/coord-mail-check.sh'"
+run mail_check "$(python3 -c 'import json; print(json.dumps({"session_id":"coord-sid","last_assistant_message":"x"*200000}))')"
 has "a payload over 128 KB (a long last message) is still read" '"decision": "block"' "$OUT"
-run bash -c "echo '{\"session_id\":\"other-sid\"}' | bash '$SK/coord-mail-check.sh'"
+run mail_check '{"session_id":"other-sid"}'
 eq "another session is never held" "" "$OUT"
 clear_coord
 
@@ -406,7 +413,7 @@ section "context guard"
 TR="$T/transcript.jsonl"
 usage_line() { printf '{"type":"assistant","isSidechain":%s,"message":{"usage":{"input_tokens":%s,"cache_read_input_tokens":%s,"cache_creation_input_tokens":%s}}}\n' "$@"; }
 guard() { printf '{"session_id":"s1","transcript_path":"%s","stop_hook_active":%s}' "$TR" "${1:-false}" \
-          | HIVE_COORD_GUARD_NOTIFY=0 bash "$SK/coord-context-guard.sh"; }
+          | HIVE_COORD_GUARD_NOTIFY=0 run_hook coord-context-guard; }
 { usage_line false 2 300000 1000; usage_line true 2 900000 0; } > "$TR"
 eq "under the threshold: nothing (a sidechain's size is not the coordinator's)" "" "$(guard)"
 usage_line false 2 349000 2000 >> "$TR"
@@ -421,13 +428,14 @@ usage_line false 2 360000 1000 >> "$TR"
 has "the next epoch warns again" '"decision": "block"' "$(guard)"
 usage_line false 2 360000 1000 >> "$TR"
 has "the reason text can be set (HIVE_COORD_GUARD_MSG)" "Save to STATE.md, context ~361k" \
-  "$(printf '{"session_id":"s2","transcript_path":"%s"}' "$TR" | HIVE_COORD_GUARD_NOTIFY=0 HIVE_COORD_GUARD_MSG='Save to STATE.md, context ~{k}k' bash "$SK/coord-context-guard.sh")"
+  "$(printf '{"session_id":"s2","transcript_path":"%s"}' "$TR" | HIVE_COORD_GUARD_NOTIFY=0 HIVE_COORD_GUARD_MSG='Save to STATE.md, context ~{k}k' run_hook coord-context-guard)"
 has "the reason text names the session's front ({front})" "Save the state of front wms" \
-  "$(printf '{"session_id":"s4","transcript_path":"%s"}' "$TR" | HIVE_FRONT=wms HIVE_COORD_GUARD_NOTIFY=0 HIVE_COORD_GUARD_MSG='Save the state of front {front}' bash "$SK/coord-context-guard.sh")"
+  "$(printf '{"session_id":"s4","transcript_path":"%s"}' "$TR" | HIVE_FRONT=wms HIVE_COORD_GUARD_NOTIFY=0 HIVE_COORD_GUARD_MSG='Save the state of front {front}' run_hook coord-context-guard)"
 has "a session without a front is the default front's" "Save the state of front default" \
-  "$(printf '{"session_id":"s5","transcript_path":"%s"}' "$TR" | HIVE_COORD_GUARD_NOTIFY=0 HIVE_COORD_GUARD_MSG='Save the state of front {front}' bash "$SK/coord-context-guard.sh")"
+  "$(printf '{"session_id":"s5","transcript_path":"%s"}' "$TR" | HIVE_COORD_GUARD_NOTIFY=0 HIVE_COORD_GUARD_MSG='Save the state of front {front}' run_hook coord-context-guard)"
 eq "no temporary file is left behind" "" "$(ls -A "$HIVE_DIR" | grep '^\.context-guard\.' || true)"
-run env HIVE_DRONE=x bash -c "printf '{\"session_id\":\"s3\",\"transcript_path\":\"$TR\"}' | bash '$SK/coord-context-guard.sh'"
+drone_guard() { printf '{"session_id":"s3","transcript_path":"%s"}' "$TR" | HIVE_DRONE=x run_hook coord-context-guard; }
+run drone_guard
 eq "a drone is never guarded" "" "$OUT"
 rm -f "$HIVE_DIR/.context-guard"
 usage_line false 2 360000 1000 > "$TR"
@@ -438,7 +446,7 @@ usage_line false 2 361000 1000 >> "$TR"
 eq "so the next turn over the threshold is not warned a second time" "" "$(guard)"
 rm -f "$HIVE_DIR/.context-guard"
 O=$(printf '{"session_id":"s9","transcript_path":"%s","last_assistant_message":"%s"}' "$TR" "$(printf 'x%.0s' $(seq 1 140000))" \
-    | HIVE_COORD_GUARD_NOTIFY=0 bash "$SK/coord-context-guard.sh")
+    | HIVE_COORD_GUARD_NOTIFY=0 run_hook coord-context-guard)
 has "a payload over 128 KB (a long last message) still reaches the guard" '"decision": "block"' "$O"
 
 # =============================================================================
@@ -455,7 +463,7 @@ mkdrone g1 wG:p1 idle "test-sid-$$-g1"
 GD="$HIVE_DIR/drones/g1"; GT="$T/g1.jsonl"
 dstop() {  # dstop [stop_hook_active] — one end of g1's turn through drone-ping.sh, as Claude Code runs it
   printf '{"session_id":"g1","transcript_path":"%s","stop_hook_active":%s}' "$GT" "${1:-false}" \
-    | HIVE_DRONE=g1 bash "$SK/drone-ping.sh" done
+    | HIVE_DRONE=g1 run_hook drone-ping done
 }
 ctxlim() { python3 -c "import json,sys; print(json.load(open(sys.argv[1])).get('ctx_limit',''))" "$GD/meta.json"; }
 clear_coord
@@ -513,7 +521,7 @@ mkdrone g3 wG:p3 idle "test-sid-$$-g3"
 G3="$HIVE_DIR/drones/g3"; touch -d '-1 minute' "$G3/brief.md"
 printf 'STATUS: DONE\n## Result\nall of it\n' > "$G3/report.md"
 usage_line false 2 638000 2000 > "$T/g3.jsonl"
-O=$(printf '{"session_id":"g3","transcript_path":"%s"}' "$T/g3.jsonl" | HIVE_DRONE=g3 bash "$SK/drone-ping.sh" done)
+O=$(printf '{"session_id":"g3","transcript_path":"%s"}' "$T/g3.jsonl" | HIVE_DRONE=g3 run_hook drone-ping done)
 eq "a drone that already reported is not held" "" "$O"
 eq "its report stays" "STATUS: DONE" "$(head -1 "$G3/report.md")"
 eq "its letter names the limit next to the status" \
@@ -524,7 +532,7 @@ clear_coord
 mkdrone g4 wG:p4 idle "test-sid-$$-g4"
 G4="$HIVE_DIR/drones/g4"; G4T="$T/g4.jsonl"
 g4stop() { printf '{"session_id":"g4","transcript_path":"%s","stop_hook_active":%s}' "$G4T" "${1:-false}" \
-             | HIVE_DRONE=g4 bash "$SK/drone-ping.sh" done; }
+             | HIVE_DRONE=g4 run_hook drone-ping done; }
 usage_line false 2 610000 2000 > "$G4T"
 has "g4 is held" '"decision": "block"' "$(g4stop)"
 g4stop true >/dev/null
@@ -557,7 +565,7 @@ run "$HIVE" task g2 "$T/brief.md"
 eq "a prose 'Context:' line is no header; a task without one has the default limit" "" \
   "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
 G3T="$T/g2.jsonl"; usage_line false 2 450000 1000 > "$G3T"
-O=$(printf '{"session_id":"g2","transcript_path":"%s"}' "$G3T" | HIVE_DRONE=g2 HIVE_DRONE_WARN_TOKENS=400000 bash "$SK/drone-ping.sh" done)
+O=$(printf '{"session_id":"g2","transcript_path":"%s"}' "$G3T" | HIVE_DRONE=g2 HIVE_DRONE_WARN_TOKENS=400000 run_hook drone-ping done)
 has "HIVE_DRONE_WARN_TOKENS sets the default limit" "Context limit 400k" "$O"
 clear_coord
 
