@@ -23,10 +23,12 @@ func swarm(t *testing.T) (hiveDir string) {
 		}
 	}
 	files := map[string]string{
-		filepath.Join(d, "coord.pane"):                       "p0\n",
-		filepath.Join(d, "fronts/web/coord.pane"):            "p1\n",
-		filepath.Join(d, "accounts.conf"):                    "max_age = 30\n# account nope\naccount work prio=1\naccount\n",
-		filepath.Join(home, ".claude-alt/.credentials.json"): "{}",
+		filepath.Join(d, "coord.pane"):                        "p0\n",
+		filepath.Join(d, "drones/beta/meta.json"):             `{"name": "beta", "pane_id": "w1:p5"}`,
+		filepath.Join(d, "fronts/web/drones/alpha/meta.json"): `{"name": "alpha", "pane_id": "w2:p5"}`,
+		filepath.Join(d, "fronts/web/coord.pane"):             "p1\n",
+		filepath.Join(d, "accounts.conf"):                     "max_age = 30\n# account nope\naccount work prio=1\naccount\n",
+		filepath.Join(home, ".claude-alt/.credentials.json"):  "{}",
 	}
 	for p, s := range files {
 		os.MkdirAll(filepath.Dir(p), 0o755)
@@ -90,11 +92,14 @@ func TestCommands(t *testing.T) {
 		{name: "no argument: help, exit 0", args: nil, code: 0, stdout: "Available Commands:"},
 		{name: "unknown command: exit 1", args: []string{"bogus"}, code: 1, stderr: "hive: unknown command \"bogus\" for \"hive\"\n"},
 		{name: "version", args: []string{"version"}, code: 0, stdout: "hive v9.9.9 abc\n"},
-		{name: "stub refuses", args: []string{"prune", "--dry-run"}, code: 1, stderr: "hive: prune: not implemented in the Go build yet — use the bash hive\n"},
-		{name: "stub refuses unknown flags too", args: []string{"say", "beta", "--", "fix", "--force"}, code: 1, stderr: "hive: say: not implemented in the Go build yet — use the bash hive\n"},
+		{name: "stub refuses", args: []string{"clean", "--dry-run"}, code: 1, stderr: "hive: clean: not implemented in the Go build yet — use the bash hive\n"},
+		{name: "stub refuses unknown flags too", args: []string{"gate", "enter", "--full suite"}, code: 1, stderr: "hive: gate: not implemented in the Go build yet — use the bash hive\n"},
+		{name: "say: text with dashes is not a flag", args: []string{"say", "beta", "--", "fix", "--force"}, code: 0, stdout: "say: beta <- -- fix --force\n"},
+		{name: "say: a leading dash word is text", args: []string{"say", "beta", "-n", "--x=1"}, code: 0, stdout: "say: beta <- -n --x=1\n"},
+		{name: "say: --front before the command", args: []string{"--front", "web", "say", "alpha", "-x"}, code: 0, stdout: "say: alpha <- -x\n"},
 		{name: "unknown front", args: []string{"--front", "nope", "status"}, code: 1, stderr: "hive: unknown front 'nope' — create it: hive front add nope\n"},
 		{name: "empty --front", args: []string{"--front", "", "send", "coord", "x"}, code: 1, stderr: "hive: usage: hive --front <name> <command> ...\n"},
-		{name: "ctx refuses", args: []string{"ctx", "beta"}, code: 1, stderr: "hive: ctx: not implemented in the Go build yet — use the bash hive\n"},
+		{name: "ctx: a drone never measured", args: []string{"ctx", "beta"}, code: 0, stdout: "ctx: beta — context ? at its last turn end, limit 600k\n"},
 		{name: "front given after the command", args: []string{"status", "--front", "nope"}, code: 1, stderr: "hive: unknown front 'nope' — create it: hive front add nope\n"},
 		{name: "bad front from env", env: map[string]string{"HIVE_FRONT": "Web"}, args: []string{"fronts"}, code: 1, stderr: "hive: front 'Web' rejected: [a-z][a-z0-9_-]{0,15}, not 'default'\n"},
 		{name: "herdr missing", env: map[string]string{"PATH": "/nonexistent"}, args: []string{"status"}, code: 1, stderr: "hive: herdr not found in PATH\n"},
