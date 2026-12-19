@@ -3,8 +3,10 @@ package cli
 import (
 	"context"
 	"encoding/json/v2"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -94,8 +96,11 @@ func inboxCmd(app *App) *cobra.Command {
 				return &ExitError{Code: 1, Msg: fmt.Sprintf("inbox: '%s' is no mailbox — coord or a drone's name", who)}
 			}
 			f := app.Front.Front
-			read := inbox(cmd.OutOrStdout(), f, who, keep)
+			read, err := inbox(cmd.OutOrStdout(), f, who, keep)
 			app.receipts(cmd, f, who, read)
+			if err != nil {
+				return &ExitError{Code: 1, Msg: err.Error()}
+			}
 			return nil
 		},
 		ValidArgsFunction: Positional(app, nil, boxes),
@@ -133,8 +138,11 @@ func (app *App) receipts(cmd *cobra.Command, f paths.Front, who string, read []s
 	}
 }
 
-// inbox lists and, unless keep, consumes the mailbox; it returns where the consumed letters are now.
-func inbox(out io.Writer, f paths.Front, who string, keep bool) (read []string) {
+// inbox lists and, unless keep, consumes the mailbox; it returns where the consumed letters are
+// now. Only letters written out whole are consumed: a failed write keeps the rest in the mailbox
+// for the next inbox. A mailbox that cannot be read, a failed write or a letter that could not be
+// archived (it would be delivered again) is the error.
+func inbox(out io.Writer, f paths.Front, who string, keep bool) (read []string, err error) {
 	box := f.Mailbox(who)
 	os.MkdirAll(box, 0o777)
 	// The wake-up is released BEFORE the scan: a letter landing while the inbox reads gets a
@@ -146,26 +154,49 @@ func inbox(out io.Writer, f paths.Front, who string, keep bool) (read []string) 
 	if who == "coord" {
 		os.Remove(filepath.Join(f.Dir, ".overdue-notice")) // mail is being read: stop nagging
 	}
-	letters := mail.List(box)
+	letters, err := mail.ListErr(box)
+	if err != nil {
+		return nil, fmt.Errorf("inbox (%s): cannot read the mailbox: %v", who, err)
+	}
 	if len(letters) == 0 {
-		fmt.Fprintf(out, "inbox (%s): empty\n", who)
+		if _, err := fmt.Fprintf(out, "inbox (%s): empty\n", who); err != nil {
+			return nil, fmt.Errorf("inbox (%s): cannot write the listing: %v", who, err)
+		}
 		os.Remove(f.WakeMarker(who))
-		return
+		return nil, nil
 	}
 	arch := ""
 	if !keep {
 		arch = f.MailArchive
 	}
-	mail.RenderInbox(out, letters, arch)
+	shown, werr := mail.RenderInbox(out, letters, arch)
 	if keep {
-		return nil
+		if werr != nil {
+			return nil, fmt.Errorf("inbox (%s): cannot write the listing: %v", who, werr)
+		}
+		return nil, nil
 	}
-	os.MkdirAll(arch, 0o777)
-	for _, p := range letters {
-		to := filepath.Join(arch, filepath.Base(p))
-		if os.Rename(p, to) == nil {
-			read = append(read, to)
+	if len(shown) > 0 {
+		if err := os.MkdirAll(arch, 0o777); err != nil {
+			return nil, fmt.Errorf("inbox (%s): cannot create %s: %v — the letters stay in the mailbox", who, arch, err)
 		}
 	}
-	return read
+	var failed []string
+	for _, p := range shown {
+		to := filepath.Join(arch, filepath.Base(p))
+		if err := os.Rename(p, to); err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				failed = append(failed, filepath.Base(p))
+			}
+			continue
+		}
+		read = append(read, to)
+	}
+	switch {
+	case werr != nil:
+		return read, fmt.Errorf("inbox (%s): cannot write the listing: %v — %d unshown letter(s) stay in the mailbox", who, werr, len(letters)-len(shown))
+	case len(failed) > 0:
+		return read, fmt.Errorf("inbox (%s): could not archive %s — it will be listed again", who, strings.Join(failed, " "))
+	}
+	return read, nil
 }

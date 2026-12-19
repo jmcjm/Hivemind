@@ -6,6 +6,7 @@ import (
 	"io"
 	"io/fs"
 	"path/filepath"
+	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/internal/pytext"
@@ -24,51 +25,60 @@ import (
 //
 // A letter that is gone is skipped. One that cannot be read is named with the path it will have
 // after this read: archive/<name> when archive is set (the inbox consumes it), else its own path.
-func RenderInbox(w io.Writer, paths []string, archive string) {
+//
+// shown are the letters written out whole, in order; the inbox consumes only those. A failed write
+// stops the listing and is returned: a letter nobody saw stays in the mailbox.
+func RenderInbox(w io.Writer, paths []string, archive string) (shown []string, err error) {
 	for _, p := range paths {
-		e, err := Read(p)
-		if errors.Is(err, fs.ErrNotExist) {
+		e, rerr := Read(p)
+		if errors.Is(rerr, fs.ErrNotExist) {
 			continue
 		}
-		if err != nil {
+		var b strings.Builder
+		if rerr != nil {
 			where := p
 			if archive != "" {
 				where = filepath.Join(archive, filepath.Base(p))
 			}
-			fmt.Fprintf(w, "── ?  unreadable letter: %s — not a letter hive can read; look at the file itself: %s\n", filepath.Base(p), where)
-			continue
-		}
-		get := func(name, def string) string {
-			if v, ok := e.Get(name); ok {
-				return v.PyStr()
+			fmt.Fprintf(&b, "── ?  unreadable letter: %s — not a letter hive can read; look at the file itself: %s\n", filepath.Base(p), where)
+		} else {
+			get := func(name, def string) string {
+				if v, ok := e.Get(name); ok {
+					return v.PyStr()
+				}
+				return def
 			}
-			return def
-		}
-		label, peerID := KindLabel(e.Get("kind")), ""
-		if label == "PEER" {
-			label, peerID = peerLabel(e)
-		}
-		fmt.Fprintf(w, "── %s  from: %s  [%s]\n", get("ts", "?"), get("from", "?"), label)
-		subject := get("subject", "")
-		if k, ok := e.Get("kind"); ok && k.Kind == pyjson.String && (k.Str == KindPeer || k.Str == KindReceipt) {
-			// Another machine wrote it: a newline in it must not start a forged entry. Local
-			// letters print as the bash inbox printed them.
-			subject = controls.ReplaceAllString(subject, " ")
-		}
-		fmt.Fprintf(w, "   %s\n", subject)
-		body := ""
-		if v, ok := e.Get("body"); ok && v.Truthy() {
-			body = v.PyStr()
-		}
-		if b := pytext.Strip(body); b != "" {
-			for _, line := range pytext.SplitLines(b) {
-				fmt.Fprintf(w, "   | %s\n", line)
+			label, peerID := KindLabel(e.Get("kind")), ""
+			if label == "PEER" {
+				label, peerID = peerLabel(e)
+			}
+			fmt.Fprintf(&b, "── %s  from: %s  [%s]\n", get("ts", "?"), get("from", "?"), label)
+			subject := get("subject", "")
+			if k, ok := e.Get("kind"); ok && k.Kind == pyjson.String && (k.Str == KindPeer || k.Str == KindReceipt) {
+				// Another machine wrote it: a newline in it must not start a forged entry. Local
+				// letters print as the bash inbox printed them.
+				subject = controls.ReplaceAllString(subject, " ")
+			}
+			fmt.Fprintf(&b, "   %s\n", subject)
+			body := ""
+			if v, ok := e.Get("body"); ok && v.Truthy() {
+				body = v.PyStr()
+			}
+			if bd := pytext.Strip(body); bd != "" {
+				for _, line := range pytext.SplitLines(bd) {
+					fmt.Fprintf(&b, "   | %s\n", line)
+				}
+			}
+			if peerID != "" {
+				fmt.Fprintf(&b, "   ↳ reply: hive peer reply %s\n", peerID)
 			}
 		}
-		if peerID != "" {
-			fmt.Fprintf(w, "   ↳ reply: hive peer reply %s\n", peerID)
+		if _, err := io.WriteString(w, b.String()); err != nil {
+			return shown, err
 		}
+		shown = append(shown, p)
 	}
+	return shown, nil
 }
 
 // peerLabel is the inbox label of a letter from a peer and the envelope id a reply names.
