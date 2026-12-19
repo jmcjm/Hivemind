@@ -415,6 +415,24 @@ func TestPluginLifecycleEvents(t *testing.T) {
 	}
 }
 
+// An event reply's warning reaches the user of the command that reported the event, one
+// "hive: plugin <name>:" line each: a handler that did its work only in part has no other way to
+// say so (stderr of a successful op is never shown).
+func TestPluginEventWarning(t *testing.T) {
+	echoSwarm(t)
+	t.Setenv("FAKE_DEAD_PANES", "w1:p5") // beta is not running: rename takes it
+	t.Setenv("ECHO_EVENT_WARNING", `the start writes wait\nfor the sync`)
+	code, out, errs := hiveExec(t, "", "rename", "beta", "gamma")
+	if code != 0 {
+		t.Fatalf("rename: exit %d\n%s%s", code, out, errs)
+	}
+	for _, want := range []string{"hive: plugin echo: the start writes wait\n", "hive: plugin echo: for the sync\n"} {
+		if !strings.Contains(errs, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errs)
+		}
+	}
+}
+
 // Commands: an enabled plugin's (with its own name and others it declares), and any hive-<x> on
 // PATH git style, with its exit status and Tab completion. The stray one gets no events.
 func TestPluginCommands(t *testing.T) {
