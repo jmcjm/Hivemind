@@ -1,9 +1,12 @@
-// Package accounts chooses the Claude Code account a drone runs on.
+// Package accounts chooses the account a drone runs on.
 //
 // accounts.conf lists the accounts in the human's order of preference, usage-cache.json holds the
-// last /usage measurement of each, and the ranking built on both decides which account a new
-// drone lands on and whether a revived one has to move. Every file and every line of output is
-// the one the bash hive produces, so both can share HIVE_DIR during the transition.
+// last measurement of each, and the ranking built on both decides which account a new drone lands
+// on and whether a revived one has to move. An account belongs to one engine: Claude Code (the
+// default, measured with /usage) or codex (engine=codex, measured over codex's app-server). A
+// drone is only ever placed on an account of its own engine. For a config with Claude Code
+// accounts only, every file and every line of output is the one the bash hive produces, so both
+// can share HIVE_DIR during the transition.
 package accounts
 
 import (
@@ -25,7 +28,39 @@ type Account struct {
 	SessionThreshold int // the same for the session limit; 100 = only a full session counts
 	Hard             bool
 	Disabled         bool
-	order            int // position in the file
+	// Engine is the engine the account belongs to: "claude" (no engine= on the line) or "codex".
+	Engine string
+	// Dir is the dir= of a codex account as written, "~/" expanded; "" means the engine's default
+	// (~/.codex for "default", ~/.codex-<name> otherwise).
+	Dir   string
+	order int // position in the file
+}
+
+// Engines that can hold accounts in accounts.conf.
+const (
+	EngineClaude = "claude"
+	EngineCodex  = "codex"
+)
+
+// ForEngine is the config narrowed to the accounts of one engine, in the same order.
+func (c *Conf) ForEngine(engine string) *Conf {
+	out := &Conf{MaxAge: c.MaxAge}
+	for _, a := range c.Accounts {
+		if a.Engine == engine {
+			out.Accounts = append(out.Accounts, a)
+		}
+	}
+	return out
+}
+
+// HasEngine reports whether any account belongs to that engine.
+func (c *Conf) HasEngine(engine string) bool {
+	for _, a := range c.Accounts {
+		if a.Engine == engine {
+			return true
+		}
+	}
+	return false
 }
 
 // Conf is accounts.conf, its accounts sorted by priority, then by position in the file.
@@ -51,6 +86,7 @@ const Format = `one account per line, lower prio = preferred:
   account alt      prio=1  week_threshold=80      # "alt" = ~/.claude-alt; 80% of the WEEKLY limit = over threshold
   account default  prio=2  week_threshold=60  hard       # hard: over the threshold = never used
   account spare    prio=3  disabled                      # disabled: never used, never measured
+  account cx       engine=codex  dir=~/.codex-cx         # a codex account (its CODEX_HOME), for codex drones only
 
 The threshold is on the weekly limit (default 90); a week at 100% makes an account UNAVAILABLE.
 session_threshold=<percent> applies only to a /usage panel that still has a "Current session"
@@ -118,7 +154,9 @@ func strictUTF8(b []byte) (string, bool) {
 }
 
 // ParseConf parses the text of accounts.conf; path names it in the messages.
-func ParseConf(text, path string) (*Conf, error) {
+func ParseConf(text, path string) (*Conf, error) { return parseConf(text, path, os.Getenv("HOME")) }
+
+func parseConf(text, path, home string) (*Conf, error) {
 	conf := &Conf{MaxAge: 10}
 	var errs []string
 	for i, line := range pySplitLines(text) {
@@ -145,7 +183,8 @@ func ParseConf(text, path string) (*Conf, error) {
 		}
 		// The threshold belongs to the weekly limit. A session is a 5-hour window that comes back
 		// by itself, so by default it only counts when it is full (100 = no session threshold).
-		acc := Account{Name: tok[1], Prio: -1, WeekThreshold: 90, SessionThreshold: 100, order: len(conf.Accounts)}
+		acc := Account{Name: tok[1], Prio: -1, WeekThreshold: 90, SessionThreshold: 100, Engine: EngineClaude, order: len(conf.Accounts)}
+		dirNo := ""
 		if !nameRE.MatchString(acc.Name) {
 			errs = append(errs, fmt.Sprintf("line %d: account name %s rejected: default or [a-z0-9][a-z0-9_-]{0,31}", no, pyRepr(acc.Name)))
 		}
@@ -169,10 +208,22 @@ func ParseConf(text, path string) (*Conf, error) {
 				} else {
 					acc.SessionThreshold = n
 				}
+			case key == "engine" && (val == EngineClaude || val == EngineCodex):
+				acc.Engine = val
+			case strings.HasPrefix(t, "dir=") && len(t) > len("dir="):
+				acc.Dir, dirNo = expandHome(t[len("dir="):], home), t
 			default:
 				errs = append(errs, fmt.Sprintf("line %d: %s not understood — prio=<n>, week_threshold=<1-100>, "+
-					"session_threshold=<1-100>, hard, disabled", no, pyRepr(t)))
+					"session_threshold=<1-100>, hard, disabled, engine=claude|codex, dir=<codex home>", no, pyRepr(t)))
 			}
+		}
+		// A Claude Code account's directory follows from its name (~/.claude-<name>); dir= is a
+		// codex home only, and it has to be absolute: a relative one would depend on where hive runs.
+		switch {
+		case dirNo != "" && acc.Engine != EngineCodex:
+			errs = append(errs, fmt.Sprintf("line %d: %s needs engine=codex — a Claude Code account lives in ~/.claude-<name>", no, pyRepr(dirNo)))
+		case dirNo != "" && !strings.HasPrefix(acc.Dir, "/"):
+			errs = append(errs, fmt.Sprintf("line %d: %s is not an absolute path (~/ is allowed)", no, pyRepr(dirNo)))
 		}
 		conf.Accounts = append(conf.Accounts, acc)
 	}
@@ -189,6 +240,17 @@ func ParseConf(text, path string) (*Conf, error) {
 	}
 	sort.SliceStable(conf.Accounts, func(i, j int) bool { return conf.Accounts[i].Prio < conf.Accounts[j].Prio })
 	return conf, nil
+}
+
+// expandHome expands a leading "~/" (or a bare "~") to home.
+func expandHome(p, home string) string {
+	switch {
+	case p == "~":
+		return home
+	case strings.HasPrefix(p, "~/") && home != "":
+		return strings.TrimRight(home, "/") + p[1:]
+	}
+	return p
 }
 
 // limits is the thresholds of an account as the human reads them: "week 80%", plus the session

@@ -40,10 +40,33 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 	kindColor := map[Kind]string{KindOK: "32", KindOver: "33", KindNoData: "33", KindOverHard: "31", KindFull: "31",
 		KindUnusable: "31", KindDisabled: "2"}
 	now := o.Now
-	ranked := Rank(c, cache, now)
-	selected, haveSelected := o.Pinned, o.Pinned != ""
-	if !haveSelected && len(ranked) > 0 {
-		selected, haveSelected = ranked[0].Name, true
+	// Each engine has a pick of its own: the top of its ranking is SELECTED, for its drones.
+	// HIVE_ACCOUNT pins the Claude Code one.
+	ranked := Rank(c.ForEngine(EngineClaude), cache, now)
+	selected := map[string]bool{}
+	switch {
+	case o.Pinned != "":
+		selected[o.Pinned] = true
+	case len(ranked) > 0:
+		selected[ranked[0].Name] = true
+	}
+	withCodex := c.HasEngine(EngineCodex)
+	var codexRanked []Ranked
+	if withCodex {
+		if codexRanked = Rank(c.ForEngine(EngineCodex), cache, now); len(codexRanked) > 0 {
+			selected[codexRanked[0].Name] = true
+		}
+	}
+	email := func(a Account) string {
+		if a.Engine != EngineCodex {
+			return Email(o.Home, a.Name)
+		}
+		if r, ok := usageReader(EngineCodex); ok {
+			if s := r.Email(CodexDir(o.Home, a)); s != "" {
+				return s
+			}
+		}
+		return "-"
 	}
 	// The session columns stay only while some measurement still has a session limit (an older
 	// Claude Code); with the week alone they would be two columns of '-' on every row.
@@ -94,9 +117,9 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 			return cell{"", "-"}
 		}
 		color := kindColor[kind]
-		if haveSelected && a.Name == selected {
+		if selected[a.Name] {
 			text += " <- SELECTED"
-			if o.Pinned != "" {
+			if o.Pinned != "" && a.Name == o.Pinned {
 				text += " (HIVE_ACCOUNT)"
 			}
 			color = "32"
@@ -105,7 +128,7 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 		if a.Hard {
 			threshold += " hard"
 		}
-		row := []cell{{color, a.Name}, {"", "claude"}, {"", fmt.Sprint(a.Prio)}, {"", threshold}, {"", Email(o.Home, a.Name)}}
+		row := []cell{{color, a.Name}, {"", a.Engine}, {"", fmt.Sprint(a.Prio)}, {"", threshold}, {"", email(a)}}
 		if withSession {
 			row = append(row, pct("session"), reset("session", true))
 		}
@@ -153,8 +176,11 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 			line += " (" + o.Pinned + " is not in accounts.conf)"
 		}
 		fmt.Fprintln(w, line)
-	case len(ranked) == 0:
+	case len(ranked) == 0 && c.HasEngine(EngineClaude):
 		fmt.Fprintln(w, "no account is selectable: a spawn without --account is refused until a limit resets")
+	}
+	if withCodex && len(codexRanked) == 0 {
+		fmt.Fprintln(w, "no codex account is selectable: a codex spawn without --account is refused until a limit resets")
 	}
 }
 

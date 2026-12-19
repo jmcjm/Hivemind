@@ -6,6 +6,7 @@ package engine
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -99,6 +100,41 @@ type AccountHomes interface {
 	AccountDir(home, account string) (string, error)
 	// CheckAccount refuses an account the engine cannot run a drone on (logged out).
 	CheckAccount(ctx context.Context, account, dir string) error
+}
+
+// UsageReader is an engine whose accounts report their limits themselves (codex: its app-server),
+// without a model turn. hive accounts measures an account of that engine through it.
+type UsageReader interface {
+	// Usage reads the limits of the account whose directory is accountDir. An account the engine
+	// is logged out of is an error that wraps ErrLoggedOut; any other error leaves the account blind.
+	Usage(ctx context.Context, accountDir string) (Limits, error)
+	// Email is the address the account is logged in with, read from its directory; "" when unknown.
+	Email(accountDir string) string
+}
+
+// ErrLoggedOut is an account the engine cannot run a drone on until someone logs in. A
+// LoggedOut error matches it with errors.Is.
+var ErrLoggedOut = errors.New("logged out")
+
+// LoggedOut is a logged-out account, said in the engine's words.
+type LoggedOut string
+
+func (e LoggedOut) Error() string        { return string(e) }
+func (e LoggedOut) Is(target error) bool { return target == ErrLoggedOut }
+
+// Limits are the rate limits of an account as the engine reports them.
+type Limits struct {
+	Windows []LimitWindow
+	// Reached: the engine says a limit is reached, whatever the percentages say.
+	Reached bool
+	Plan    string
+}
+
+// LimitWindow is one rate-limit window.
+type LimitWindow struct {
+	UsedPct  float64
+	Minutes  int64 // the window's length
+	ResetsAt int64 // epoch seconds; 0 when unknown
 }
 
 // Warner names what a drone is about to start without; spawn prints each warning after Prepare
