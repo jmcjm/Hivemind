@@ -53,3 +53,21 @@ jobs:
           if ./hive_linux_amd64 no-such-command 2>/dev/null; then exit 1; fi
           ./hive_linux_amd64 completion bash | grep -q __start_hive
           ./hive_linux_amd64 completion zsh | grep -q '#compdef hive'
+
+  clickup-go:
+    name: ClickUp suite against the Go hive and hive-clickup
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Tools the suite uses
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq util-linux procps python3 git zsh
+          git config --global user.name "hive tests"
+          git config --global user.email "tests@localhost"
+      - name: tests/clickup in Go mode (tests/clickup/run-go.sh)
+        run: tests/clickup/run-go.sh
