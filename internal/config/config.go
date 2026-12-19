@@ -7,7 +7,6 @@
 package config
 
 import (
-	"bufio"
 	"bytes"
 	"errors"
 	"fmt"
@@ -41,6 +40,10 @@ type Config struct {
 	file   map[string]string
 	// Warn receives the "not a whole number" lines. os.Stderr unless replaced.
 	Warn io.Writer
+	// LoadErr is why hive.conf exists but could not be read; nil when it was read or is missing.
+	// Its settings are then unknown: whatever would delete on a default (the cleanup timer) must
+	// not take the defaults for the owner's settings.
+	LoadErr error
 }
 
 // Load reads the process environment and $HIVE_DIR/hive.conf. A missing file is not an error.
@@ -64,6 +67,7 @@ func LoadEnv(lookup func(string) (string, bool)) (*Config, error) {
 		return c, nil
 	case err != nil:
 		fmt.Fprintf(c.Warn, "hive: settings ignored: %v\n", err)
+		c.LoadErr = err
 		return c, nil
 	}
 	c.file = Parse(data, home)
@@ -76,10 +80,10 @@ func LoadEnv(lookup func(string) (string, bool)) (*Config, error) {
 // (HIVE_DIR, HIVE_FRONT, HIVE_DRONE). The first line for a key wins.
 func Parse(data []byte, home string) map[string]string {
 	out := map[string]string{}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		m := lineRE.FindStringSubmatch(sc.Text())
+	// Split by hand rather than with a bufio.Scanner: a line of any length is read, where the
+	// scanner stopped at its buffer limit and silently dropped every later line.
+	for _, raw := range bytes.Split(data, []byte("\n")) {
+		m := lineRE.FindStringSubmatch(strings.TrimSuffix(string(raw), "\r"))
 		if m == nil {
 			continue
 		}
