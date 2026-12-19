@@ -149,39 +149,7 @@ func (v Vocabulary) Expand(orig []byte, dir string) ([]byte, []string, error) {
 	if !utf8.Valid(brief) {
 		return nil, nil, &RefusedError{Msg: "the brief is not UTF-8 text"}
 	}
-	lineRE, headRE := v.patterns()
-	// Read as Python's text mode reads: universal newlines, \r\n and \r become \n.
-	unix := strings.ReplaceAll(strings.ReplaceAll(string(brief), "\r\n", "\n"), "\r", "\n")
-	lines := strings.Split(unix, "\n")
-	type directive struct {
-		at        int
-		kw, names string
-	}
-	var at []directive
-	head := -1
-	fence := ""
-	for i, l := range lines {
-		if m := fenceRE.FindStringSubmatch(l); m != nil {
-			if fence == "" {
-				fence = strings.Repeat(m[1][:1], 3)
-				continue
-			}
-			if strings.HasPrefix(m[1], fence) {
-				fence = ""
-				continue
-			}
-		}
-		if fence != "" {
-			continue
-		}
-		isHead := headRE.MatchString(l)
-		if head < 0 && isHead {
-			head = i
-		}
-		if m := lineRE.FindStringSubmatch(l); m != nil && !isHead {
-			at = append(at, directive{i, m[1], m[2]})
-		}
-	}
+	lines, at, head := v.scan(brief)
 	if len(at) == 0 {
 		if head >= 0 {
 			return orig, nil, nil
@@ -189,14 +157,7 @@ func (v Vocabulary) Expand(orig []byte, dir string) ([]byte, []string, error) {
 		return nil, nil, ErrNoBoundaries
 	}
 	first, kw := at[0].at, at[0].kw
-	var names []string
-	for _, d := range at {
-		for _, n := range nameSplit.Split(strings.Trim(d.names, " *_`."), -1) {
-			if n != "" && !slices.Contains(names, n) {
-				names = append(names, n)
-			}
-		}
-	}
+	names := blockNames(at)
 	var files, missing []string
 	if f := v.find(dir, v.Common, false); f != "" {
 		files = append(files, f)
@@ -263,6 +224,70 @@ func (v Vocabulary) Expand(orig []byte, dir string) ([]byte, []string, error) {
 		lines = slices.Insert(lines, first, append(ins, text...)...)
 	}
 	return []byte(strings.Join(lines, "\n")), files, nil
+}
+
+type directive struct {
+	at        int
+	kw, names string
+}
+
+// scan splits the brief into lines and finds its directive lines and its boundaries heading (-1:
+// none). Lines inside fences are text.
+func (v Vocabulary) scan(brief []byte) (lines []string, at []directive, head int) {
+	lineRE, headRE := v.patterns()
+	// Read as Python's text mode reads: universal newlines, \r\n and \r become \n.
+	unix := strings.ReplaceAll(strings.ReplaceAll(string(brief), "\r\n", "\n"), "\r", "\n")
+	lines = strings.Split(unix, "\n")
+	head = -1
+	fence := ""
+	for i, l := range lines {
+		if m := fenceRE.FindStringSubmatch(l); m != nil {
+			if fence == "" {
+				fence = strings.Repeat(m[1][:1], 3)
+				continue
+			}
+			if strings.HasPrefix(m[1], fence) {
+				fence = ""
+				continue
+			}
+		}
+		if fence != "" {
+			continue
+		}
+		isHead := headRE.MatchString(l)
+		if head < 0 && isHead {
+			head = i
+		}
+		if m := lineRE.FindStringSubmatch(l); m != nil && !isHead {
+			at = append(at, directive{i, m[1], m[2]})
+		}
+	}
+	return lines, at, head
+}
+
+// blockNames are the block names the directives name, merged in order.
+func blockNames(at []directive) []string {
+	var names []string
+	for _, d := range at {
+		for _, n := range nameSplit.Split(strings.Trim(d.names, " *_`."), -1) {
+			if n != "" && !slices.Contains(names, n) {
+				names = append(names, n)
+			}
+		}
+	}
+	return names
+}
+
+// Names are the boundary block names a brief's directive lines name ('Rules: repo review' gives
+// repo, review), in order, as Expand reads them; nil for a brief without directives. A brief
+// gate gets them so that no plugin parses the directive itself.
+func (v Vocabulary) Names(orig []byte) []string {
+	brief := []byte(strings.TrimPrefix(string(orig), "\ufeff"))
+	if !utf8.Valid(brief) {
+		return nil
+	}
+	_, at, _ := v.scan(brief)
+	return blockNames(at)
 }
 
 func (v Vocabulary) heading(kw string) string {
