@@ -60,6 +60,10 @@ func TestCoordSettingsMergesTheLocalFile(t *testing.T) {
 	if string(b) != want {
 		t.Fatalf("merged settings:\n%s\nwant:\n%s", b, want)
 	}
+	// The local file may carry secrets in env: the merge is readable by its owner only.
+	if fi, _ := os.Stat(got); fi.Mode().Perm() != 0o600 {
+		t.Errorf("merged settings are mode %v, want 0600", fi.Mode().Perm())
+	}
 
 	os.WriteFile(filepath.Join(hive, "coord-settings.local.json"), []byte(`[1]`), 0o644)
 	if _, err := CoordSettings(m, skill, true); err == nil {

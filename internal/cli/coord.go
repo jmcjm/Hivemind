@@ -148,7 +148,7 @@ func CoordSettings(m paths.Machine, skillDir string, write bool) (string, error)
 	if !write {
 		return merged, nil
 	}
-	if err := tmpfile.Write(merged, ".coord-settings.", pyjson.JQ(deepMerge(base, over)), 0o644); err != nil {
+	if err := tmpfile.Write(merged, ".coord-settings.", pyjson.JQ(deepMerge(base, over)), 0o600); err != nil {
 		return "", fmt.Errorf("coord-start: cannot write %s: %v", merged, err)
 	}
 	return merged, nil

@@ -187,6 +187,12 @@ func mergeSettingsFile(path, backup string) (MergeResult, error) {
 		return MergeResult{}, err
 	}
 	exists := err == nil
+	// The settings can hold API keys and env secrets: a new file is private, an existing one
+	// keeps its mode, never wider than it was.
+	mode := os.FileMode(0o600)
+	if fi, serr := os.Stat(path); serr == nil {
+		mode = fi.Mode().Perm()
+	}
 	out, r, err := MergeSettings(data)
 	if err != nil {
 		return r, fmt.Errorf("%s: %v", path, err)
@@ -199,6 +205,6 @@ func mergeSettingsFile(path, backup string) (MergeResult, error) {
 			return r, err
 		}
 	}
-	_, err = putFile(path, out, 0o644, "")
+	_, err = putFile(path, out, mode, "")
 	return r, err
 }

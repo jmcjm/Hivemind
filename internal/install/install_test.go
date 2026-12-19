@@ -504,3 +504,22 @@ func TestTimerServicesCarryHiveDir(t *testing.T) {
 		t.Errorf("hive-clean.service for the default swarm:\n%s", got)
 	}
 }
+
+// Wiring the hooks into a private settings.json keeps it private: it can hold API keys.
+func TestSettingsKeepTheirMode(t *testing.T) {
+	b := newBox(t)
+	os.MkdirAll(filepath.Join(b.home, ".claude"), 0o755)
+	p := filepath.Join(b.home, ".claude", "settings.json")
+	os.WriteFile(p, []byte(`{"env": {"ANTHROPIC_API_KEY": "secret"}}`+"\n"), 0o600)
+	b.install(false)
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(b.read(".claude/settings.json"), "hook coord-mail-check") {
+		t.Fatalf("the hooks were not added:\n%s", b.read(".claude/settings.json"))
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Errorf("settings.json is %v after install, was 0600", fi.Mode().Perm())
+	}
+}
