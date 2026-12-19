@@ -1,6 +1,7 @@
 package drone
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -64,9 +66,11 @@ func MarkSpawning(f paths.Front, name string) func() {
 }
 
 // Spawning reports whether a living process is spawning the drone. A marker left by a spawn
-// that died is ignored.
+// that died is ignored, and so is one whose pid now names a process started after the marker was
+// written (a reboot or a wrapped pid gave it to another program).
 func Spawning(f paths.Front, name string) bool {
-	b, err := os.ReadFile(filepath.Join(f.DroneDir(name), SpawningFile))
+	p := filepath.Join(f.DroneDir(name), SpawningFile)
+	b, err := os.ReadFile(p)
 	if err != nil {
 		return false
 	}
@@ -75,7 +79,55 @@ func Spawning(f paths.Front, name string) bool {
 		return false
 	}
 	err = syscall.Kill(pid, 0)
-	return err == nil || errors.Is(err, syscall.EPERM)
+	if err != nil && !errors.Is(err, syscall.EPERM) {
+		return false
+	}
+	fi, err := os.Stat(p)
+	if err != nil {
+		return false
+	}
+	if started, ok := procStart(pid); ok && started.After(fi.ModTime().Add(2*time.Second)) {
+		return false
+	}
+	return true
+}
+
+// procStart is when process pid started, read off /proc (its start in clock ticks after boot,
+// and the boot time); false where /proc cannot tell. The kernel's USER_HZ is 100 on every Linux
+// architecture hive runs on.
+func procStart(pid int) (time.Time, bool) {
+	stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return time.Time{}, false
+	}
+	// The command name may hold blanks and parentheses: the fields start after its last ')'.
+	i := bytes.LastIndexByte(stat, ')')
+	if i < 0 {
+		return time.Time{}, false
+	}
+	fields := strings.Fields(string(stat[i+1:]))
+	// Field 22 of the line is the start time; fields[0] here is field 3, the state.
+	if len(fields) < 20 {
+		return time.Time{}, false
+	}
+	ticks, err := strconv.ParseInt(fields[19], 10, 64)
+	if err != nil {
+		return time.Time{}, false
+	}
+	sys, err := os.ReadFile("/proc/stat")
+	if err != nil {
+		return time.Time{}, false
+	}
+	for _, l := range strings.Split(string(sys), "\n") {
+		if v, ok := strings.CutPrefix(l, "btime "); ok {
+			boot, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return time.Time{}, false
+			}
+			return time.Unix(boot, 0).Add(time.Duration(ticks) * time.Second / 100), true
+		}
+	}
+	return time.Time{}, false
 }
 
 // Exists reports whether front f has a directory for drone name.
