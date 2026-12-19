@@ -247,7 +247,12 @@ func (s *Sweeper) forward(ctx context.Context, f paths.Front, remote, p string, 
 	if kind == "" {
 		kind = "msg"
 	}
-	subj := field("subject")
+	// The subject travels whole, as the send path forwards it: only the address fields are cut
+	// to their first line.
+	subj := ""
+	if x, ok := v.Get("subject"); ok && x.Truthy() {
+		subj = x.PyStr()
+	}
 	m := mail.Message{From: field("from"), Kind: kind, Subject: subj, Body: body}
 	if !s.Poster.Forward(ctx, f, remote, m) {
 		return
