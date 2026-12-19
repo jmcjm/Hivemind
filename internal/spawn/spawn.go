@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -115,6 +116,33 @@ type Options struct {
 	Force bool
 	// KeepCoord: register nobody as the coordinator (a move: the front it lands in keeps its own).
 	KeepCoord bool
+	// Engine of a new drone (--engine), else HIVE_ENGINE, else claude. A resumed drone keeps the
+	// engine its meta names.
+	Engine string
+	// Model of a new drone of an engine other than claude (--model), else HIVE_<ENGINE>_MODEL.
+	// Claude drones run HIVE_MODEL.
+	Model string
+}
+
+// EngineName is the engine a new drone gets when --engine names none: HIVE_ENGINE, else claude.
+func (e *Env) EngineName() string { return e.Cfg.String("HIVE_ENGINE", engine.Default) }
+
+// modelOf is the model a drone of eng runs and the refusal of a model that cannot be honoured.
+// A resumed drone keeps the model it was started with.
+func (e *Env) modelOf(eng engine.Engine, o Options, old *drone.Meta) (string, error) {
+	if eng.Name() == engine.Default {
+		if o.Model != "" {
+			return "", Die("--model is for drones of other engines; claude drones run HIVE_MODEL (%s)", e.Model())
+		}
+		return e.Model(), nil
+	}
+	if o.Resume && old != nil && old.Get("model") != "" {
+		return old.Get("model"), nil
+	}
+	if o.Model != "" {
+		return o.Model, nil
+	}
+	return e.Cfg.String("HIVE_"+strings.ToUpper(eng.Name())+"_MODEL", ""), nil
 }
 
 // Spawn starts a drone, or resumes one (Resume), and prints the spawn lines:
@@ -136,19 +164,65 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		return err
 	}
 	f, m := e.Front.Front, e.machine()
-	eng, _ := engine.Get(engine.Default)
 	old, oldErr := drone.Load(f, name)
-	if o.Resume && oldErr == nil {
-		if en, err := engine.ForMeta(old); err == nil {
-			eng = en
-		} else {
-			return Die("%s", err)
+	if oldErr != nil {
+		old = nil
+	}
+	var eng engine.Engine
+	var err error
+	if o.Resume && old != nil {
+		eng, err = engine.ForMeta(old)
+	} else {
+		en := o.Engine
+		if en == "" {
+			en = e.EngineName()
 		}
+		eng, err = engine.Get(en)
+	}
+	if err != nil {
+		return Die("spawn: %s — nothing started", err)
+	}
+	model, err := e.modelOf(eng, o, old)
+	if err != nil {
+		return err
+	}
+	resume, sid := o.Resume, ""
+	if resume && old != nil {
+		sid = old.Get("session_id")
+	}
+	if sid == "" {
+		resume = false
+		if sid, err = eng.NewSessionID(); err != nil {
+			return Die("spawn: cannot make a session id: %s", err)
+		}
+	}
+	// What the drone will be started from is checked before anything is written or opened: its
+	// engine, model and session id, and the engine's binary.
+	probe := drone.NewMeta()
+	probe.Set("name", name, "session_id", sid)
+	if eng.Name() != engine.Default {
+		probe.Set("engine", eng.Name(), "model", model)
+	}
+	if err := eng.ValidateMeta(probe); err != nil {
+		return Die("spawn: %s — nothing started", err)
+	}
+	if err := eng.Check(ctx); err != nil {
+		return Die("spawn: %s — nothing started", err)
 	}
 
 	account, picked := o.Account, false
+	accDir := ""
 	acc := e.Accounts
+	withAccounts := eng.Caps().Accounts
+	if !withAccounts {
+		if normal(account) != "" {
+			fmt.Fprintf(e.Err, "spawn: account %s ignored — %s drones run without hive accounts\n", account, eng.Name())
+		}
+		account = ""
+	}
 	switch {
+	case !withAccounts:
+		// Nothing to pick: the engine keeps its credentials itself.
 	case o.Resume && !o.AccountGiven && fileExists(drone.MetaPath(f, name)):
 		// A resumed session stays on the account it ran on unless moved explicitly: HIVE_ACCOUNT is
 		// the default for NEW drones and must not quietly carry an existing one elsewhere.
@@ -172,7 +246,7 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	// A named account is checked too: a drone started on a full account takes its brief and then
 	// sits on the usage-limit screen until the reset, looking alive. Only a new drone is checked.
 	// A broken accounts.conf cannot say anything about room; the named account wins then.
-	if !o.Resume && !picked && !o.Force && acc.Exists() {
+	if withAccounts && !o.Resume && !picked && !o.Force && acc.Exists() {
 		if _, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil {
 			if err := acc.Refresh(false); err != nil {
 				fmt.Fprintln(e.Err, "hive: accounts: checking on the measurements already stored")
@@ -184,9 +258,10 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 			}
 		}
 	}
-	accDir, err := accounts.AccountDir(m.Home, account)
-	if err != nil {
-		return Die("%s", err)
+	if withAccounts {
+		if accDir, err = accounts.AccountDir(m.Home, account); err != nil {
+			return Die("%s", err)
+		}
 	}
 	account = normal(account)
 
@@ -195,16 +270,6 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		return Die("cannot create %s", dir)
 	}
 	drone.ClearVerdicts(f, name, true)
-	resume, sid := o.Resume, ""
-	if resume && oldErr == nil {
-		sid = old.Get("session_id")
-	}
-	if sid == "" {
-		resume = false
-		if sid, err = eng.NewSessionID(); err != nil {
-			return Die("spawn: cannot make a session id: %s", err)
-		}
-	}
 
 	coord := e.coordinator(ctx, o.KeepCoord)
 
@@ -225,12 +290,10 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	extra, _ := brief.Slot(m.Dir, brief.SlotSystemPrompt)
 	spec := engine.LaunchSpec{
 		Drone: name, Front: f.Label(), HiveDir: m.Dir, DroneDir: dir, Cwd: o.Cwd, SessionID: sid,
-		Resume: resume, Model: e.Model(), Account: account, AccountDir: accDir,
+		Resume: resume, Model: model, Account: account, AccountDir: accDir,
 		SystemPrompt: brief.DroneProtocol(name, dir, f.Name, extra), TmpDir: tmp,
 		Home: m.Home, SkillDir: e.SkillDir, CoordPane: coord, DisallowedTools: e.DisallowedTools(),
-	}
-	if err := eng.Check(ctx); err != nil {
-		return Die("%s", err)
+		HiveBin: hiveBin(), Conf: e.Cfg.Get,
 	}
 	if err := eng.Prepare(ctx, spec); err != nil {
 		return Die("%s", err)
@@ -289,12 +352,19 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	// shared workspace, or a workspace of its own; a drone in a tab never carries workspace_id.
 	meta := drone.NewMeta()
 	meta.Set("name", name, "pane_id", pane, "session_id", sid, "cwd", o.Cwd, "account", account, "tmp", tmp)
+	if eng.Name() != engine.Default {
+		// Absent means claude: a claude drone's meta stays what the bash hive wrote.
+		meta.Set("engine", eng.Name())
+		if model != "" {
+			meta.Set("model", model)
+		}
+	}
 	if tab != "" {
 		meta.Set("tab_id", tab, "home_workspace_id", ws)
 	} else {
 		meta.Set("workspace_id", ws)
 	}
-	if o.Resume && oldErr == nil {
+	if o.Resume && old != nil {
 		// What else the drone carried (its engine, its context limit, a plugin's keys) stays;
 		// where it lived and the adopted mark are this spawn's to say.
 		for _, k := range old.Keys() {
@@ -322,13 +392,25 @@ restate what binds in one 'hive say' — state on disk, scope, boundaries. Do no
 	if tab != "" {
 		tabPart = " tab=" + tab
 	}
-	fmt.Fprintf(e.Out, "spawn: %s  ws=%s%s pane=%s model=%s account=%s cwd=%s\n", name, ws, tabPart, pane, e.Model(), accounts.Label(account), o.Cwd)
+	fmt.Fprintf(e.Out, "spawn: %s  ws=%s%s pane=%s model=%s account=%s cwd=%s\n", name, ws, tabPart, pane, model, accounts.Label(account), o.Cwd)
 	fmt.Fprintf(e.Out, "sid=%s\n", sid)
 	return nil
 }
 
 // ownKeys are the keys a spawn decides; a resume does not carry them over from the old meta.
 var ownKeys = map[string]bool{"tab_id": true, "home_workspace_id": true, "workspace_id": true, "adopted": true}
+
+// hiveBin is the absolute path of the running hive, "" when the system cannot tell.
+func hiveBin() string {
+	p, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	}
+	return p
+}
 
 func normal(account string) string {
 	if account == "default" {

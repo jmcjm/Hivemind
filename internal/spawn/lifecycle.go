@@ -51,7 +51,9 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 	}
 	// The state is read BEFORE anything is closed: afterwards every drone looks dead.
 	state := drone.State(ctx, e.Herdr, f, name)
+	meta, _ := drone.Load(f, name)
 	closed := drone.Close(ctx, e.Herdr, m, f, name)
+	e.cleanup(ctx, name, meta)
 	os.Remove(f.WakeMarker(name))
 	if t, ok := drone.Tmp(m, f, name); ok {
 		m.RemovePath(t)
@@ -131,6 +133,8 @@ func (e *Env) Prune(ctx context.Context, names []string, purge, dry bool) error 
 		arch = a
 	}
 	for _, n := range dead {
+		meta, _ := drone.Load(f, n)
+		e.cleanup(ctx, n, meta)
 		drone.Remove(m, f, n)
 	}
 	fmt.Fprintf(e.Out, "prune: removed %d dead drone(s): %s\n", len(dead), strings.Join(dead, " "))
@@ -138,6 +142,23 @@ func (e *Env) Prune(ctx context.Context, names []string, purge, dry bool) error 
 		fmt.Fprintf(e.Out, "prune: archive %s\n", arch)
 	}
 	return nil
+}
+
+// cleanup removes what the drone's engine staged outside its directory (engine.Cleaner); a
+// failure is a warning, the drone is gone either way.
+func (e *Env) cleanup(ctx context.Context, name string, meta *drone.Meta) {
+	if meta == nil {
+		return
+	}
+	eng, err := engine.ForMeta(meta)
+	if err != nil {
+		return
+	}
+	if c, ok := eng.(engine.Cleaner); ok {
+		if err := c.Cleanup(ctx, meta); err != nil {
+			fmt.Fprintf(e.Err, "warning: %s: %s left files behind — %s\n", name, eng.Name(), err)
+		}
+	}
 }
 
 // Rename gives a drone another name: its tab (or its own workspace), its herdr agent and its
@@ -232,8 +253,12 @@ func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 	if err != nil {
 		return Die("no such pane: %s", pane)
 	}
-	eng, _ := engine.Get(engine.Default)
-	if p.Agent != eng.HerdrKind() {
+	if eng, ok := engine.ForKind(p.Agent); ok && eng.Name() != engine.Default {
+		// Started outside hive it lacks what an engine other than claude gets at launch (the
+		// swarm environment, its config, its signals), and none of it attaches to a running agent.
+		return Die("pane %s hosts an agent of engine %s — hive adopts only claude agents; such a drone is started by hive: end that agent and run 'hive spawn <name> --engine %s'", pane, eng.Name(), eng.Name())
+	}
+	if eng, _ := engine.Get(engine.Default); p.Agent != eng.HerdrKind() {
 		agent := p.Agent
 		if agent == "" {
 			agent = "nothing"
@@ -351,6 +376,16 @@ func (e *Env) Revive(ctx context.Context, name, given string, accountGiven bool)
 	if err := eng.ValidateMeta(meta); err != nil {
 		return Die("revive: %s — nothing closed", err)
 	}
+	if err := eng.Check(ctx); err != nil {
+		return Die("revive: %s — nothing closed", err)
+	}
+	if !eng.Caps().Accounts {
+		if accountGiven {
+			fmt.Fprintf(e.Err, "revive: --account ignored — %s drones run without hive accounts\n", eng.Name())
+		}
+		drone.Close(ctx, e.Herdr, m, f, name)
+		return e.Spawn(ctx, Options{Name: name, Cwd: cwd, AccountGiven: true, Resume: true})
+	}
 	if !accountGiven && e.Accounts.Auto() {
 		wasL := accounts.Label(was)
 		n, why, err := e.Accounts.Pick(sid, wasL)
@@ -437,6 +472,8 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		if eng, err := engine.ForMeta(meta); err != nil {
 			return Die("move: %s — nothing moved", err)
 		} else if err := eng.ValidateMeta(meta); err != nil {
+			return Die("move: %s — nothing moved", err)
+		} else if err := eng.Check(ctx); err != nil {
 			return Die("move: %s — nothing moved", err)
 		}
 	}

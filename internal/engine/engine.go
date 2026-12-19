@@ -1,8 +1,7 @@
 // Package engine is what hive needs to know about the agent a drone runs: how to start it, what
 // its startup dialogs look like, how a human's half-typed text shows in its input field, and how
-// its hook payloads read. Claude Code is the only engine today; the interface is the one agreed
-// for opencode and codex (shared/go-rewrite/engines/opencode.md §9), so they can be added without
-// touching the lifecycle commands.
+// its hook payloads read. The interface is the one agreed for claude, opencode and codex; the
+// lifecycle commands find a drone's engine through ForMeta and never name one.
 package engine
 
 import (
@@ -11,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"sort"
+	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/herdr"
@@ -69,6 +69,12 @@ type Adopter interface {
 	Adopt(ctx context.Context, p herdr.Pane) (*drone.Meta, error)
 }
 
+// Cleaner removes what Prepare staged outside the drone's directory. kill and prune call it once
+// the drone is closed; what lives in the drone's directory goes with the directory.
+type Cleaner interface {
+	Cleanup(ctx context.Context, m *drone.Meta) error
+}
+
 // LaunchSpec is everything an engine needs to start a drone.
 type LaunchSpec struct {
 	Drone, Front, HiveDir, DroneDir, Cwd, SessionID  string
@@ -78,6 +84,18 @@ type LaunchSpec struct {
 	Home, SkillDir  string
 	CoordPane       string
 	DisallowedTools []string
+	// HiveBin is the absolute path of the running hive, for agents that call it back by path.
+	HiveBin string
+	// Conf reads a hive setting (hive.conf, environment wins); nil reads nothing.
+	Conf func(key string) (string, bool)
+}
+
+// Setting is the spec's hive setting key, ok false when unset or when the spec carries no Conf.
+func (s LaunchSpec) Setting(key string) (string, bool) {
+	if s.Conf == nil {
+		return "", false
+	}
+	return s.Conf(key)
 }
 
 // Launch is how to start the agent: the argv after `--`, and the pane's environment, which goes
@@ -179,7 +197,27 @@ func Get(name string) (Engine, error) {
 	if e, ok := registry[name]; ok {
 		return e, nil
 	}
-	return nil, fmt.Errorf("unknown engine '%s'", name)
+	return nil, fmt.Errorf("unknown engine '%s' (known: %s)", name, strings.Join(Names(), ", "))
+}
+
+// Names are the registered engines, sorted.
+func Names() []string {
+	var out []string
+	for n := range registry {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// ForKind returns the engine herdr reports as agent kind, false when no engine runs it.
+func ForKind(kind string) (Engine, bool) {
+	for _, n := range Names() {
+		if e := registry[n]; e.HerdrKind() == kind {
+			return e, true
+		}
+	}
+	return nil, false
 }
 
 // ForMeta returns the engine of a drone: its meta's "engine", claude when absent or empty.

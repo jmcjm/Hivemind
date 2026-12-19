@@ -6,7 +6,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	_ "github.com/jmcjm/Hivemind/internal/engine/claude" // the claude engine registers itself
+	"github.com/jmcjm/Hivemind/internal/engine"
+	// The engines register themselves.
+	_ "github.com/jmcjm/Hivemind/internal/engine/claude"
 	"github.com/jmcjm/Hivemind/internal/spawn"
 )
 
@@ -37,14 +39,16 @@ func accountFlag(app *App, c *cobra.Command, p *string) {
 }
 
 func spawnCmd(app *App) *cobra.Command {
-	var cwd, account string
+	var cwd, account, eng, model string
 	var resume, force bool
 	c := &cobra.Command{
-		Use:   "spawn <name> [--cwd PATH] [--account NAME] [--force]",
+		Use:   "spawn <name> [--cwd PATH] [--account NAME] [--force] [--engine NAME] [--model PROVIDER/MODEL]",
 		Short: "new drone",
 		Long: "Starts a drone: a tab in the coordinator's workspace (HIVE_DRONE_LAYOUT=workspace: a workspace of\n" +
 			"its own). Without --account it lands on the account with room (accounts.conf); a named account\n" +
-			"without room is refused unless --force.",
+			"without room is refused unless --force.\n" +
+			"--engine picks the agent (default HIVE_ENGINE, else claude). A drone of another engine than claude\n" +
+			"needs --model (or HIVE_<ENGINE>_MODEL, e.g. HIVE_OPENCODE_MODEL); claude drones run HIVE_MODEL.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) < 1 || args[0] == "" {
@@ -64,7 +68,7 @@ func spawnCmd(app *App) *cobra.Command {
 			stop := e.Accounts.Sessions.OnSignal(nil)
 			defer stop()
 			return exit(e.Spawn(context.Background(), spawn.Options{Name: args[0], Cwd: cwd, Account: account,
-				AccountGiven: given, Resume: resume, Force: force}))
+				AccountGiven: given, Resume: resume, Force: force, Engine: eng, Model: model}))
 		},
 		ValidArgsFunction: cobra.NoFileCompletions,
 	}
@@ -74,6 +78,12 @@ func spawnCmd(app *App) *cobra.Command {
 	c.Flags().BoolVar(&resume, "resume", false, "resume the drone's recorded session")
 	_ = c.Flags().MarkHidden("resume")
 	c.Flags().BoolVar(&force, "force", false, "start on a named account without room")
+	c.Flags().StringVar(&eng, "engine", "", "the agent the drone runs (default HIVE_ENGINE, else claude)")
+	_ = c.RegisterFlagCompletionFunc("engine", func(*cobra.Command, []string, string) ([]cobra.Completion, cobra.ShellCompDirective) {
+		return engine.Names(), cobra.ShellCompDirectiveNoFileComp
+	})
+	c.Flags().StringVar(&model, "model", "", "the model of a drone of another engine than claude (<provider>/<model> for opencode)")
+	_ = c.RegisterFlagCompletionFunc("model", cobra.NoFileCompletions)
 	return c
 }
 
