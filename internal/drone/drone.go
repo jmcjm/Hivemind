@@ -84,19 +84,6 @@ func ReportShown(f paths.Front, name string) string {
 
 var sgr = regexp.MustCompile(`\x1b\[([0-9;]*)m`)
 
-// PromptPending returns the text a human left in the pane's input field, "" when it is clean.
-// The prompt is shared with the human: typing into it with text pending would send their words,
-// or glue ours onto them. The last visible line starting with ❯ is the input field; Claude Code's
-// suggested prompts are ghost text rendered dim (SGR 2), which Enter does not send, so only the
-// bright characters count. A pane herdr cannot read counts as clean.
-func PromptPending(ctx context.Context, h herdr.Client, pane string) string {
-	screen, err := h.PaneRead(ctx, pane, herdr.ReadOpts{Lines: 60, ANSI: true})
-	if err != nil {
-		return ""
-	}
-	return PendingText(screen)
-}
-
 // PendingText is the input-field text of a Claude Code screen read with --format ansi: the bright
 // characters after the last ❯, "" when there are none.
 func PendingText(screen string) string {

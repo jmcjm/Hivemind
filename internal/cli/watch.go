@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/watch"
 )
@@ -85,12 +86,20 @@ func internalCmds(app *App) []*cobra.Command {
 			fmt.Fprintln(cmd.OutOrStdout(), len(mail.Loud(app.Front.Mailbox("coord"), v == "1")))
 			return nil
 		}}),
-		// The text a human left in a pane's prompt, empty when clean (drone-ping.sh).
+		// The text a human left in a pane's prompt, empty when clean (drone-ping.sh). The pane's
+		// drone, when the front has one there, says whose input field to read.
 		hidden(&cobra.Command{Use: "_pending <pane>", RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 || args[0] == "" {
 				return &ExitError{Code: 1, Msg: "_pending: missing pane"}
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), drone.PromptPending(context.Background(), app.Herdr, args[0]))
+			var meta *drone.Meta
+			for _, n := range drone.Names(app.Front.Front) {
+				if m, err := drone.Load(app.Front.Front, n); err == nil && m.Get("pane_id") == args[0] {
+					meta = m
+					break
+				}
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), engine.PromptPending(context.Background(), app.Herdr, args[0], meta))
 			return nil
 		}}),
 		// Exit 0 when a watcher listens on the front, 1 when none does (coord-creed-inject.sh).

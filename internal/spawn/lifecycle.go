@@ -214,8 +214,10 @@ func (e *Env) Unblock(ctx context.Context, name string) error {
 		if e.Answer(ctx, name, pane, d) != nil {
 			return Die("unblock: could not send the key to %s", name)
 		}
-	case engine.Permission, engine.Question:
+	case engine.Permission:
 		return Die("unblock: %s waits on a PERMISSION dialog — that is a decision, not a formality. Look first: hive peek %s", name, name)
+	case engine.Question:
+		return Die("unblock: %s waits on a QUESTION from its agent — an answer is a decision, not a formality. Read it with hive peek %s and answer it in its pane", name, name)
 	default:
 		fmt.Fprintf(e.Out, "unblock: %s is not stuck on a dialog hive can answer (status: %s) — nothing sent\n", name, herdr.Status(ctx, e.Herdr, pane))
 		return Silent

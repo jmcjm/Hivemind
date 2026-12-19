@@ -323,16 +323,19 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 		pane = meta.Get("pane_id")
 	}
 	st := herdr.Status(ctx, s.Herdr, pane)
+	eng, err := engine.ForMeta(meta)
+	if err != nil {
+		eng, _ = engine.Get(engine.Default)
+	}
 
 	// A drone whose context ran out waits on the resume dialog. herdr may report that as blocked
 	// or merely idle, so the dialog itself decides.
+	question := false
 	switch st {
 	case "blocked", "idle", "done", "unknown":
-		eng, err := engine.ForMeta(meta)
-		if err != nil {
-			eng, _ = engine.Get(engine.Default)
-		}
-		if s.Lifecycle.In(f.Name).DialogOf(ctx, eng, pane).Kind == engine.Resume {
+		d := s.Lifecycle.In(f.Name).DialogOf(ctx, eng, pane)
+		question = d.Kind == engine.Question
+		if d.Kind == engine.Resume {
 			sweepState(f, name, "resume")
 			if v, _ := s.Cfg.Get("HIVE_SWEEP_AUTOUNBLOCK"); v == "1" {
 				if s.Lifecycle.In(f.Name).Unblock(ctx, name) == nil {
@@ -350,9 +353,11 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 	// drone waiting on its own background shells is reported only once it has waited
 	// HIVE_SWEEP_BGWAIT (2 h). A failed scan is asked once more; when it fails again the drone is
 	// left as it is for this pass, and after HIVE_SWEEP_NOSCAN failed passes in a row the
-	// coordinator hears that the scan keeps failing.
+	// coordinator hears that the scan keeps failing. The scan knows Claude Code's processes only:
+	// for a drone of another engine it is not made (n/a), and never counts as a failed scan.
 	bg := 0
-	if st == "idle" || st == "done" {
+	scan := eng.Name() == engine.Default
+	if scan && (st == "idle" || st == "done") {
 		proc := s.Cfg.String("HIVE_PROC_ROOT", "/proc")
 		sid := ""
 		if meta != nil {
@@ -414,11 +419,19 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 		s.sweepAlert(ctx, f, name, "dead", "SWEEP: drone "+name+" is dead, task unfinished",
 			"No report and its pane is gone. Revive with history: hive revive "+name+" — or conclude it: hive kill "+name, out)
 	case "blocked":
+		if question {
+			s.sweepAlert(ctx, f, name, "blocked", "SWEEP: drone "+name+" waits on a question",
+				"Its agent asks a question and waits for the answer. Read it with hive peek "+name+" and answer it in its pane; Enter alone picks the first option", out)
+			break
+		}
 		s.sweepAlert(ctx, f, name, "blocked", "SWEEP: drone "+name+" is blocked on a dialog",
 			"Look with hive peek "+name+"; usually answered by: herdr agent send-keys "+name+" enter", out)
 	case "idle", "done":
-		s.sweepAlert(ctx, f, name, "idle", "SWEEP: drone "+name+" sits "+st+" without a report",
-			"Its turn ended but report.md never appeared (report skipped or hook mail lost). Check hive peek "+name+" or: hive say "+name+" 'write the report per the brief'", out)
+		body := "Its turn ended but report.md never appeared (report skipped or hook mail lost). Check hive peek " + name + " or: hive say " + name + " 'write the report per the brief'"
+		if !scan {
+			body += ". Background shells: n/a (" + eng.Name() + " drone)"
+		}
+		s.sweepAlert(ctx, f, name, "idle", "SWEEP: drone "+name+" sits "+st+" without a report", body, out)
 	case "working":
 		t, ok := mtime(filepath.Join(d, "brief.md"))
 		if !ok {
