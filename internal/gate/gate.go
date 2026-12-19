@@ -11,8 +11,10 @@ package gate
 import (
 	"bufio"
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"slices"
 	"strconv"
@@ -100,11 +102,22 @@ func (g *Gate) append(who, kind, desc string) error {
 	if err != nil {
 		return err
 	}
-	_, err = fmt.Fprintf(f, "%s %s %s %s\n", Stamp(g.now()), who, kind, desc)
+	// One act is one line: a line break in a description would forge a record of its own.
+	_, err = fmt.Fprintf(f, "%s %s %s %s\n", Stamp(g.now()), oneLine(who), kind, oneLine(desc))
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
 	return err
+}
+
+// oneLine is s with its line breaks turned into blanks.
+func oneLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\r' {
+			return ' '
+		}
+		return r
+	}, s)
 }
 
 // Enter records an ENTER for the caller, refused without a description and at capacity.
@@ -120,7 +133,11 @@ func (g *Gate) Enter(desc string) int {
 		return rc
 	}
 	defer unlock()
-	open := openWindows(g.Machine.GateLog)
+	open, err := openWindows(g.Machine.GateLog)
+	if err != nil {
+		fmt.Fprintf(g.Err, "gate: REFUSED — cannot read the gate log, so the open windows are unknown: %v\n", err)
+		return Refused
+	}
 	if c, ok := g.capacity(); ok {
 		if len(open) >= c {
 			fmt.Fprintf(g.Err, "gate: REFUSED — %d open window(s) at capacity %d:\n", len(open), c)
@@ -190,7 +207,11 @@ func (g *Gate) Status() int {
 	} else {
 		fmt.Fprintln(g.Out, `queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.`)
 	}
-	open := openWindows(g.Machine.GateLog)
+	open, err := openWindows(g.Machine.GateLog)
+	if err != nil {
+		fmt.Fprintf(g.Out, "gate: UNKNOWN — cannot read the gate log: %v\n", err)
+		return Refused
+	}
 	data, _ := os.ReadFile(g.Machine.GateLog)
 	if !bytes.Contains(data, []byte(" ENTER ")) {
 		fmt.Fprintln(g.Out, "gate: NO ENTRIES in the log — that does NOT mean free. Ask.")
@@ -298,7 +319,7 @@ func (g *Gate) printQueue(w io.Writer) {
 	} else {
 		since = Stamp(time.Unix(0, 0))
 	}
-	recs := records(g.Machine.GateLog)
+	recs, _ := records(g.Machine.GateLog)
 	released := map[string]bool{}
 	last := map[string]string{}
 	for _, r := range recs {
@@ -333,11 +354,15 @@ type record struct {
 	line             string
 }
 
-// records reads gate.log as awk split it: fields separated by runs of blanks.
-func records(path string) []record {
+// records reads gate.log as awk split it: fields separated by runs of blanks. A log that does
+// not exist holds no records; one that cannot be read is an error, never an empty log.
+func records(path string) ([]record, error) {
 	f, err := os.Open(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	defer f.Close()
 	var out []record
@@ -358,13 +383,17 @@ func records(path string) []record {
 		}
 		out = append(out, r)
 	}
-	return out
+	return out, sc.Err()
 }
 
 // openWindows lists the last record of every who whose last record is an ENTER, sorted.
-func openWindows(path string) []string {
+func openWindows(path string) ([]string, error) {
+	recs, err := records(path)
+	if err != nil {
+		return nil, err
+	}
 	last := map[string]record{}
-	for _, r := range records(path) {
+	for _, r := range recs {
 		last[r.who] = r
 	}
 	var open []string
@@ -374,7 +403,7 @@ func openWindows(path string) []string {
 		}
 	}
 	slices.Sort(open)
-	return open
+	return open, nil
 }
 
 func nonEmpty(p string) bool {
