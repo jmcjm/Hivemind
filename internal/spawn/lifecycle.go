@@ -59,7 +59,9 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 	defer func() { e.emit(ctx, ev) }()
 	closed := drone.Close(ctx, e.Herdr, m, f, name)
 	e.cleanup(ctx, name, meta)
-	os.Remove(f.WakeMarker(name))
+	if name != "coord" { // .wake-coord is the coordinator's
+		os.Remove(f.WakeMarker(name))
+	}
 	if t, ok := drone.Tmp(m, f, name); ok {
 		m.RemovePath(t)
 	}
@@ -171,12 +173,24 @@ func (e *Env) cleanup(ctx context.Context, name string, meta *drone.Meta) {
 	}
 }
 
-// Rename gives a drone another name: its tab (or its own workspace), its herdr agent and its
-// directory follow.
+// Rename gives a drone another name: its directory, mailbox and the paths its brief names follow.
+// A running swarm drone is refused: its process keeps the name it was started with (HIVE_DRONE,
+// the mailbox its inbox reads, the brief and report paths it was told), so its hooks and mail
+// would go on under the old name, and a new drone of that name would read its mail. Killed, it
+// keeps its report; renamed, it comes back with the new name through revive. A dead drone has
+// nothing in herdr to rename: its old tab or agent name may be another's by now. An adopted agent
+// has no swarm environment and is renamed live, its herdr agent first: say and task address it
+// by that name, so a refused agent rename renames nothing.
 func (e *Env) Rename(ctx context.Context, old, new string) error {
 	f, m := e.Front.Front, e.machine()
+	if !drone.ValidName(old) || !isDir(f.DroneDir(old)) {
+		return e.UnknownDrone(old)
+	}
 	if !drone.ValidName(new) {
 		return Die("name '%s' rejected: herdr requires [a-z][a-z0-9_-]{0,31}", new)
+	}
+	if drone.Reserved(new) {
+		return Die("name '%s' rejected: coord, all and lock are the swarm's own addresses", new)
 	}
 	if _, err := os.Lstat(f.DroneDir(new)); err == nil {
 		return Die("drone %s already exists — pick another name", new)
@@ -188,25 +202,97 @@ func (e *Env) Rename(ctx context.Context, old, new string) error {
 	if err != nil {
 		return e.UnknownDrone(old)
 	}
-	ws, pane, tab := meta.Get("workspace_id"), meta.Get("pane_id"), meta.Get("tab_id")
-	// A drone in a tab renames its tab: the workspace is its coordinator's. A workspace's label
-	// follows the drone only while the workspace is still its own alone.
-	if tab != "" {
-		e.Herdr.TabRename(ctx, tab, new)
-	} else if ws != "" && drone.WorkspaceExclusive(ctx, e.Herdr, m, ws) {
-		e.Herdr.WorkspaceRename(ctx, ws, new)
+	// An unreachable server makes every living drone read as dead.
+	if !e.Herdr.Reachable(ctx) {
+		return Die("rename: herdr server unreachable (down, or older than this client) — every drone would read as dead; nothing renamed")
 	}
-	e.Herdr.AgentRename(ctx, pane, new)
-	if err := os.Rename(f.DroneDir(old), f.DroneDir(new)); err != nil {
-		return Die("rename: could not move %s to %s", f.DroneDir(old), f.DroneDir(new))
+	st := drone.State(ctx, e.Herdr, f, old)
+	if st != "dead" {
+		if meta.Get("adopted") != "True" {
+			return Die("rename: %s is running (%s) — its process keeps the name %s (HIVE_DRONE, its mailbox, its brief and report paths). Kill it first (its report stays), rename it, then bring it back: hive revive %s", old, st, old, new)
+		}
+		ws, pane, tab := meta.Get("workspace_id"), meta.Get("pane_id"), meta.Get("tab_id")
+		if err := e.Herdr.AgentRename(ctx, pane, new); err != nil {
+			return Die("rename: herdr refused the name '%s' for %s (taken by another live agent?) — nothing renamed", new, old)
+		}
+		// A drone in a tab renames its tab: the workspace is its coordinator's. A workspace's
+		// label follows the drone only while the workspace is still its own alone.
+		if tab != "" {
+			e.Herdr.TabRename(ctx, tab, new)
+		} else if ws != "" && drone.WorkspaceExclusive(ctx, e.Herdr, m, ws) {
+			e.Herdr.WorkspaceRename(ctx, ws, new)
+		}
+	}
+	src, dst := f.DroneDir(old), f.DroneDir(new)
+	if err := os.Rename(src, dst); err != nil {
+		return Die("rename: could not move %s to %s", src, dst)
 	}
 	meta.Set("name", new)
 	if err := drone.WriteMeta(f, new, meta); err != nil {
 		return Die("rename: could not write %s", drone.MetaPath(f, new))
 	}
+	if w := handOverMail(f, f, old, new); w != "" {
+		fmt.Fprintf(e.Err, "rename: warning — %s\n", w)
+	}
+	if !rewriteBrief(src, dst) {
+		fmt.Fprintf(e.Err, "rename: warning — %s still names the old paths\n", filepath.Join(dst, "brief.md"))
+	}
 	fmt.Fprintf(e.Out, "rename: %s -> %s\n", old, new)
 	e.emit(ctx, DroneEvent(hiveplugin.EventDroneRenamed, f, new, map[string]any{"old": old, "new": new}))
 	return nil
+}
+
+// handOverMail gives drone old of front sf's mailbox to drone new of front df and drops its
+// wake-up marker. A drone called coord (from before the name was reserved) has no mailbox of its
+// own: mail/coord and .wake-coord are the coordinator's, and they stay where they are.
+func handOverMail(sf, df paths.Front, old, new string) string {
+	if old == "coord" {
+		return ""
+	}
+	w := moveMailbox(sf.Mailbox(old), df.Mailbox(new))
+	os.Remove(sf.WakeMarker(old))
+	return w
+}
+
+// moveMailbox hands the letters of mailbox smail to dmail. A mailbox that exists at dmail already
+// (an inbox run, a letter sent there first) takes them; they are never nested under it where
+// nobody reads. It returns a warning when letters stayed behind, "" otherwise.
+func moveMailbox(smail, dmail string) string {
+	if !isDir(smail) {
+		return ""
+	}
+	if _, err := os.Lstat(dmail); err != nil {
+		if os.MkdirAll(filepath.Dir(dmail), 0o777) != nil || os.Rename(smail, dmail) != nil {
+			return "the mailbox stayed behind in " + smail
+		}
+		return ""
+	}
+	letters, _ := filepath.Glob(filepath.Join(smail, "*.json"))
+	okAll := true
+	for _, l := range letters {
+		if os.Rename(l, filepath.Join(dmail, filepath.Base(l))) != nil {
+			okAll = false
+		}
+	}
+	// rmdir, not a recursive remove: a letter still being written keeps the old mailbox.
+	if !okAll || os.Remove(smail) != nil {
+		return "letters stayed behind in " + smail
+	}
+	return ""
+}
+
+// rewriteBrief points the brief in dst at its new directory: the brief tells the drone where its
+// report goes, and hive wrote that path. False when the brief could not be rewritten.
+func rewriteBrief(src, dst string) bool {
+	bp := filepath.Join(dst, "brief.md")
+	if !fileExists(bp) {
+		return true
+	}
+	data, err := os.ReadFile(bp)
+	if err == nil {
+		err = writeAtomic(bp, []byte(strings.ReplaceAll(string(data), src+"/", dst+"/")))
+	}
+	return err == nil
 }
 
 // Unblock answers the dialog a drone is stuck on: resume (the preselected summary), trust (down
@@ -255,6 +341,9 @@ func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 	account = normal(account)
 	if !drone.ValidName(name) {
 		return Die("name '%s' rejected: herdr requires [a-z][a-z0-9_-]{0,31}", name)
+	}
+	if drone.Reserved(name) {
+		return Die("name '%s' rejected: coord, all and lock are the swarm's own addresses", name)
 	}
 	if fileExists(drone.MetaPath(f, name)) {
 		return Die("drone %s already exists — pick another name", name)
@@ -479,7 +568,7 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		return err
 	}
 	from, ok := m.DroneFront(name)
-	if !ok {
+	if !drone.ValidName(name) || !ok {
 		return Die("move: unknown drone: %s", name)
 	}
 	fromL, toL := paths.Label(from), paths.Label(to)
@@ -549,38 +638,12 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		}
 		return Die("move: could not move %s to %s%s", srcDir, dstDir, closed)
 	}
-	// A mailbox the new front has already (an inbox run, a letter sent there first) takes the
-	// letters; they are never nested under it where nobody reads.
-	smail, dmail := sf.Mailbox(name), df.Mailbox(name)
-	if isDir(smail) {
-		if _, err := os.Lstat(dmail); err == nil {
-			letters, _ := filepath.Glob(filepath.Join(smail, "*.json"))
-			okAll := true
-			for _, l := range letters {
-				if os.Rename(l, filepath.Join(dmail, filepath.Base(l))) != nil {
-					okAll = false
-				}
-			}
-			// rmdir, not a recursive remove: a letter still being written keeps the old mailbox.
-			if !okAll || os.Remove(smail) != nil {
-				fmt.Fprintf(e.Err, "move: warning — letters stayed behind in %s\n", smail)
-			}
-		} else if os.Rename(smail, dmail) != nil {
-			fmt.Fprintf(e.Err, "move: warning — the mailbox stayed behind in %s\n", smail)
-		}
+	if w := handOverMail(sf, df, name, name); w != "" {
+		fmt.Fprintf(e.Err, "move: warning — %s\n", w)
 	}
-	os.Remove(sf.WakeMarker(name))
 	drone.ClearVerdicts(df, name, false)
-	// The brief tells the drone where its report goes; hive wrote that path, so hive moves it.
-	bp := filepath.Join(dstDir, "brief.md")
-	if fileExists(bp) {
-		data, err := os.ReadFile(bp)
-		if err == nil {
-			err = writeAtomic(bp, []byte(strings.ReplaceAll(string(data), srcDir+"/", dstDir+"/")))
-		}
-		if err != nil {
-			fmt.Fprintf(e.Err, "move: warning — %s still names the old paths\n", bp)
-		}
+	if !rewriteBrief(srcDir, dstDir) {
+		fmt.Fprintf(e.Err, "move: warning — %s still names the old paths\n", filepath.Join(dstDir, "brief.md"))
 	}
 	fmt.Fprintf(e.Out, "move: %s  front %s -> %s\n", name, fromL, toL)
 	// The plugins hear of it once its files are in the new front, whether or not it starts there.

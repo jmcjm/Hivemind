@@ -22,6 +22,11 @@ var NameRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
 // ValidName reports whether name may name a drone.
 func ValidName(name string) bool { return NameRE.MatchString(name) }
 
+// Reserved reports whether name, valid as it is, may not name a new drone: coord is the
+// coordinator's mailbox, all the broadcast address, and lock would make the drone's wake-up marker
+// the senders' shared flock (.wake-lock). A drone that already has such a name keeps working.
+func Reserved(name string) bool { return name == "coord" || name == "all" || name == "lock" }
+
 // Tmp is the drone's temp directory, outside its front: spawn creates it and records it in
 // meta.json, so it belongs to the drone, not to its name (rename and move carry it along). ok is
 // false for a name hive would not spawn, and for a recorded path that is not exactly one directory
@@ -65,7 +70,9 @@ func Remove(m paths.Machine, f paths.Front, name string) {
 	}
 	m.RemoveAll(f.Drones, name)
 	m.RemoveAll(f.Mail, name)
-	os.Remove(f.WakeMarker(name))
+	if name != "coord" { // .wake-coord is the coordinator's
+		os.Remove(f.WakeMarker(name))
+	}
 }
 
 // Archive packs the drones' directories and mailboxes into F/archive/<label>-YYYYmmdd-HHMMSS.tar.gz

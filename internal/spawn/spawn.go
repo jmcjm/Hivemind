@@ -173,6 +173,9 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	if oldErr != nil {
 		old = nil
 	}
+	if drone.Reserved(name) && !fileExists(drone.MetaPath(f, name)) {
+		return Die("name '%s' rejected: coord, all and lock are the swarm's own addresses", name)
+	}
 	var eng engine.Engine
 	var err error
 	if o.Resume && old != nil {
