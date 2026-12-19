@@ -10,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/config"
@@ -143,13 +142,47 @@ func (e *Engine) Timeout() int { return e.Config.Secs("HIVE_USAGE_TIMEOUT", 45) 
 // each, a codex account over codex's app-server. Serialised by a lock: two spawns that both find
 // the cache stale measure once. The wait for the lock covers a whole measurement: both steps and
 // the rest.
-func (e *Engine) Refresh(all bool) error { return e.refresh(all, "") }
+func (e *Engine) Refresh(all bool) error { return e.refresh(all, "", nil) }
 
 // RefreshFor is Refresh for the accounts of one engine.
-func (e *Engine) RefreshFor(all bool, eng string) error { return e.refresh(all, eng) }
+func (e *Engine) RefreshFor(all bool, eng string) error { return e.refresh(all, eng, nil) }
 
-// refresh is Refresh for the accounts of one engine ("" for every engine).
-func (e *Engine) refresh(all bool, eng string) error {
+// RefreshAccounts measures the named accounts now, whatever the age of their measurement: the
+// on-demand measurement of one account. It needs no accounts.conf, and also measures an account the
+// file lists disabled or does not list (as a Claude Code account): its numbers are stored under its
+// name, where no pick reads them, since a pick ranks only the enabled accounts the file lists.
+func (e *Engine) RefreshAccounts(names []string) error { return e.refresh(true, "", names) }
+
+// ValidName reports whether name can be an account: "default" or [a-z0-9][a-z0-9_-]{0,31}.
+func ValidName(name string) bool { return nameRE.MatchString(name) }
+
+// named is the config a measurement of the named accounts runs on: each name as accounts.conf
+// lists it, enabled for the measurement, or as a Claude Code account when the file does not list
+// it. A missing accounts.conf is an empty one; a broken one is refused.
+func (e *Engine) named(only []string) (*Conf, error) {
+	c, err := LoadConf(e.Conf, e.Example)
+	var ae *Error
+	switch {
+	case errors.As(err, &ae) && ae.Code == 2:
+		c = &Conf{MaxAge: 10}
+	case err != nil:
+		return nil, e.report(err)
+	}
+	out := &Conf{MaxAge: c.MaxAge}
+	for _, n := range only {
+		a, ok := c.Find(n)
+		if !ok {
+			a = Account{Name: n, Engine: EngineClaude}
+		}
+		a.Disabled = false
+		out.Accounts = append(out.Accounts, a)
+	}
+	return out, nil
+}
+
+// refresh is Refresh for the accounts of one engine ("" for every engine), or of the named
+// accounts only (only not nil).
+func (e *Engine) refresh(all bool, eng string, only []string) error {
 	timeout := e.Timeout()
 	patience := 2*timeout + 60
 	unlock, err := lock.Flock(e.Lock, time.Duration(patience)*time.Second)
@@ -159,7 +192,12 @@ func (e *Engine) refresh(all bool, eng string) error {
 	}
 	defer unlock()
 	// Decided under the lock: a measurement another process has just stored makes this one a no-op.
-	c, err := e.Check()
+	var c *Conf
+	if only != nil {
+		c, err = e.named(only)
+	} else {
+		c, err = e.Check()
+	}
 	if err != nil {
 		return err
 	}
@@ -203,7 +241,7 @@ func (e *Engine) refresh(all bool, eng string) error {
 
 // measureClaude measures a Claude Code account with /usage and parses the panel.
 func (e *Engine) measureClaude(name string, timeout int) outcome {
-	r := e.Measure(name, timeout, "")
+	r := e.Measure(name, timeout)
 	if r.Code == 0 {
 		fresh, why := ParsePanel(pyDecode([]byte(r.Panel)), e.now())
 		if why != "" {
@@ -278,17 +316,11 @@ func (e *Engine) UsageHome() (string, error) {
 	return d, nil
 }
 
-// Precheck is what must hold before a measurement: tmux, the directory when one is given, the
-// account. code is 3 when the account cannot run Claude Code at all, 1 otherwise; msg is the line
-// for stderr.
-func (e *Engine) Precheck(account, cwd string) (code int, msg string) {
+// precheck is what must hold before a measurement: tmux and the account. code is 3 when the
+// account cannot run Claude Code at all, 1 otherwise; msg is the line for stderr.
+func (e *Engine) precheck(account string) (code int, msg string) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		return 1, "hive: usage: tmux not found"
-	}
-	if cwd != "" {
-		if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() || syscall.Access(cwd, 1) != nil {
-			return 1, "hive: usage: no such directory: " + cwd
-		}
 	}
 	if _, err := AccountDir(e.Home, account); err != nil {
 		return 3, "hive: " + err.Error()
@@ -301,28 +333,21 @@ func (e *Engine) Precheck(account, cwd string) (code int, msg string) {
 	return 0, ""
 }
 
-// Measure captures the /usage panel of one account. With cwd "" it runs in hive's own
-// measurement directory, pre-trusted for the account; a cwd given instead has to be trusted by
-// the account already: the trust dialog is not answered on purpose.
-func (e *Engine) Measure(account string, timeout int, cwd string) usage.Result {
-	own := cwd == ""
-	if own {
-		d, err := e.UsageHome()
-		if err != nil {
-			return usage.Result{Code: 1, Errs: []string{err.Error()}}
-		}
-		cwd = d
+// Measure captures the /usage panel of one account, in hive's own measurement directory,
+// pre-trusted for the account.
+func (e *Engine) Measure(account string, timeout int) usage.Result {
+	cwd, err := e.UsageHome()
+	if err != nil {
+		return usage.Result{Code: 1, Errs: []string{err.Error()}}
 	}
-	if code, msg := e.Precheck(account, cwd); code != 0 {
+	if code, msg := e.precheck(account); code != 0 {
 		return usage.Result{Code: code, Errs: []string{msg}}
 	}
 	if abs, err := filepath.Abs(cwd); err == nil {
 		cwd = abs // the trust key in .claude.json is the absolute path
 	}
 	dir, _ := AccountDir(e.Home, account)
-	if own {
-		EnsureTrusted(e.Home, dir, cwd)
-	}
+	EnsureTrusted(e.Home, dir, cwd)
 	return usage.Capture(e.Sessions, usage.Target{Label: Label(normal(account)), ConfigDir: dir}, timeout, cwd, e.Capture)
 }
 
@@ -371,7 +396,7 @@ func (e *Engine) PickFor(eng, sid, own string) (name, reason string, err error) 
 	if _, err := e.Check(); err != nil { // a broken accounts.conf is reported once, before anything is measured
 		return "", "", toReported(err)
 	}
-	if err := e.refresh(false, eng); err != nil {
+	if err := e.refresh(false, eng, nil); err != nil {
 		e.say("hive: accounts: picking on the measurements already stored")
 	}
 	all, err := e.Check()

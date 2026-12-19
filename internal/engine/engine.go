@@ -128,6 +128,15 @@ type Limits struct {
 	// Reached: the engine says a limit is reached, whatever the percentages say.
 	Reached bool
 	Plan    string
+	// Models are the limits the engine keeps for single models beside the account-wide ones, in a
+	// fixed order (codex: sorted by limit id). Information only: nothing picks an account on them.
+	Models []ModelLimit
+}
+
+// ModelLimit is the rate-limit windows the engine reports for one model, under the name it gives.
+type ModelLimit struct {
+	Name    string
+	Windows []LimitWindow
 }
 
 // LimitWindow is one rate-limit window.

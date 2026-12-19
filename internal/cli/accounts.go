@@ -3,8 +3,10 @@ package cli
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -15,7 +17,6 @@ import (
 	"github.com/spf13/pflag"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
-	"github.com/jmcjm/Hivemind/internal/usage"
 )
 
 // SkillDir is the directory the running hive binary lives in, through symlinks: the shipped data
@@ -78,10 +79,13 @@ func badArgs(c *cobra.Command, prefix string) {
 func accountsCmd(app *App) *cobra.Command {
 	var refresh, pick bool
 	c := &cobra.Command{
-		Use:   "accounts",
+		Use:   "accounts [--refresh [account...]] [--pick]",
 		Short: "accounts table and the one a spawn takes",
-		RunE: func(cmd *cobra.Command, _ []string) error {
+		RunE: func(cmd *cobra.Command, names []string) error {
 			e := app.Accounts()
+			if len(names) > 0 {
+				return refreshNamed(app, e, cmd, names)
+			}
 			conf, err := e.Check()
 			if err != nil {
 				return engineExit(err, 1)
@@ -114,91 +118,104 @@ func accountsCmd(app *App) *cobra.Command {
 					return engineExit(err, 1)
 				}
 			}
-			_, noColor := os.LookupEnv("NO_COLOR")
-			noColor = noColor && os.Getenv("NO_COLOR") != ""
-			accounts.Table(out, conf, e.LoadCache(), accounts.TableOptions{
-				Color:  out == os.Stdout && isTerminal(os.Stdout) && !noColor,
-				Pinned: app.Config.String("HIVE_ACCOUNT", ""),
-				Home:   app.Config.Home,
-				Now:    time.Now().Unix(),
-			})
+			printTable(app, out, conf, e.LoadCache())
 			return nil
 		},
-		ValidArgsFunction: cobra.NoFileCompletions,
+		ValidArgsFunction: func(cmd *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+			if !refresh {
+				return nil, noFiles
+			}
+			return accountCandidates(app, cmd)
+		},
 	}
-	c.Flags().BoolVar(&refresh, "refresh", false, "measure every enabled account now")
+	c.Flags().BoolVar(&refresh, "refresh", false, "measure every enabled account now, or only the accounts named after it")
 	c.Flags().BoolVar(&pick, "pick", false, "the account a spawn would take, and why")
 	badArgs(c, "accounts")
+	// Account names are taken after --refresh only; anything else is refused as before.
+	c.Args = func(_ *cobra.Command, args []string) error {
+		switch {
+		case len(args) > 0 && !refresh:
+			return &ExitError{Code: 2, Msg: "accounts: unknown argument " + args[0]}
+		case len(args) > 0 && pick:
+			return &ExitError{Code: 2, Msg: "accounts: unknown argument " + args[0] + " (account names go with --refresh, not with --pick)"}
+		}
+		return nil
+	}
 	return c
 }
 
-func usageCmd(app *App) *cobra.Command {
-	var account, timeoutArg, cwd string
+// removedUsageCmd answers `hive usage`, folded into `hive accounts`: exit 1 as any unknown
+// command, with the line that says where its job went. Hidden: neither help nor completion offers it.
+func removedUsageCmd() *cobra.Command {
 	c := &cobra.Command{
-		Use:   "usage",
-		Short: "measure the account limits",
-		RunE: func(cmd *cobra.Command, _ []string) error {
-			e := app.Accounts()
-			timeout := e.Timeout()
-			if !cmd.Flags().Changed("account") {
-				account = app.Config.String("HIVE_ACCOUNT", "")
-			}
-			if cmd.Flags().Changed("cwd") && cwd == "" {
-				return &ExitError{Code: 1, Msg: "--cwd needs a path"}
-			}
-			if cmd.Flags().Changed("timeout") {
-				if timeoutArg == "" {
-					return &ExitError{Code: 1, Msg: "--timeout needs seconds"}
-				}
-				n, err := strconv.Atoi(timeoutArg)
-				if err != nil || strings.TrimLeft(timeoutArg, "0123456789") != "" {
-					return &ExitError{Code: 2, Msg: "usage: --timeout takes whole seconds, not '" + timeoutArg + "'"}
-				}
-				timeout = n
-			}
-			// A codex account listed in accounts.conf reports its limits itself.
-			if conf, err := accounts.LoadConf(e.Conf, ""); err == nil {
-				if a, ok := conf.Find(accounts.Label(normalAccount(account))); ok && a.Engine == accounts.EngineCodex {
-					fmt.Fprintf(cmd.OutOrStdout(), "account: %s (codex)\n", a.Name)
-					text, code, why := e.CodexUsage(a, timeout)
-					if code != 0 {
-						fmt.Fprintln(os.Stderr, "hive: usage: "+why)
-						return &ExitError{Code: 1}
-					}
-					fmt.Fprint(cmd.OutOrStdout(), text)
-					return nil
-				}
-			}
-			if code, msg := e.Precheck(account, cwd); code != 0 {
-				fmt.Fprintln(os.Stderr, msg)
-				return &ExitError{Code: 1}
-			}
-			fmt.Fprintf(cmd.OutOrStdout(), "account: %s\n", accounts.Label(normalAccount(account)))
-			stop := e.Sessions.OnSignal(nil)
-			defer stop()
-			res := e.Measure(account, timeout, cwd)
-			for _, l := range res.Errs {
-				fmt.Fprintln(os.Stderr, l)
-			}
-			if res.Code != 0 {
-				return &ExitError{Code: 1}
-			}
-			// Print the panel compactly: the section label, its percentage and its reset time.
-			fmt.Fprint(cmd.OutOrStdout(), usage.Compact(res.Panel))
-			return nil
+		Use:                "usage",
+		Hidden:             true,
+		DisableFlagParsing: true,
+		RunE: func(*cobra.Command, []string) error {
+			return &ExitError{Code: 1, Msg: `unknown command "usage": it is part of hive accounts now — the table shows every account's limits, hive accounts --refresh <account> measures one`}
 		},
-		ValidArgsFunction: cobra.NoFileCompletions,
 	}
-	c.Flags().StringVar(&account, "account", "", "the account to measure (default: HIVE_ACCOUNT, else the default account)")
-	c.Flags().StringVar(&timeoutArg, "timeout", "", "seconds for each step (default HIVE_USAGE_TIMEOUT, 45)")
-	c.Flags().StringVar(&cwd, "cwd", "", "measure in this directory, which the account already trusts")
-	_ = c.RegisterFlagCompletionFunc("account", func(cmd *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
-		return accountCandidates(app, cmd)
-	})
-	_ = c.RegisterFlagCompletionFunc("timeout", cobra.NoFileCompletions)
-	_ = c.MarkFlagDirname("cwd")
-	badArgs(c, "usage")
+	markSkipSetup(c)
 	return c
+}
+
+// normalAccount maps "default" to "", the default account's name in accounts.conf.
+// printTable writes the accounts table to out.
+func printTable(app *App, out io.Writer, conf *accounts.Conf, cache *accounts.Cache) {
+	_, noColor := os.LookupEnv("NO_COLOR")
+	noColor = noColor && os.Getenv("NO_COLOR") != ""
+	accounts.Table(out, conf, cache, accounts.TableOptions{
+		Color:  out == os.Stdout && isTerminal(os.Stdout) && !noColor,
+		Pinned: app.Config.String("HIVE_ACCOUNT", ""),
+		Home:   app.Config.Home,
+		Now:    time.Now().Unix(),
+	})
+}
+
+// refreshNamed is `hive accounts --refresh <account>...`: the named accounts measured now, the
+// table when accounts.conf exists, and a line for each named account the table does not show
+// (not in accounts.conf, or disabled there): what `hive usage --account` used to answer. Such an
+// account is measured without accounts.conf, and its numbers never make it pickable.
+func refreshNamed(app *App, e *accounts.Engine, cmd *cobra.Command, names []string) error {
+	only := make([]string, 0, len(names))
+	for _, n := range names {
+		if !accounts.ValidName(n) {
+			return &ExitError{Code: 1, Msg: "accounts: '" + n + "' is not an account name: [a-z0-9][a-z0-9_-]{0,31}"}
+		}
+		if n = accounts.Label(normalAccount(n)); !slices.Contains(only, n) {
+			only = append(only, n)
+		}
+	}
+	stop := e.Sessions.OnSignal(nil)
+	defer stop()
+	if err := e.RefreshAccounts(only); err != nil {
+		return engineExit(err, 1)
+	}
+	out := cmd.OutOrStdout()
+	conf := &accounts.Conf{}
+	if e.Exists() {
+		c, err := e.Check()
+		if err != nil {
+			return engineExit(err, 1)
+		}
+		conf = c
+	}
+	cache := e.LoadCache()
+	if len(conf.Accounts) > 0 {
+		printTable(app, out, conf, cache)
+	}
+	now := time.Now().Unix()
+	for _, n := range only {
+		where := " (not in accounts.conf)"
+		if a, ok := conf.Find(n); ok {
+			if !a.Disabled {
+				continue
+			}
+			where = " (disabled in accounts.conf)"
+		}
+		fmt.Fprintf(out, "%s%s: %s\n", n, where, accounts.Describe(cache.Get(n), now))
+	}
+	return nil
 }
 
 func normalAccount(a string) string {

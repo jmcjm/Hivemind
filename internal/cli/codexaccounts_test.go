@@ -89,7 +89,13 @@ func TestCodexAccountsMeasured(t *testing.T) {
 	home := os.Getenv("HOME")
 	t.Setenv("HIVE_USAGE_TIMEOUT", "3")
 	reset := time.Now().Add(72 * time.Hour).Unix()
-	codexHome(t, filepath.Join(home, "homes/cx"), "owner@example.com", rateLimits(22, reset, -1, ""), "")
+	// cx also has a model with limits of its own, as the app-server reports it: a bucket beside the
+	// account-wide "codex" one, with a weekly window and a shorter one.
+	cxLimits := strings.TrimSuffix(rateLimits(22, reset, -1, ""), "}") + fmt.Sprintf(`,"rateLimitsByLimitId":{`+
+		`"codex":{"limitId":"codex","primary":{"usedPercent":22,"windowDurationMins":10080,"resetsAt":%d}},`+
+		`"codex_spark":{"limitId":"codex_spark","limitName":"GPT-Spark","primary":{"usedPercent":5,"windowDurationMins":300,"resetsAt":%d},`+
+		`"secondary":{"usedPercent":64,"windowDurationMins":10080,"resetsAt":%d}}}}`, reset, reset-3600, reset+86400)
+	codexHome(t, filepath.Join(home, "homes/cx"), "owner@example.com", cxLimits, "")
 	codexHome(t, filepath.Join(home, ".codex-cy"), "", "", "")                                         // logged out
 	codexHome(t, filepath.Join(home, ".codex-cz"), "z@example.com", "", "hang")                        // never answers
 	codexHome(t, filepath.Join(home, ".codex-cv"), "v@example.com", rateLimits(95, reset, 40, ""), "") // over 90%
@@ -130,9 +136,17 @@ account ce engine=codex prio=6
 		t.Errorf("ce: the stderr line goes into the cache tidied: %+v", e)
 	}
 
+	// The model's weekly limit is a column of its own, named as codex names it, with its reset
+	// because it is not the week's; it changes nothing in the status.
+	if h := regexp.MustCompile(`(?m)^ACCOUNT .* WEEK RESET +WEEK \(GPT-Spark\) +STATUS$`); !h.MatchString(out) {
+		t.Errorf("no per-model column in the header:\n%s", out)
+	}
 	row := tableRow(out, "cx")
-	if !regexp.MustCompile(`^cx +codex +2 +week 80% +owner@example\.com +- +- +22% +\S.* available <- SELECTED$`).MatchString(row) {
+	if !regexp.MustCompile(`^cx +codex +2 +week 80% +owner@example\.com +- +- +22% +\S.* 64%, resets \S+ \d\d \d\d:\d\d +available <- SELECTED$`).MatchString(row) {
 		t.Errorf("cx row: %q\n%s", row, out)
+	}
+	if r := tableRow(out, "cv"); !regexp.MustCompile(` 95% .* - +over threshold: week$`).MatchString(r) {
+		t.Errorf("cv has no per-model limit: %q", r)
 	}
 	for name, want := range map[string]string{
 		"cy": "UNAVAILABLE: codex is not logged in", "cz": "no data — measurement failed: codex app-server gave no answer in time",
@@ -146,8 +160,43 @@ account ce engine=codex prio=6
 		t.Errorf("the only Claude Code account is disabled: %s", out)
 	}
 
-	code, out, errs = run(t, "usage", "--account", "cx")
-	if code != 0 || !strings.Contains(out, "account: cx (codex)\nCurrent week: 22% used, resets ") {
-		t.Errorf("usage --account cx: exit %d\n%s%s", code, out, errs)
+	// One account on demand: only it is measured, the others keep their entries.
+	os.WriteFile(filepath.Join(home, ".codex-cv", "rate-limits.json"), []byte(rateLimits(30, reset, -1, "")), 0o600)
+	os.WriteFile(filepath.Join(home, "homes/cx", "rate-limits.json"), []byte(rateLimits(99, reset, -1, "")), 0o600)
+	code, out, errs = run(t, "accounts", "--refresh", "cv")
+	if code != 0 {
+		t.Fatalf("accounts --refresh cv: exit %d\n%s%s", code, out, errs)
+	}
+	c = readUsageCache(t, d)
+	if e := c["cv"]; e.WeekPct == nil || *e.WeekPct != 30 {
+		t.Errorf("cv measured again: %+v", e)
+	}
+	if e := c["cx"]; e.WeekPct == nil || *e.WeekPct != 22 {
+		t.Errorf("cx not measured again: %+v", e)
+	}
+	// A disabled account is measured on demand too, shown on a line of its own and never picked.
+	codexHome(t, filepath.Join(home, ".codex-cd"), "d@example.com", rateLimits(7, reset, -1, ""), "")
+	conf, _ := os.ReadFile(filepath.Join(d, "accounts.conf"))
+	os.WriteFile(filepath.Join(d, "accounts.conf"), append(conf, "account cd engine=codex prio=0 disabled\n"...), 0o644)
+	code, out, errs = run(t, "accounts", "--refresh", "cd")
+	if code != 0 || !regexp.MustCompile(`(?m)^cd \(disabled in accounts\.conf\): week 7%, resets \S+ \d\d \d\d:\d\d$`).MatchString(out) {
+		t.Errorf("accounts --refresh cd (disabled): exit %d\n%s%s", code, out, errs)
+	}
+	if r := tableRow(out, "cd"); !strings.Contains(r, "disabled") || strings.Contains(r, "7%") {
+		t.Errorf("cd row stays disabled: %q", r)
+	}
+	if code, _, errs := run(t, "accounts", "--refresh", "../x"); code != 1 || !strings.Contains(errs, "is not an account name") {
+		t.Errorf("a name that cannot be an account: exit %d, %s", code, errs)
+	}
+	if code, _, errs := run(t, "accounts", "cv"); code != 2 || !strings.Contains(errs, "accounts: unknown argument cv") {
+		t.Errorf("a name without --refresh: exit %d, %s", code, errs)
+	}
+}
+
+func TestUsageIsGone(t *testing.T) {
+	swarm(t)
+	code, out, errs := run(t, "usage", "--account", "cx")
+	if code != 1 || out != "" || strings.Count(errs, "\n") != 1 || !strings.Contains(errs, "hive accounts --refresh <account>") {
+		t.Errorf("usage: exit %d\n%s%s", code, out, errs)
 	}
 }
