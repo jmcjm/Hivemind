@@ -201,8 +201,11 @@ func (w *Watcher) listen(ctx context.Context, o Options, box string) error {
 			if o.Once {
 				return nil // a line from a retired listener would wake the session for nothing
 			}
-			// No owner at all: RegisterCoord gave this front's pane to another front.
-			if owner == "" {
+			// No owner at all: the coordinator moved to another machine (hive coord --remote), or
+			// RegisterCoord gave this front's pane to another front.
+			if remote := mail.CoordRemote(f); owner == "" && remote != "" {
+				fmt.Fprintf(w.Out, "HIVE-WATCH: the coordinator of front %s moved to %s — stopping\n", f.Label(), remote)
+			} else if owner == "" {
 				fmt.Fprintf(w.Out, "HIVE-WATCH: the pane of front %s now coordinates another front — stopping\n", f.Label())
 			} else {
 				fmt.Fprintln(w.Out, "HIVE-WATCH: taken over by another watcher — stopping")
