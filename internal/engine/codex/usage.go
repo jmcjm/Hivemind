@@ -12,9 +12,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/jmcjm/Hivemind/internal/engine"
 )
@@ -122,7 +124,7 @@ func (Engine) Usage(ctx context.Context, dir string) (engine.Limits, error) {
 		if ctx.Err() != nil {
 			return engine.Limits{}, errors.New("codex app-server gave no answer in time")
 		}
-		why := strings.TrimSpace(lastLine(stderr.String()))
+		why := tidy(lastLine(stderr.String()))
 		if why == "" {
 			why = "it exited without answering"
 		}
@@ -197,6 +199,30 @@ func (Engine) Email(dir string) string {
 	}
 	return claims.Email
 }
+
+// tidy makes a line of the app-server's stderr fit the usage cache and the accounts table, where
+// it ends up: terminal escapes and other control characters go, runs of blanks shrink to one, and
+// it is cut to reasonMax characters.
+func tidy(s string) string {
+	s = ansiEscape.ReplaceAllString(s, "")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || !unicode.IsPrint(r) && r != ' ' {
+			return ' '
+		}
+		return r
+	}, s)
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > reasonMax {
+		s = string(r[:reasonMax-1]) + "…"
+	}
+	return s
+}
+
+// reasonMax is the longest stderr line tidy keeps.
+const reasonMax = 200
+
+// ansiEscape matches the terminal's CSI and OSC sequences.
+var ansiEscape = regexp.MustCompile(`\x1b(\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)?)`)
 
 func lastLine(s string) string {
 	s = strings.TrimRight(s, "\n")
