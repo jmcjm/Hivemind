@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
@@ -109,8 +111,14 @@ func (m *Meta) Python() []byte { return pyjson.Python(m.v, 1, true) }
 
 // SetMeta is the bash meta_set: it merges string members into the meta.json at path and
 // rewrites it atomically (a temporary meta.json.XXXXXX next to it, the file's mode kept,
-// renamed over it), in jq's layout. The file must exist.
+// renamed over it), in jq's layout. The file must exist. The read and the rewrite hold the
+// drone's meta lock (lockMeta), so a hook and a command updating different keys at once both land.
 func SetMeta(path string, kv ...string) error {
+	unlock, err := lockMeta(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	fi, err := os.Stat(path)
 	if err != nil {
 		return err
@@ -121,6 +129,16 @@ func SetMeta(path string, kv ...string) error {
 	}
 	m.Set(kv...)
 	return tmpfile.Write(path, filepath.Base(path)+".", m.JQ(), fi.Mode().Perm())
+}
+
+// MetaLock is the lock file next to a meta.json that every read-modify-write of it holds.
+const MetaLock = ".meta-lock"
+
+// lockMeta takes the meta lock of the meta.json at path: a SessionStart hook recording the session
+// id and a task setting ctx_limit each read the same file, and without it the later writer threw
+// the other's key away (a lost session id makes revive start afresh).
+func lockMeta(path string) (func(), error) {
+	return lock.Flock(filepath.Join(filepath.Dir(path), MetaLock), 10*time.Second)
 }
 
 // CopyKey sets member key to the value it has in from, whatever its type; nothing when from has

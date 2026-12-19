@@ -13,6 +13,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/archive"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
 
 // NameRE is what a drone may be called: herdr's agent names, [a-z][a-z0-9_-]{0,31}. The drone's
@@ -246,9 +247,21 @@ func Close(ctx context.Context, h herdr.Client, m paths.Machine, f paths.Front, 
 	return ""
 }
 
-// WriteMeta writes a new meta.json the way the bash spawn, adopt and rename wrote it.
+// WriteMeta writes a new meta.json the way the bash spawn, adopt and rename wrote it: under the
+// meta lock, through a temporary file renamed over it, so a reader never sees half of it and a
+// concurrent SetMeta is not lost in the middle.
 func WriteMeta(f paths.Front, name string, m *Meta) error {
-	return os.WriteFile(MetaPath(f, name), m.Python(), 0o666)
+	p := MetaPath(f, name)
+	unlock, err := lockMeta(p)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	mode := os.FileMode(0o644)
+	if fi, err := os.Stat(p); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	return tmpfile.Write(p, filepath.Base(p)+".", m.Python(), mode)
 }
 
 // ClearVerdicts removes the sweep's markers (.sweep-*) and, with killed, the .killed marker: a
