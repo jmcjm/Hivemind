@@ -60,6 +60,10 @@ type Client struct {
 	Tries    int
 	// Stop, when set and true, ends the work: no attempt starts after it (the one under way ends).
 	Stop func() bool
+	// DryRun, when set, gets every call but a GET in place of ClickUp: the call is never sent and
+	// succeeds with an empty body. Set it with EnableDryRun, so later reads see the writes.
+	DryRun func(method, path string, body []byte)
+	dry    *dryOverlay
 
 	auth    string
 	noToken bool // the token source failed once: no second attempt in the process
@@ -198,6 +202,13 @@ func (c *Client) call(method, path string, body any, guard func() bool) ([]byte,
 		}
 		data = b
 	}
+	if c.DryRun != nil && method != "GET" {
+		if c.dry != nil {
+			c.dry.note(method, path, data)
+		}
+		c.DryRun(method, path, data)
+		return nil, nil
+	}
 	code := ""
 	for attempt := 1; attempt <= c.Tries; attempt++ {
 		limit := c.Within(30)
@@ -215,6 +226,9 @@ func (c *Client) call(method, path string, body any, guard func() bool) ([]byte,
 		var wait int
 		switch {
 		case err == nil && status >= 200 && status < 300:
+			if c.dry != nil && method == "GET" {
+				out = c.dry.patch(c.Cfg, path, out)
+			}
 			return out, nil
 		case code == "429":
 			reset, _ := strconv.ParseInt(digits(hdr.Get("X-Ratelimit-Reset")), 10, 64)

@@ -124,6 +124,8 @@ Every task has one front, one area and at least one module.
                                       a dry run unless --yes, a person's task only listed
   hive ct todo <id> "<item>" [--checklist NAME]   an item on the task's checklist (created if missing)
   hive ct sync                       refresh the cache, create the taxonomy's missing tags
+  hive ct sync --dry-run             every write clickup-sync would make now (ClickUp requests,
+                                      letters, state file lines), printed; nothing is written
   hive ct ack <drone> --manual "<reason>"   a report clickup-sync could not apply, settled by hand
   hive ct decision new --name "<question>" [--task ID] [--desc FILE] [--front F]
                                       a decision the owner is asked for, on the decision list,
