@@ -92,8 +92,6 @@ func TestCommands(t *testing.T) {
 		{name: "no argument: help, exit 0", args: nil, code: 0, stdout: "Available Commands:"},
 		{name: "unknown command: exit 1", args: []string{"bogus"}, code: 1, stderr: "hive: unknown command \"bogus\" for \"hive\"\n"},
 		{name: "version", args: []string{"version"}, code: 0, stdout: "hive v9.9.9 abc\n"},
-		{name: "stub refuses", args: []string{"wait", "beta"}, code: 1, stderr: "hive: wait: not implemented in the Go build yet — use the bash hive\n"},
-		{name: "stub refuses unknown flags too", args: []string{"wait", "--bogus"}, code: 1, stderr: "hive: wait: not implemented in the Go build yet — use the bash hive\n"},
 		{name: "gate: a description with dashes is not a flag", env: map[string]string{"HIVE_DRONE": "kafka"}, args: []string{"gate", "enter", "--full suite, ~5 min", "--", "-x"}, code: 0, stdout: "gate: kafka ENTER --full suite, ~5 min -- -x\n"},
 		{name: "gate: --front before the command names its coordinator", args: []string{"--front", "web", "gate", "release", "-n"}, code: 0, stdout: "gate: web:coord RELEASE -n\n"},
 		{name: "gate: force-release reason with dashes", args: []string{"gate", "force-release", "kafka", "--gone", "-f"}, code: 0, stdout: "gate: coord CLOSED the window of drone kafka — --gone -f\n"},

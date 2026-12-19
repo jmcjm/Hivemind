@@ -43,8 +43,13 @@ var toolKeys = map[string]string{
 }
 
 // Prepare writes the swarm protocol to <drone dir>/protocol.md. It is rewritten on every spawn,
-// revive and move, so a moved drone's protocol names its new front.
-func (Engine) Prepare(_ context.Context, s engine.LaunchSpec) error {
+// revive and move, so a moved drone's protocol names its new front. It also stages herdr's
+// opencode TUI plugin unless the user installed the integration; a drone starts without it when
+// that fails, and Warnings says so.
+func (Engine) Prepare(ctx context.Context, s engine.LaunchSpec) error {
+	if !globalTUI(s.Home) {
+		stageTUI(ctx, s.HiveDir)
+	}
 	p := filepath.Join(s.DroneDir, ProtocolFile)
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, []byte(s.SystemPrompt+"\n"), 0o644); err != nil {
@@ -94,6 +99,9 @@ func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
 	}
 	if s.CoordPane != "" {
 		env["HIVE_COORD_PANE"] = s.CoordPane
+	}
+	if c := cliConfig(s); c != "" {
+		env["OPENCODE_CLI_CONFIG_CONTENT"] = c
 	}
 	if s.TmpDir != "" {
 		env["TMPDIR"] = s.TmpDir

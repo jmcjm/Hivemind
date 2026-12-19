@@ -24,6 +24,10 @@
 #                         Every input call (agent prompt, agent send-keys, pane send-keys, pane
 #                         send-text) then moves any <dir>/<pane>.next over <dir>/<pane>: the screen
 #                         after the keys landed
+#   'integration install opencode' writes a stand-in of herdr's opencode TUI plugin under
+#                         $HOME/.config/opencode, which must exist (as herdr requires);
+#                         FAKE_INTEGRATION_FAIL=1 makes it fail. '--version' prints
+#                         herdr ${FAKE_HERDR_VERSION:-0.9.5}
 #   FAKE_STATUS_AFTER_PROMPT=<s>  once an 'agent prompt' has been made, 'pane get' reports status <s>
 #                         (a drone that took the prompt and started its turn)
 # Every call is also written whole, one JSON array per call, to $FAKE_HERDR_LOG.jsonl (calllog.sh).
@@ -79,5 +83,11 @@ case "$1 ${2:-}" in
   "notification show") if [ "${FAKE_TOAST_SHOWN:-1}" = 0 ]; then
                          echo '{"result":{"type":"notification_show","shown":false,"reason":"disabled"}}'
                        else echo '{"result":{"type":"notification_show","shown":true,"reason":"shown"}}'; fi ;;
+  "integration install")
+                       [ "${FAKE_INTEGRATION_FAIL:-0}" = 1 ] && { echo "fake herdr: install failed" >&2; exit 1; }
+                       oc="$HOME/.config/opencode"
+                       [ -d "$oc" ] || { echo "opencode config directory not found at $oc. install opencode first" >&2; exit 1; }
+                       mkdir -p "$oc/herdr-opencode" && echo '// fake herdr tui plugin' > "$oc/herdr-opencode/tui.js" ;;
+  "--version ")        echo "herdr ${FAKE_HERDR_VERSION:-0.9.5}" ;;
   *)                   echo '{"result":{"type":"ok"}}' ;;
 esac

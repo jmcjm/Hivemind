@@ -321,6 +321,11 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	if err := eng.Prepare(ctx, spec); err != nil {
 		return Die("%s", err)
 	}
+	if w, ok := eng.(engine.Warner); ok {
+		for _, msg := range w.Warnings(spec) {
+			fmt.Fprintf(e.Err, "spawn: %s\n", msg)
+		}
+	}
 	launch, err := eng.Launch(spec)
 	if err != nil {
 		return Die("%s", err)

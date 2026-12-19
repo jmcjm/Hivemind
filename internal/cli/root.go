@@ -60,17 +60,14 @@ func NewRoot(app *App, extra ...*cobra.Command) *cobra.Command {
 	_ = root.RegisterFlagCompletionFunc("front", app.completeFronts)
 
 	root.AddCommand(versionCmd(app))
-	for _, s := range stubs {
-		root.AddCommand(app.stubCmd(s))
-	}
 	root.AddCommand(accountsCmd(app), usageCmd(app), usageParseCmd())
-	root.AddCommand(sendCmd(app), inboxCmd(app), statusCmd(app), reportCmd(app), peekCmd(app), muteCmd(app),
+	root.AddCommand(sendCmd(app), inboxCmd(app), statusCmd(app), waitCmd(app), reportCmd(app), peekCmd(app), muteCmd(app),
 		frontCmd(app), frontsCmd(app))
 	root.AddCommand(watchCmd(app), coordCmd(app), coordStartCmd(app))
 	root.AddCommand(internalCmds(app)...)
 	root.AddCommand(lifecycleCmds(app)...)
 	root.AddCommand(gateCmd(app), sweepCmd(app), cleanCmd(app), scheduleCmd(app))
-	root.AddCommand(hookCmd(app))
+	root.AddCommand(hookCmd(app), installCmd(app))
 	root.AddCommand(extra...)
 	return root
 }

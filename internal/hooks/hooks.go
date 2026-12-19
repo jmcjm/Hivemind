@@ -114,6 +114,23 @@ func Names() []string {
 	return out
 }
 
+// Canonical is the script name (without ".sh") of the hook a settings file or a shim names:
+// an alias becomes its full name, drone-turn and drone-decision become drone-ping. false for a
+// name that is no hook.
+func Canonical(name string) (string, bool) {
+	switch name {
+	case "drone-turn", "drone-decision":
+		return "drone-ping", true
+	}
+	if a, ok := aliases[name]; ok {
+		return a, true
+	}
+	if _, ok := hooks[name]; ok && name != clickupFollowUp {
+		return name, true
+	}
+	return "", false
+}
+
 func resolve(name string, args []string) (hook, []string, bool) {
 	switch name {
 	case "drone-turn":

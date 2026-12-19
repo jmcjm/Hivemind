@@ -115,15 +115,6 @@ func (Engine) ValidateMeta(m *drone.Meta) error {
 	return nil
 }
 
-// Dialog: opencode raises no trust, consent or resume dialog on a fresh HOME, a new session or a
-// resumed one, and under --auto no permission dialog either. The question tool is denied to
-// drones (see Launch), so nothing on its screen is a dialog hive answers.
-func (Engine) Dialog(string) engine.Dialog { return engine.Dialog{Kind: engine.None} }
-
-// PromptPending does not read opencode's input box yet: every screen counts as clean.
-// TODO(WP-O3): the ┃/╹ input-box reader over herdr's ANSI captures.
-func (Engine) PromptPending(string) string { return "" }
-
 // ParseEvent reads the payload the hive-drone plugin sends with each signal:
 // {"message":…, "session_id":…, "subagent":bool}. A subagent's event is not the drone's own.
 func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent, bool, error) {

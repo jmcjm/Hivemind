@@ -257,13 +257,22 @@ func (e *Env) Clear(ctx context.Context, name string) error {
 		return nil
 	}
 	fmt.Fprintf(e.Out, "clear: %s — removing from the prompt: \"%s\"\n", name, p)
-	e.Herdr.PaneSendKeys(ctx, pane, "ctrl+u")
-	e.sleep(time.Second)
-	if still := e.Pending(ctx, eng, pane); still != "" {
-		return Die("failed to clear the prompt (left over: \"%s\")", still)
+	keys, rounds := []string{"ctrl+u"}, 1
+	if c, ok := eng.(engine.Clearer); ok {
+		keys, rounds = c.ClearKeys(), 20
 	}
-	fmt.Fprintf(e.Out, "clear: %s — clean\n", name)
-	return nil
+	still := p
+	for range rounds {
+		for _, k := range keys {
+			e.Herdr.PaneSendKeys(ctx, pane, k)
+		}
+		e.sleep(time.Second)
+		if still = e.Pending(ctx, eng, pane); still == "" {
+			fmt.Fprintf(e.Out, "clear: %s — clean\n", name)
+			return nil
+		}
+	}
+	return Die("failed to clear the prompt (left over: \"%s\")", still)
 }
 
 // writeAtomic replaces path by data through a temporary file next to it.

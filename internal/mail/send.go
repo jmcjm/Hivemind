@@ -12,6 +12,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/alert"
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -216,7 +217,7 @@ func (p *Poster) Wake(ctx context.Context, f paths.Front, who string) {
 	case "dead", "blocked":
 		return
 	}
-	if drone.PromptPending(ctx, p.Herdr, pane) != "" {
+	if engine.PromptPending(ctx, p.Herdr, pane, m) != "" {
 		return // a human is typing; the mail can wait
 	}
 	if p.Herdr.AgentPrompt(ctx, pane, WakeText) != nil {
