@@ -142,7 +142,7 @@ func (c *Config) Int(key string, def int) int {
 	if v == "" {
 		return def
 	}
-	n, ok := digits(v)
+	n, ok := Digits(v)
 	if !ok {
 		fmt.Fprintf(c.Warn, "hive: %s='%s' is not a whole number — using %d\n", key, v, def)
 		return def
@@ -155,7 +155,7 @@ func (c *Config) whole(key string, def int, unit string) int {
 	if v == "" {
 		return def
 	}
-	n, ok := digits(v)
+	n, ok := Digits(v)
 	if !ok {
 		fmt.Fprintf(c.Warn, "hive: %s='%s' is not a whole number of %s — using %d\n", key, v, unit, def)
 		return def
@@ -163,10 +163,10 @@ func (c *Config) whole(key string, def int, unit string) int {
 	return n
 }
 
-// digits parses a string of ASCII digits as decimal (leading zeros are not octal). Signs, blanks
+// Digits parses a string of ASCII digits as decimal (leading zeros are not octal). Signs, blanks
 // and values that overflow are rejected; bash wrapped an overflow silently, here it gets the
 // warning and the default.
-func digits(v string) (int, bool) {
+func Digits(v string) (int, bool) {
 	for i := 0; i < len(v); i++ {
 		if v[i] < '0' || v[i] > '9' {
 			return 0, false
