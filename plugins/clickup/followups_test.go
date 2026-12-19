@@ -87,6 +87,32 @@ func (w *followWorld) reportReady(t *testing.T, drone, id string) string {
 	return dir
 }
 
+// A sync whose context ended (the turn's time, the job's timeout) fails every later call as
+// Unavailable: that is no ClickUp outage, so no letter goes out and no report is marked for retry.
+func TestSyncCutShortSendsNoLetter(t *testing.T) {
+	w := newFollowWorld(t)
+	w.task(t, "tq1", "backlog")
+	dir := w.reportReady(t, "d1", "tq1")
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	if err := w.p.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.letters) != 0 {
+		t.Errorf("letters: %v, want none", w.letters)
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.hive, "clickup", "sync.retry")); len(b) != 0 {
+		t.Errorf("sync.retry: %q, want empty", b)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".clickup-sync")); err == nil {
+		t.Errorf(".clickup-sync written by a sync that was cut short")
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.hive, "clickup", "sync.log")); !strings.Contains(string(b), "sync cut short") {
+		t.Errorf("sync.log does not say the sync was cut short: %q", b)
+	}
+}
+
 // A failed 'hive state' is never passed over in silence: with ClickUp up the gate warns that the
 // drones at work were not counted; with ClickUp down as well nothing current is left to count
 // collisions on, and the brief is refused.

@@ -41,6 +41,8 @@ type syncRun struct {
 	task, rstatus, comment, branch    string
 	prs                               []string
 	outcome                           string
+
+	cutLogged bool
 }
 
 // Sync applies the '## ClickUp' section of every drone report to its ClickUp task, so drones never
@@ -145,9 +147,29 @@ func (s *syncRun) run() {
 	}
 	s.replayStarts()
 	for _, report := range reportPaths(s.p.HiveDir) {
+		if s.cut() {
+			return
+		}
 		s.oneReport(report, first, since)
 	}
+	if s.cut() {
+		return
+	}
 	s.decisionInfo()
+}
+
+// cut reports whether the run's context ended (the turn's time, the job's timeout): every call
+// after that fails as Unavailable, which says nothing about ClickUp. The run stops without a letter
+// or a retry mark; the next run takes up where it stopped. Logged once.
+func (s *syncRun) cut() bool {
+	if s.ctx.Err() == nil {
+		return false
+	}
+	if !s.cutLogged {
+		s.cutLogged = true
+		s.log("sync cut short (%v) — the rest waits for the next run", context.Cause(s.ctx))
+	}
+	return true
 }
 
 // reportPaths are every drone's report.md: the default front's, then the other fronts'.
@@ -216,7 +238,9 @@ func (s *syncRun) replayStarts() {
 			rc = s.c.StartApply(path, nil, nil)
 		}
 		if rc == Unavailable {
-			s.log("ClickUp unavailable for the start writes of %s — will retry", or(what, path))
+			if !s.cut() {
+				s.log("ClickUp unavailable for the start writes of %s — will retry", or(what, path))
+			}
 			break
 		}
 		os.Remove(path)
@@ -277,6 +301,9 @@ func (s *syncRun) oneReport(report string, first bool, since int64) {
 		dropLine(s.retry, s.key)
 		s.log("refused %s/%s %s: %s", s.front, s.drone, or(s.task, "?"), strings.TrimPrefix(s.outcome, "✗ "))
 	case Unavailable:
+		if s.cut() { // not ClickUp: this run ran out of time; the report waits for the next one
+			return
+		}
 		s.outcome = "✗ ClickUp unavailable, retrying"
 		s.log("ClickUp unavailable for %s/%s — will retry", s.front, s.drone)
 		if !hasLine(s.retry, s.key) {
