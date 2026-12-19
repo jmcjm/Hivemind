@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
@@ -73,6 +74,9 @@ type Mail struct {
 	Kind    string // msg unless set
 	Subject string
 	Body    string
+	// Extra members of the letter after body, for a compiled-in plugin (peers: "peer",
+	// "receipt").
+	Extra []pyjson.Member
 }
 
 // Host is what the core offers a plugin.
@@ -86,6 +90,8 @@ type Host interface {
 	// Config reads the plugin's configuration file $HIVE_DIR/<section>/config (KEY = VALUE
 	// lines); a missing file is an empty map.
 	Config(section string) (map[string]string, error)
+	// Setting is a hive setting: the environment, else hive.conf, else def (${VAR:-def}).
+	Setting(key, def string) string
 	Paths() paths.Machine
 	Log() *slog.Logger
 }

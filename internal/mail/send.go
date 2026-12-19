@@ -16,6 +16,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/internal/shquote"
 )
 
@@ -25,6 +26,9 @@ type Message struct {
 	Kind    string // msg unless set
 	Subject string
 	Body    string
+	// Extra members of the letter after body (Letter.Extra). A letter forwarded to a remote
+	// coordinator over the legacy route leaves them behind.
+	Extra []pyjson.Member
 }
 
 // Poster delivers mail. Out gets the "send: …" lines, Err the failures.
@@ -134,7 +138,7 @@ func (p *Poster) Deliver(ctx context.Context, f paths.Front, to string, m Messag
 			return nil
 		}
 	}
-	if _, err := Put(f.Mailbox(to), Letter{From: m.From, To: to, Kind: m.Kind, Subject: m.Subject, Body: m.Body}); err != nil {
+	if _, err := Put(f.Mailbox(to), Letter{From: m.From, To: to, Kind: m.Kind, Subject: m.Subject, Body: m.Body, Extra: m.Extra}); err != nil {
 		fmt.Fprintf(p.Err, "send: could not write the letter to %s's mailbox\n", to)
 		return err
 	}
@@ -155,9 +159,26 @@ func RemoteCommand(front string, m Message, host string) string {
 	return b.String()
 }
 
+// PeerRoute carries a letter for a coordinator registered as peer:<name> (hive coord --remote
+// peer:<name>) through the peers plugin, which sets it when it is compiled in. An error leaves
+// the letter in the local mailbox; a letter the plugin queued for a retry is not an error.
+var PeerRoute func(ctx context.Context, cfg *config.Config, h herdr.Client, f paths.Front, peer string, m Message) error
+
 // Forward hands the letter to the remote coordinator's hive over ssh, the body on stdin, and
-// reports whether the remote send succeeded. The sweep retries stranded letters through it.
+// reports whether the remote send succeeded. The sweep retries stranded letters through it. A
+// coordinator registered as peer:<name> is reached through the peers plugin instead.
 func (p *Poster) Forward(ctx context.Context, f paths.Front, remote string, m Message) bool {
+	if peer, ok := strings.CutPrefix(remote, "peer:"); ok {
+		if PeerRoute == nil {
+			fmt.Fprintf(p.Err, "send: coord of front %s is peer:%s, and this hive has no peers plugin\n", f.Label(), peer)
+			return false
+		}
+		if err := PeerRoute(ctx, p.Cfg, p.Herdr, f, peer, m); err != nil {
+			fmt.Fprintf(p.Err, "send: coord@%s: %v\n", peer, err)
+			return false
+		}
+		return true
+	}
 	ssh := p.SSH
 	if ssh == "" {
 		ssh = "ssh"
