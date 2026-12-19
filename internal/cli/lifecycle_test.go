@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/jmcjm/Hivemind/internal/drone"
 )
 
 // The machine knobs that replace the fkwt patches of the bash hive (plan §1.8 b–d) and the report
@@ -81,5 +83,27 @@ func TestKillDotDotLeavesHiveDirIntact(t *testing.T) {
 	run(t, "kill", "..", "--purge")
 	if _, err := os.Stat(filepath.Join(d, "drones/beta")); err != nil {
 		t.Fatalf("kill .. --purge removed HIVE_DIR: %v", err)
+	}
+}
+
+// With ClickUp tracking configured, a brief no gate tied to a task leaves the drone with no task:
+// the previous task's id goes, so the turn-end sync cannot report this task to it.
+func TestTaskClearsThePreviousClickUpTask(t *testing.T) {
+	d := swarm(t)
+	os.MkdirAll(filepath.Join(d, "clickup"), 0o755)
+	os.WriteFile(filepath.Join(d, "clickup/config"), []byte("token=x\n"), 0o600)
+	meta := filepath.Join(d, "drones/beta/meta.json")
+	os.WriteFile(meta, []byte(`{"name": "beta", "pane_id": "w1:p5", "clickup_task": "86abc123", "modules": "wms", "impact": "api"}`), 0o644)
+	os.WriteFile(filepath.Join(d, "brief.md"), []byte("# Next\n## Boundaries\n- none\n"), 0o644)
+	t.Setenv("FAKE_AGENT_STATUS", "working")
+	code, out, errs := run(t, "task", "beta", filepath.Join(d, "brief.md"))
+	if code != 0 || !strings.Contains(errs, "no plugin gate tied this brief to a task") {
+		t.Fatalf("task: exit %d\n%s%s", code, out, errs)
+	}
+	m, _ := drone.LoadMeta(meta)
+	for _, k := range []string{"clickup_task", "modules", "impact"} {
+		if !m.Has(k) || m.Get(k) != "" {
+			t.Errorf("%s after an untracked brief: %s", k, m.JQ())
+		}
 	}
 }
