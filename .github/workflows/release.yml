@@ -1,0 +1,94 @@
+name: release
+
+# A tag v* builds the Go hive, proves it, and publishes it: hive_linux_amd64 and SHA256SUMS on
+# the tag's GitHub release. chezmoi pins a release by version and sha256 and downloads it; no
+# host needs a Go toolchain.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Toolchain
+        # The release notes name it: a local build of the tag with this toolchain and the flags
+        # below reproduces the binary byte for byte, which is how a pin can be checked.
+        run: go version | tee "$RUNNER_TEMP/go-version"
+      - name: Tools the suites use
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq jq util-linux procps python3 git zsh
+          git config --global user.name "hive tests"
+          git config --global user.email "tests@localhost"
+      - name: no encoding/json v1
+        run: |
+          if grep -rnE --include='*.go' '"encoding/json"([[:space:]]|$)' .; then
+            echo "encoding/json v1 is not allowed: use encoding/json/v2 and encoding/json/jsontext" >&2
+            exit 1
+          fi
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      - name: unit tests
+        run: go test -count=1 ./...
+      - name: build static binary
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOARCH: amd64
+        run: |
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME} -X main.commit=${GITHUB_SHA}" \
+            -o hive_linux_amd64 ./cmd/hive
+          grep -q 'statically linked' <<<"$(file hive_linux_amd64)"
+          test "$(./hive_linux_amd64 version)" = "hive ${GITHUB_REF_NAME} ${GITHUB_SHA}"
+      - name: stage the built binary for the suites
+        run: ./hive_linux_amd64 install --stage "$RUNNER_TEMP/stage"
+      - name: parity suites against the built binary
+        env:
+          HIVE_SKILL_DIR: ${{ runner.temp }}/stage
+        run: tests/run-all.sh main ctx accounts golden
+      - name: install into a throwaway HOME, twice
+        run: |
+          box="$RUNNER_TEMP/box"
+          mkdir -p "$box/home" "$box/bin"
+          printf '#!/bin/sh\necho "$*" >>"%s/systemctl.log"\ncase "$*" in *is-system-running*) echo running ;; *is-enabled*) exit 1 ;; esac\nexit 0\n' "$box" >"$box/bin/systemctl"
+          chmod +x "$box/bin/systemctl"
+          run() { env -i HOME="$box/home" PATH="$box/bin:/usr/bin:/bin" ./hive_linux_amd64 install --managed; }
+          # What install writes; a shell's own files (zsh answers the fpath question) are not its.
+          snap() { (cd "$box/home" && find .claude .local .config/systemd .herdr-hive -exec stat -c '%n %i %Y %a' {} + | sort); }
+          run
+          snap >"$box/first"
+          run
+          snap >"$box/second"
+          diff "$box/first" "$box/second"
+          test "$("$box/home/.local/bin/hive" version)" = "hive ${GITHUB_REF_NAME} ${GITHUB_SHA}"
+      - name: checksums
+        run: sha256sum hive_linux_amd64 | tee SHA256SUMS
+      - name: publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          {
+            echo "Static linux/amd64 build of ${GITHUB_REF_NAME} (${GITHUB_SHA})."
+            echo
+            echo "Built with: $(cat "$RUNNER_TEMP/go-version")"
+            echo
+            echo '```'
+            cat SHA256SUMS
+            echo '```'
+          } >notes.md
+          gh release create "$GITHUB_REF_NAME" hive_linux_amd64 SHA256SUMS \
+            --verify-tag --title "hive ${GITHUB_REF_NAME}" --notes-file notes.md
