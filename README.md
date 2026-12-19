@@ -388,6 +388,27 @@ work share a shape:
   front's coordinator mailbox; `~/.herdr-hive/fronts/<front>/description` is the one line to classify
   against. A timer that names no front writes to the default one.
 
+## opencode drones
+
+`hive spawn <name> --engine opencode --model <provider>/<model>` starts a drone on
+[opencode](https://opencode.ai) instead of Claude Code. Everything around it is unchanged: brief,
+report, mail, status, revive, move, kill. What it needs:
+
+- `opencode` 2.5.1 or newer on PATH. 2.5.x is verified; a newer version runs with a warning at spawn.
+- The hive-drone plugin, which `hive install` writes to `$HIVE_DIR/engines/opencode/hive-drone`.
+  spawn refuses to start without it, or with a plugin from another hive version.
+- A model, always: `--model`, or `HIVE_OPENCODE_MODEL` in `hive.conf`. `HIVE_ENGINE=opencode` makes
+  opencode the default engine of new spawns. The drone uses your opencode providers and credentials,
+  layered under a per-drone config passed in the environment, so your opencode config is never
+  written. opencode's free models work without a login but can refuse turns at their limit; the drone then
+  mails a loud `turn failed: …` letter.
+
+The drone gets the swarm protocol, your rules (`~/.claude/CLAUDE.md`, or `HIVE_OPENCODE_RULES`) and
+the project's `CLAUDE.md` files as instructions. A deny list refuses push, PR edits and destructive
+git in the shell (`HIVE_OPENCODE_DENY` adds patterns). It has no hive accounts, no context guard yet,
+and `adopt` and `unblock` do not apply. The details and traps are in the skill (`SKILL.md`, "opencode
+drones"). A live end-to-end check: `HIVE_LIVE_OPENCODE=1 tests/live/opencode-smoke.sh`.
+
 ## Several Claude Code accounts
 
 A fleet burns one subscription's limits in hours. `hive` can run drones on other Claude Code logins
