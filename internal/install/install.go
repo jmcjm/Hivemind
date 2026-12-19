@@ -6,7 +6,7 @@
 // next to its own resolved path), writes a shim under the name of every bash hook script so
 // that settings files naming the scripts keep working, generates bash and zsh completion,
 // renders the systemd units of the sweep and clean timers and of every `hive schedule` job, and
-// creates the swarm directories.
+// creates the swarm directories and writes the hive-drone plugin opencode drones load.
 //
 // A plain install also does what the old install.sh did besides: checks herdr and claude, runs
 // herdr's Claude Code integration, warns about herdr's own toasts and sounds, wires the
@@ -33,6 +33,7 @@ import (
 	"time"
 
 	hivemind "github.com/jmcjm/Hivemind"
+	"github.com/jmcjm/Hivemind/internal/engine/opencode"
 	"github.com/jmcjm/Hivemind/internal/hooks"
 	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/schedule"
@@ -145,6 +146,7 @@ func Run(ctx context.Context, o Options) error {
 		// nothing. A failed replace stops the run before any shim is written.
 		{"hive in PATH", true, r.binary},
 		{"skill files", true, r.skillFiles},
+		{"opencode drone plugin", true, r.opencodePlugin},
 		{"Tab completion", true, r.completion},
 		{"herdr ↔ Claude Code integration", false, r.herdrIntegration},
 		{"alerts for the human", false, r.alerts},
@@ -263,6 +265,23 @@ func (r *run) skillFiles() error {
 		r.ok("skill in %s (%d file(s) written)", dir, len(changed))
 	} else {
 		r.ok("skill in %s (unchanged)", dir)
+	}
+	return nil
+}
+
+// opencodePlugin writes the hive-drone plugin opencode drones load: without it, or with another
+// version's, spawning an opencode drone is refused. It is written whether or not opencode is on
+// this machine, so installing opencode later needs no second hive install.
+func (r *run) opencodePlugin() error {
+	changed, err := opencode.InstallPlugin(r.HiveDir)
+	if err != nil {
+		return err
+	}
+	dir := filepath.Join(r.HiveDir, opencode.PluginDir)
+	if changed {
+		r.ok("opencode drone plugin in %s (version %s)", dir, opencode.PluginVersion())
+	} else {
+		r.ok("opencode drone plugin in %s (unchanged)", dir)
 	}
 	return nil
 }

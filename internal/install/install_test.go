@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/config"
+	"github.com/jmcjm/Hivemind/internal/engine/opencode"
 	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
@@ -162,6 +163,9 @@ func TestManagedInstall(t *testing.T) {
 	}
 	if fi, _ := os.Stat(filepath.Join(skill, "drone-ping.sh")); fi == nil || fi.Mode().Perm() != 0o755 {
 		t.Errorf("drone-ping.sh shim is not executable")
+	}
+	if got := b.read(".herdr-hive/" + opencode.PluginDir + "/" + opencode.StampFile); got != opencode.PluginVersion()+"\n" {
+		t.Errorf("the opencode drone plugin was not installed: stamp %q", got)
 	}
 	if got := b.read(".local/share/bash-completion/completions/hive"); got != "# bash completion\n" {
 		t.Errorf("bash completion: %q", got)
