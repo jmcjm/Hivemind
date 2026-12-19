@@ -22,6 +22,7 @@ import (
 
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
 
 // Exit codes of the gate commands. Scripts and drones read them.
@@ -258,11 +259,16 @@ func (g *Gate) Queue(args []string) int {
 			fmt.Fprintln(g.Out, "queue empty")
 			return OK
 		}
-		data, _ := os.ReadFile(qf)
+		data, err := os.ReadFile(qf)
+		if err != nil {
+			fmt.Fprintf(g.Err, "gate: cannot read %s: %v\n", qf, err)
+			return 1
+		}
 		head, rest, _ := bytes.Cut(data, []byte("\n"))
-		tmp := qf + ".tmp"
-		if os.WriteFile(tmp, rest, 0o666) == nil {
-			os.Rename(tmp, qf)
+		// A private temporary name and a checked rename: the queue changes, or pop says it did not.
+		if err := tmpfile.Write(qf, ".gate.queue.", rest, 0o644); err != nil {
+			fmt.Fprintf(g.Err, "gate: cannot write %s: %v — nothing popped\n", qf, err)
+			return 1
 		}
 		fmt.Fprintf(g.Out, "popped: %s\n", head)
 	case "clear":
