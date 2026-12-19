@@ -864,6 +864,19 @@ t_stop_hook_still_blocks_with_unread_mail() {
   [ -s "$T/other" ] && fail "hook spoke in a session that is not the coordinator"
 }
 
+t_hooks_follow_the_coordinator_through_clear() {
+  FAKE_SESSION_ID=S1 "$HIVE" coord > "$T/out" || fail "coord failed: $(cat "$T/out")"
+  # The registration names the pane, never a session id: a /clear gives the session a new one.
+  [ -e "$HIVE_DIR/coord.session" ] && fail "coord recorded a session id"
+  send_coord kafka msg "a question"
+  # /clear: the same pane, a new session id, which herdr's own hook reports for the pane.
+  echo '{"session_id":"S2","source":"clear"}' \
+    | HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S2 run_hook coord-creed-inject > "$T/creed"
+  assert_contains "$T/creed" "coordinator discipline restored (SessionStart: clear)"
+  echo '{"session_id":"S2"}' | HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S2 run_hook coord-mail-check > "$T/check"
+  assert_contains "$T/check" '"decision": "block"'
+}
+
 t_board_reports_watcher_state() {
   echo '{"session_id":"S1","source":"compact"}' \
     | FAKE_SESSION_ID=S1 run_hook coord-creed-inject > "$T/off"
