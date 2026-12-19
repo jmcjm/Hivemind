@@ -383,6 +383,12 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		undo()
 		return Die("%s", err)
 	}
+	// Whatever the engine, the pane says it hosts a drone: tools that are not hive (the owner's
+	// CLAUDE.md, shell prompts) tell a drone from a coordinator by HERDR_HIVE_ROLE.
+	if launch.Env == nil {
+		launch.Env = map[string]string{}
+	}
+	launch.Env["HERDR_HIVE_ROLE"] = "drone"
 	opts := herdr.CreateOpts{Label: name, Cwd: o.Cwd, Env: launch.EnvList()}
 
 	var ws, tab, pane string

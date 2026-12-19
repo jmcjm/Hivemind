@@ -70,7 +70,7 @@ func TestLifecycleTakesItsLaunchFromTheEngine(t *testing.T) {
 		!slices.Equal(afterDash(starts[0]), []string{"--stub-model", "m1", "--new", "stub-session"}) {
 		t.Fatalf("agent start: %q", starts)
 	}
-	if env := envOf(callsOf(t, "tab", "create")[0]); env["STUB_HOME"] != os.Getenv("HOME") || env["HIVE_DRONE"] != "delta" || len(env) != 2 {
+	if env := envOf(callsOf(t, "tab", "create")[0]); env["STUB_HOME"] != os.Getenv("HOME") || env["HIVE_DRONE"] != "delta" || env["HERDR_HIVE_ROLE"] != "drone" || len(env) != 3 {
 		t.Errorf("pane env: %v", env)
 	}
 	meta, _ := drone.LoadMeta(filepath.Join(d, "drones/delta/meta.json"))
