@@ -1103,7 +1103,7 @@ filling with what dead drones leave behind. `hive clean --dry-run` lists what wo
 Settings live in `~/.herdr-hive/hive.conf` (`KEY=VALUE`, read, never sourced; the environment wins):
 `HIVE_CLEAN_REPORT_DAYS`, `HIVE_CLEAN_TMP_DAYS`, `HIVE_CLEAN_WORKTREES`, `HIVE_CLEAN_TIMER`
 (`on`, `dry-run`: the timer only lists, `off`), `HIVE_DISK_WARN_PCT` (80), `HIVE_DISK_WARN_EVERY`
-(21600 s), `HIVE_DISK_PATH` (`/`). The sweep and clean mail the coordinator `disk N% full` while the
+(21600 s), `HIVE_DISK_PATH` (the filesystem of `HIVE_DIR`). The sweep and clean mail the coordinator `disk N% full` while the
 disk is over `HIVE_DISK_WARN_PCT`, at most once per `HIVE_DISK_WARN_EVERY`.
 
 ## herdr technicalities (0.8.2, 0.9.1)
