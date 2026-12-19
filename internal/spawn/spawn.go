@@ -328,6 +328,9 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return Die("cannot create %s", dir)
 	}
+	// Until meta.json names the pane the directory looks like a dead drone's: the marker keeps
+	// clean and prune off it while the agent starts.
+	defer drone.MarkSpawning(f, name)()
 	drone.ClearVerdicts(f, name, true)
 
 	coord := e.coordinator(ctx, o.KeepCoord)

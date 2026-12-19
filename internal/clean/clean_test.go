@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -215,5 +216,18 @@ func TestFailedPaneLookupIsNotDeath(t *testing.T) {
 	b.run(Options{})
 	if exists(tmp) || exists(work) {
 		t.Fatalf("a drone herdr reports gone was not cleaned:\n%s", b.out.String())
+	}
+}
+
+// A drone a living spawn is still starting has a directory without meta.json, exactly like a dead
+// drone's: clean leaves it and its temp directory alone.
+func TestDroneBeingSpawnedIsNotCleaned(t *testing.T) {
+	b := newCleanBox(t)
+	marker := b.write("drones/alpha/.spawning", strconv.Itoa(os.Getpid())+"\n", 0)
+	tmp := filepath.Dir(b.write("tmp/alpha.Ab12Cd/x", "", 0))
+
+	b.run(Options{})
+	if !exists(marker) || !exists(tmp) {
+		t.Fatalf("clean removed a drone that is being spawned:\n%s", b.out.String())
 	}
 }
