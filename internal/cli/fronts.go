@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -186,6 +187,12 @@ func (app *App) frontRm(out io.Writer, args []string) error {
 	if err := os.MkdirAll(m.Archive, 0o777); err != nil {
 		return &ExitError{Code: 1, Msg: "cannot create " + m.Archive}
 	}
+	// The front's own archives (kill/prune tarballs and the report trees clean reduced them to)
+	// move up to the machine's archive, where clean keeps their reports for the retention
+	// period: packed inside the front's tarball they would be nobody's reports, and go with it.
+	if err := liftArchives(f.Archive, m.Archive, "front-"+name+"-"); err != nil {
+		return &ExitError{Code: 1, Msg: fmt.Sprintf("moving the archives of front %s to %s failed — nothing removed: %v", name, m.Archive, err)}
+	}
 	tgz, err := archive.TarGzUnique(filepath.Join(m.Archive, "front-"+name+"-"+time.Now().Format("20060102-150405")), m.Fronts, name)
 	if err != nil {
 		return &ExitError{Code: 1, Msg: fmt.Sprintf("archiving front %s failed — nothing removed", name)}
@@ -194,6 +201,62 @@ func (app *App) frontRm(out io.Writer, args []string) error {
 		return &ExitError{Code: 1, Msg: err.Error()}
 	}
 	fmt.Fprintf(out, "front: %s removed (archive %s; its coordinator's home %s stays)\n", name, tgz, filepath.Join(m.CoordHome, name))
+	return nil
+}
+
+// liftArchives moves every entry of src into dst as prefix+entry (prefix+entry-2, … when that
+// name is taken), never replacing anything: a file is linked under its new name before the old
+// one goes, a directory is renamed, which replaces at most an empty directory.
+func liftArchives(src, dst, prefix string) error {
+	entries, err := os.ReadDir(src)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		from := filepath.Join(src, e.Name())
+		fi, err := os.Lstat(from)
+		if err != nil {
+			return err
+		}
+		stem, ext := e.Name(), ""
+		if strings.HasSuffix(stem, ".tar.gz") {
+			stem, ext = strings.TrimSuffix(stem, ".tar.gz"), ".tar.gz"
+		}
+		moved := false
+		for i := 1; i <= 1000 && !moved; i++ {
+			to := filepath.Join(dst, prefix+stem+ext)
+			if i > 1 {
+				to = filepath.Join(dst, fmt.Sprintf("%s%s-%d%s", prefix, stem, i, ext))
+			}
+			if fi.IsDir() {
+				if _, err := os.Lstat(to); err == nil {
+					continue
+				}
+				if err := os.Rename(from, to); err != nil {
+					return err
+				}
+				moved = true
+				continue
+			}
+			err := os.Link(from, to)
+			if errors.Is(err, fs.ErrExist) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			if err := os.Remove(from); err != nil {
+				return err
+			}
+			moved = true
+		}
+		if !moved {
+			return fmt.Errorf("no free name for %s in %s", e.Name(), dst)
+		}
+	}
 	return nil
 }
 
