@@ -13,6 +13,7 @@
 #   FAKE_WORKSPACE_GET_FAIL=1  'workspace get' fails
 #   FAKE_DEAD_PANES="<pane> ..."  'pane get' fails for these panes, as for a pane that is gone
 #   FAKE_PANE_TABS="<pane>=<tab> ..."  the tab 'pane get' reports for these panes
+#   FAKE_PANE_AGENT=<kind>  the agent kind 'pane get' reports (default claude)
 # 'pane get <ws>:p<n>' reports workspace <ws> and tab <ws>:t<n> (a pane alone in its tab) unless
 # FAKE_PANE_TABS says otherwise; 'tab create --workspace <ws>' answers tab <ws>:t9, root pane <ws>:p9.
 #   FAKE_TOAST_SHOWN=0    'notification show' answers like herdr with no client attached (not
@@ -49,8 +50,8 @@ case "$1 ${2:-}" in
                        fi
                        tab="${3%%:*}:t${3##*:p}"
                        for m in ${FAKE_PANE_TABS:-}; do [ "${m%%=*}" = "${3:-}" ] && tab="${m#*=}"; done
-                       printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"%s","tab_id":"%s","agent":"claude","agent_status":"%s","agent_session":{"kind":"id","value":"%s"}}}}\n' \
-                         "${3:-}" "${3%%:*}" "$tab" "${FAKE_AGENT_STATUS:-idle}" "${FAKE_SESSION_ID:-}" ;;
+                       printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"%s","tab_id":"%s","agent":"%s","agent_status":"%s","agent_session":{"kind":"id","value":"%s"}}}}\n' \
+                         "${3:-}" "${3%%:*}" "$tab" "${FAKE_PANE_AGENT:-claude}" "${FAKE_AGENT_STATUS:-idle}" "${FAKE_SESSION_ID:-}" ;;
   "tab create")        [ "${FAKE_TAB_CREATE_FAIL:-0}" = 1 ] && exit 1
                        ws=""; prev=""
                        for a in "$@"; do [ "$prev" = --workspace ] && ws="$a"; prev="$a"; done
