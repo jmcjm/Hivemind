@@ -2,10 +2,13 @@ package drone
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -31,14 +34,48 @@ func PaneOf(f paths.Front, name string) (pane string, ok bool) {
 }
 
 // State is the drone's status by name: herdr's agent status of its pane (idle, working, blocked,
-// done, unknown), or dead when herdr cannot get the pane. A directory without a readable
-// meta.json or without a pane is a ghost: dead, and herdr is not asked.
+// done, unknown), or dead when herdr reports the pane gone. A directory without a readable
+// meta.json or without a pane is a ghost: dead, and herdr is not asked. A drone a living spawn is
+// still starting (see MarkSpawning) is "starting", whatever its directory holds yet.
 func State(ctx context.Context, h herdr.Client, f paths.Front, name string) string {
+	if Spawning(f, name) {
+		return "starting"
+	}
 	pane, ok := PaneOf(f, name)
 	if !ok || pane == "" {
 		return "dead"
 	}
 	return herdr.Status(ctx, h, pane)
+}
+
+// SpawningFile is the marker spawn keeps in a drone's directory while it starts the agent: from
+// the directory's creation until meta.json names the pane. It holds the spawning process's pid.
+const SpawningFile = ".spawning"
+
+// MarkSpawning writes the marker for the calling process; the returned function removes it.
+// Until then State reads "starting": clean and prune leave the half-made drone, its temp
+// directory and its engine files alone instead of removing them as a dead drone's.
+func MarkSpawning(f paths.Front, name string) func() {
+	p := filepath.Join(f.DroneDir(name), SpawningFile)
+	if os.WriteFile(p, []byte(strconv.Itoa(os.Getpid())+"\n"), 0o666) != nil {
+		return func() {}
+	}
+	return func() { os.Remove(p) }
+}
+
+// Spawning reports whether a living process is spawning the drone. A marker left by a spawn
+// that died is ignored.
+func Spawning(f paths.Front, name string) bool {
+	b, err := os.ReadFile(filepath.Join(f.DroneDir(name), SpawningFile))
+	if err != nil {
+		return false
+	}
+	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
+	if err != nil || pid <= 0 {
+		return false
+	}
+	err = syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
 }
 
 // Exists reports whether front f has a directory for drone name.
