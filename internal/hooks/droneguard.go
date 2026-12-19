@@ -48,6 +48,24 @@ func droneGuard(e *Env, dir string, p payload) string {
 	if path == "" || !regular(path) {
 		return ""
 	}
+	tokens, ok := lastContext(path)
+	if !ok {
+		return ""
+	}
+	reason := guardTurn(e, dir, tokens, p.truthy("stop_hook_active"))
+	if reason == "" {
+		return ""
+	}
+	v := pyjson.NewObject()
+	v.Set("decision", pyjson.NewString("block"))
+	v.Set("reason", pyjson.NewString(reason))
+	return string(pyjson.PythonLine(v, false))
+}
+
+// guardTurn is the guard at one turn end of the drone in dir, its context tokens big: it records
+// the state and returns the instruction to hold the turn with, "" when the turn ends as it is.
+// continued is a turn end that follows a held one; it is never held again.
+func guardTurn(e *Env, dir string, tokens int64, continued bool) string {
 	def, _ := e.Cfg.Get("HIVE_DRONE_WARN_TOKENS")
 	if def == "" {
 		def = "600000"
@@ -63,10 +81,6 @@ func droneGuard(e *Env, dir string, p payload) string {
 	limit, off, ok := tokensOf(src)
 	if !ok {
 		limit, off = 600000, false
-	}
-	tokens, ok := lastContext(path)
-	if !ok {
-		return ""
 	}
 
 	statePath := filepath.Join(dir, ".ctx-guard")
@@ -89,7 +103,7 @@ func droneGuard(e *Env, dir string, p payload) string {
 			if warnedHere { // back under it (a /clear): the same limit arms again
 				deleteMember(st, "warned_at")
 			}
-		case !warnedHere && !p.truthy("stop_hook_active"):
+		case !warnedHere && !continued:
 			st.Set("warned_at", number(limit))
 			st.Set("pending", &pyjson.Value{Kind: pyjson.True})
 			// A drone that reported this task ended its turn on purpose: done, or blocked on a
@@ -108,17 +122,13 @@ func droneGuard(e *Env, dir string, p payload) string {
 	}
 	k, lk := tokens/1000, limit/1000
 	report := filepath.Join(dir, "report.md")
-	reason := fmt.Sprintf("Context limit %dk: this session's context is ~%dk. The coordinator caps a drone's "+
+	return fmt.Sprintf("Context limit %dk: this session's context is ~%dk. The coordinator caps a drone's "+
 		"context so that it does not pile too much work onto one drone. Finish only the step you are "+
 		"in and start nothing new. Then write %s with STATUS: BLOCKED, the line "+
 		"'context limit %dk (context ~%dk)' first under ## Issues, and a section ## Handoff: the "+
 		"state on disk (repository, branch, worktree, uncommitted files, where the results are), "+
 		"what is done, and what is left. Then end your turn. The coordinator either lets you go on "+
 		"(you will get a message) or hands the rest to a fresh drone from your handoff.", lk, k, report, lk, k)
-	v := pyjson.NewObject()
-	v.Set("decision", pyjson.NewString("block"))
-	v.Set("reason", pyjson.NewString(reason))
-	return string(pyjson.PythonLine(v, false))
 }
 
 // tokensOf reads a limit: "off" gives off; "600000", "600k", "1m" a count. ok is false for

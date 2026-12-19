@@ -78,20 +78,7 @@ func dronePing(ctx context.Context, e *Env, args []string) int {
 		}
 		subject = "needs a decision"
 	} else {
-		subject = "finished a turn (report: " + status + ")"
-		// The turn after a context warning: the letter says why the drone stopped. It names the
-		// limit until a report exists; a drone that reported before the limit was reached was not
-		// held, and its status leads.
-		if how, what, ok := ctxNote(droneDir+"/.ctx-guard", hasReport); ok {
-			switch {
-			case how == "noted":
-				subject += ", " + what
-			case hasReport:
-				subject = what + ": handoff (report: " + status + ")"
-			default:
-				subject = what + ": no handoff report yet"
-			}
-		}
+		subject = turnSubject(droneDir, status, hasReport)
 	}
 	body := note
 	if hasReport {
@@ -103,6 +90,24 @@ func dronePing(ctx context.Context, e *Env, args []string) int {
 
 	e.letter(ctx, droneDir, kind, subject, body, hasReport, note)
 	return 0
+}
+
+// turnSubject is the subject of a turn-end letter. The turn after a context warning: the letter
+// says why the drone stopped. It names the limit until a report exists; a drone that reported
+// before the limit was reached was not held, and its status leads.
+func turnSubject(droneDir, status string, hasReport bool) string {
+	subject := "finished a turn (report: " + status + ")"
+	if how, what, ok := ctxNote(droneDir+"/.ctx-guard", hasReport); ok {
+		switch {
+		case how == "noted":
+			subject += ", " + what
+		case hasReport:
+			subject = what + ": handoff (report: " + status + ")"
+		default:
+			subject = what + ": no handoff report yet"
+		}
+	}
+	return subject
 }
 
 var reportWordRE = regexp.MustCompile(`DONE|BLOCKED|FAILED`)

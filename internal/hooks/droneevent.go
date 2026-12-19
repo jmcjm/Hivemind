@@ -23,8 +23,11 @@ import (
 // coordinator (the same subjects drone-ping sends), the mute marker, the report status, the
 // recorded session id. Without --engine the drone's meta.json names the engine (absent: claude).
 //
-// It exits 0 on every path and never writes to stdout: codex reads a Stop hook's stdout as a
-// decision about the turn.
+// An engine whose turn end can be held (engine.TurnHolder) gets the drone's soft context guard,
+// as Claude Code's Stop hook does: over the limit for the first time, the turn end is held so
+// that the drone writes its handoff, and the letter after it names the limit (hive ctx allow lets
+// the drone go on). The hold is the only thing written to stdout: codex reads a Stop hook's
+// stdout as a decision about the turn. It exits 0 on every path.
 func droneEvent(ctx context.Context, e *Env, args []string) int {
 	kind, engName, err := droneEventArgs(args)
 	if err != nil {
@@ -79,6 +82,15 @@ func droneEvent(ctx context.Context, e *Env, args []string) int {
 		return 0
 	}
 
+	// Over the context limit for the first time, the end of the turn is held so the drone writes
+	// its handoff. No letter for that stop: the turn goes on.
+	if h, ok := eng.(engine.TurnHolder); ok && ev.Kind == engine.TurnEnded && ev.Tokens > 0 {
+		if reason := guardTurn(e, droneDir, int64(ev.Tokens), ev.Continued); reason != "" {
+			fmt.Fprintln(e.Stdout, h.HoldTurn(reason))
+			return 0
+		}
+	}
+
 	report := droneDir + "/report.md"
 	hasReport := regular(report)
 	status := "no report"
@@ -97,7 +109,7 @@ func droneEvent(ctx context.Context, e *Env, args []string) int {
 
 	switch ev.Kind {
 	case engine.TurnEnded:
-		e.letter(ctx, droneDir, "done", "finished a turn (report: "+status+")", withReport(""), hasReport, "")
+		e.letter(ctx, droneDir, "done", turnSubject(droneDir, status, hasReport), withReport(""), hasReport, "")
 	case engine.Decision:
 		msg := strings.TrimRight(ev.Message, "\n")
 		e.letter(ctx, droneDir, "decision", "needs a decision", withReport(msg), hasReport, msg)

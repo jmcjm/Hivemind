@@ -12,7 +12,9 @@ import (
 // ParseEvent reads codex's hook payloads:
 //
 //   - turn ← Stop: {session_id, turn_id, transcript_path, stop_hook_active, last_assistant_message}.
-//     A Stop that runs because a Stop hook continued the turn (stop_hook_active) is not a new end.
+//     Tokens is the context size from the rollout, which holds the turn's token count by the time
+//     Stop runs. A Stop after one a hook held (stop_hook_active: the context guard had the drone
+//     write its handoff) is Continued: the turn is over, and it is reported.
 //   - session-start ← SessionStart: {session_id, transcript_path, source}; fires at the first
 //     prompt of a new thread and at the start of a resumed one.
 //   - decision ← PermissionRequest: {tool_name, tool_input: {description}}; never in YOLO mode.
@@ -44,7 +46,10 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 	switch k {
 	case engine.HookTurn:
 		ev.Kind = engine.TurnEnded
-		return ev, !p.StopHookActive, nil
+		ev.Continued = p.StopHookActive
+		if p.TranscriptPath != "" {
+			ev.Tokens, _ = RolloutContext(p.TranscriptPath)
+		}
 	case engine.HookSessionStart:
 		ev.Kind = engine.SessionStarted
 	case engine.HookDecision:
