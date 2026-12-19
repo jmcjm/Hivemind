@@ -102,6 +102,11 @@ type inv struct {
 // Run is `hive clean [--dry-run] [--timer]`.
 func (c *Cleaner) Run(ctx context.Context, o Options) error {
 	c.dry = o.DryRun
+	if err := c.Cfg.LoadErr; err != nil && !c.dry {
+		// HIVE_CLEAN_TIMER=dry-run or off, or a longer retention, may be what could not be read.
+		fmt.Fprintf(c.Cfg.Warn, "clean: %s could not be read (%v) — dry run\n", config.FileName, err)
+		c.dry = true
+	}
 	if o.Timer {
 		switch v := c.Cfg.String("HIVE_CLEAN_TIMER", "on"); v {
 		case "on":
