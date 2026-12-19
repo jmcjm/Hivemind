@@ -1,7 +1,9 @@
 // hive-drone: the opencode plugin of an opencode drone. It turns the drone's session events into
 // the signals a Claude Code drone sends from its hook settings, and hands each one to the hive
-// core as `hive hook drone-event <turn|decision|failed> --engine opencode` with a JSON payload on
-// stdin: {"message", "session_id", "subagent", "tokens"}. The core builds the subject, reads the
+// core as `hive hook drone-event <turn|decision|failed|session-start> --engine opencode` with a
+// JSON payload on stdin: {"message", "session_id", "subagent", "tokens"}. opencode, not hive, makes
+// the drone's session; session-start reports its id once, the first time the root session shows,
+// and the core records it in meta.json for revive. The core builds the subject, reads the
 // report, honours .mute and sends the letter; nothing of the swarm protocol lives here.
 //
 // hive install writes this file from the hive binary into $HIVE_DIR/engines/opencode/hive-drone/,
@@ -16,7 +18,7 @@ import { spawn } from "node:child_process"
 const hive = process.env.HIVE_BIN || "hive"
 
 type Tokens = { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
-type Kind = "turn" | "decision" | "failed"
+type Kind = "turn" | "decision" | "failed" | "session-start"
 
 // signal runs the core entry and never waits for it: a slow hive must not hold back the next event.
 const signal = (kind: Kind, payload: { message: string; session_id: string; subagent: boolean; tokens?: Tokens }) => {
@@ -53,6 +55,14 @@ export default Plugin.define({
     // Set once the stream was subscribed again: events from the gap are lost, a child's
     // session.created among them.
     let afterGap = false
+    // The drone's session id goes to the core once: the first root session is the drone's.
+    let reported = false
+    const addRoot = (id: string) => {
+      roots.add(id)
+      if (reported) return
+      reported = true
+      signal("session-start", { message: "", session_id: id, subagent: false })
+    }
 
     // isChild tells a subagent's session from the drone's own. session.created names the parent;
     // a session the plugin never saw created is the root it started on (opencode run creates it
@@ -65,7 +75,7 @@ export default Plugin.define({
         children.add(id)
         return true
       }
-      roots.add(id)
+      addRoot(id)
       return false
     }
     const payload = (sessionID: string, message = "") => ({
@@ -89,7 +99,7 @@ export default Plugin.define({
       switch (e.type) {
         case "session.created":
           if (e.data.parentID) children.add(e.data.sessionID)
-          else roots.add(e.data.sessionID)
+          else addRoot(e.data.sessionID)
           break
         case "session.execution.started":
           // Tokens are per execution: a turn that fails before its first step has none.
