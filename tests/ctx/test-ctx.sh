@@ -254,10 +254,14 @@ printf -- '- REPO-1\n' > "$HIVE_RULES_DIR/repo.md"
 printf -- '- REVIEW-1\n' > "$HIVE_RULES_DIR/review.md"
 mkdrone t1 wT:p1 working "test-sid-$$-t1"
 brief() { printf '%s\n' "$@" > "$T/brief.md"; }
+# turn_over <drone> — the drone's current turn ended and it took its queued task. Each task below
+# stands for the next turn: a working drone takes one queued task (.task-queued), and the Go hive
+# refuses a second one until it sees the drone idle, which the sections below are not about.
+turn_over() { rm -f "$HIVE_DIR/drones/$1/.task-queued"; }
 B="$HIVE_DIR/drones/t1/brief.md"
 
 brief "# Task" "" "Do the thing." "" "Rules: repo review" "" "## Next"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a brief with 'Rules:' is accepted" 0 "$RC"
 has "the task names the blocks it used" "common.md repo.md review.md" "$OUT"
 G=$(cat "$B")
@@ -267,18 +271,18 @@ has "the rest of the brief stays" $'Do the thing.' "$G"
 has "the reporting protocol is still appended" "## Reporting protocol (mandatory)" "$G"
 
 brief "# Task" "Rules: repo" "" "## Boundaries" "- TASK-SPECIFIC" "" "## Next"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 G=$(cat "$B")
 eq "a brief with its own boundaries heading gets no second one" 1 "$(grep -c '^## Boundaries' "$B")"
 has "the blocks go to the top of that section, before the task's own lines" $'## Boundaries\n\n- COMMON-1\n- COMMON-2\n\n- REPO-1\n\n- TASK-SPECIFIC' "$G"
 
 brief "# Task" "" "## Boundaries (absolute)" "- written by hand"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a brief with a hand-written boundaries section is accepted as it is" 0 "$RC"
 has "and left alone" $'## Boundaries (absolute)\n- written by hand' "$(cat "$B")"
 
 brief "# Task" "Do the thing."
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a brief with no boundaries at all is refused" 1 "$RC"
 has "the refusal says what to add" "brief has no boundaries" "$ERR"
 has "and lists the blocks there are" "common repo review" "$ERR"
@@ -287,30 +291,30 @@ hasnt "and is not installed" "Do the thing." "$(cat "$B" 2>/dev/null)"
 eq "and leaves no staging file behind" no "$([ -e "$HIVE_DIR/drones/t1/.brief.staged" ] && echo yes || echo no)"
 
 brief "# Task" '```' "Rules: repo" '```'
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a 'Rules:' line inside a code fence is text, not a directive" 1 "$RC"
 
 brief "# Task" "Rules: repo nosuch"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "an unknown block is refused" 1 "$RC"
 has "naming the missing one" "no boundary block for: nosuch" "$ERR"
 has "and the drone's current brief stays" "written by hand" "$(cat "$B" 2>/dev/null)"
 
 brief "# Task" "" "## Boundaries" "- Rules: keep the public API stable"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a sentence starting with 'Rules:' is a directive too, in a list as well: refused" 1 "$RC"
 has "and the refusal says why and what to do" "Every line starting with 'Rules:' is a directive, a list item too: reword" "$ERR"
 
-run "$HIVE" task t1 "$T/no-such-brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/no-such-brief.md"
 eq "a brief file that cannot be read is refused" 1 "$RC"
 has "and the drone's current brief stays too" "written by hand" "$(cat "$B" 2>/dev/null)"
 
 brief "# Task" "Do the thing."
-run env HIVE_NO_RULES=1 "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run env HIVE_NO_RULES=1 "$HIVE" task t1 "$T/brief.md"
 eq "HIVE_NO_RULES=1 lets a brief without boundaries through" 0 "$RC"
 
 brief "# Task" "Rules: repo" "" "Do the thing." "" "Rules: review"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 G=$(cat "$B")
 eq "two directive lines are one: accepted" 0 "$RC"
 has "with the blocks of both, in order" $'- REPO-1\n\n- REVIEW-1' "$G"
@@ -318,52 +322,52 @@ hasnt "and the second line does not stay behind" "Rules: review" "$G"
 eq "under one heading" 1 "$(grep -c '^## Boundaries' "$B")"
 
 brief "# Task" "### Rules of the game" "- be nice"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a heading that only starts with 'Rules' is no boundaries section" 1 "$RC"
 
 brief "# Task" "~~~" "Rules: repo" "~~~"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a 'Rules:' line inside a ~~~ fence is text" 1 "$RC"
 
 brief "# Task" "Example:" "" "    Rules: nosuch" "" "Rules: repo"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "an indented code line is not a directive" 0 "$RC"
 
 brief "# Task" 'Rules: `repo`, `review`'
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "block names in backticks work" 0 "$RC"
 
 printf '\xef\xbb\xbfRules: repo\nDo the thing.\n' > "$T/brief.md"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a brief starting with a BOM works" 0 "$RC"
 
 brief "# Task" "**Rules:** review"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a bold 'Rules:' line is a directive too" 0 "$RC"
 has "with the common block and the named one only" $'## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1' "$(cat "$B")"
 
 brief "# Task" "rules: review"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a lowercase 'rules:' line is a directive" 0 "$RC"
 has "expanded like any other" $'## Boundaries (absolute)\n\n- COMMON-1\n- COMMON-2\n\n- REVIEW-1' "$(cat "$B")"
 
 brief "# Task" "Rules: Common review"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "'Common' with a capital is the common block, not a missing one" 0 "$RC"
 eq "and it comes once" 1 "$(grep -c -- '- COMMON-1' "$B")"
 
 printf '5\n' > "$HIVE_DIR/drones/t1/.sweep-bgunknown"; : > "$HIVE_DIR/drones/t1/.sweep-noscan"
 brief "# Task" "Rules: repo"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a new task resets the sweep's verdicts, the /proc count included" "" "$(ls -A "$HIVE_DIR/drones/t1" | grep '^\.sweep-')"
 
 rm -f "$HIVE_RULES_DIR/common.md"
 brief "# Task" "Rules: review"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "without common.md the named blocks still work" 0 "$RC"
 has "on their own" $'## Boundaries (absolute)\n\n- REVIEW-1' "$(cat "$B")"
 brief "# Task" "Rules:"
-run "$HIVE" task t1 "$T/brief.md"
+turn_over t1; run "$HIVE" task t1 "$T/brief.md"
 eq "a 'Rules:' line naming nothing, without common.md, is refused" 1 "$RC"
 has "saying so" "has no common.md" "$ERR"
 rm -rf "$HIVE_DIR/drones/t1"
@@ -545,16 +549,16 @@ mkdrone g2 wG:p2 working "test-sid-$$-g2"
 G2="$HIVE_DIR/drones/g2"
 echo '{"tokens":700000,"limit":600000,"warned_at":600000,"pending":false}' > "$G2/.ctx-guard"
 brief "# Big analysis" "Rules: repo" "Context: large" "" "Read everything."
-run "$HIVE" task g2 "$T/brief.md"
+turn_over g2; run "$HIVE" task g2 "$T/brief.md"
 eq "'Context: large' is recorded as no limit" off \
   "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
 eq "a new task starts the guard afresh" "" "$(ls "$G2/.ctx-guard" 2>/dev/null)"
 brief "# Bigger" "Rules: repo" "- Context: 900k"
-run "$HIVE" task g2 "$T/brief.md"
+turn_over g2; run "$HIVE" task g2 "$T/brief.md"
 eq "'Context: 900k' sets that limit" 900000 \
   "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
 brief "# Next" "Rules: repo" "Context: we moved the API last week."
-run "$HIVE" task g2 "$T/brief.md"
+turn_over g2; run "$HIVE" task g2 "$T/brief.md"
 eq "a prose 'Context:' line is no header; a task without one has the default limit" "" \
   "$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['ctx_limit'])" "$G2/meta.json")"
 G3T="$T/g2.jsonl"; usage_line false 2 450000 1000 > "$G3T"
