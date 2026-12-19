@@ -104,17 +104,18 @@ type Clearer interface {
 }
 
 // PromptPending is the text a human left in the input field of the drone in pane, read the way
-// the drone's engine draws it; "" when it is clean. A pane herdr cannot read counts as clean, and
-// a drone of an engine this binary does not know is read as Claude Code.
-func PromptPending(ctx context.Context, h herdr.Client, pane string, m *drone.Meta) string {
+// the drone's engine draws it; "" when it is clean. A pane herdr cannot read is an error, never
+// clean: typing into it could send what a human left there. A drone of an engine this binary does
+// not know is read as Claude Code.
+func PromptPending(ctx context.Context, h herdr.Client, pane string, m *drone.Meta) (string, error) {
 	screen, err := h.PaneRead(ctx, pane, herdr.ReadOpts{Lines: 60, ANSI: true})
 	if err != nil {
-		return ""
+		return "", err
 	}
 	if e, err := ForMeta(m); err == nil {
-		return e.PromptPending(screen)
+		return e.PromptPending(screen), nil
 	}
-	return drone.PendingText(screen)
+	return drone.PendingText(screen), nil
 }
 
 // LaunchSpec is everything an engine needs to start a drone.
