@@ -383,6 +383,12 @@ func (e *Env) Revive(ctx context.Context, name, given string, accountGiven bool)
 	if err != nil {
 		return Die("revive: %s — nothing closed", err)
 	}
+	if sid == "" {
+		sid = e.discoverSession(ctx, eng, drone.MetaPath(f, name), meta)
+	}
+	if cwd != "" && sid == "" && eng.Caps().ResumeNeedsSession {
+		return Die("revive: %s has no %s session yet — the agent makes it at the first prompt and it was never recorded; nothing to resume (hive kill %s and spawn it again); nothing closed", name, eng.Name(), name)
+	}
 	if cwd == "" || (sid == "" && !assignsSession(eng)) {
 		return Die("revive: %s has no recorded session id or cwd — it cannot be resumed; nothing closed", name)
 	}
@@ -501,6 +507,12 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		if err != nil {
 			return Die("move: %s — nothing moved", err)
 		}
+		if sid == "" {
+			sid = e.discoverSession(ctx, eng, drone.MetaPath(sf, name), meta)
+		}
+		if cwd != "" && sid == "" && eng.Caps().ResumeNeedsSession {
+			return Die("move: %s has no %s session yet — the agent makes it at the first prompt and it was never recorded; it could not be resumed in front %s; nothing moved", name, eng.Name(), toL)
+		}
 		if cwd == "" || (sid == "" && !assignsSession(eng)) {
 			return Die("move: %s has no recorded session id or cwd — it could not be resumed in front %s; nothing moved", name, toL)
 		}
@@ -594,6 +606,30 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		fmt.Fprintf(e.Err, "move: could not tell %s its new paths — tell it: report to %s/report.md\n", name, dstDir)
 	}
 	return nil
+}
+
+// discoverSession finds the session id of a drone whose agent assigns it and whose first event
+// has not recorded it in meta.json, and records it there. Only an engine that cannot resume
+// without one (Caps.ResumeNeedsSession) is asked; an engine that starts such a drone afresh is
+// left to do so. "" when nothing is found.
+func (e *Env) discoverSession(ctx context.Context, eng engine.Engine, metaPath string, meta *drone.Meta) string {
+	d, ok := eng.(engine.SessionDiscoverer)
+	if !ok || !eng.Caps().ResumeNeedsSession {
+		return ""
+	}
+	var p herdr.Pane
+	if id := meta.Get("pane_id"); id != "" {
+		p, _ = e.Herdr.PaneGet(ctx, id)
+	}
+	sid, err := d.DiscoverSession(ctx, p, meta)
+	if err != nil || sid == "" {
+		return ""
+	}
+	if err := drone.SetMeta(metaPath, "session_id", sid); err != nil {
+		return ""
+	}
+	meta.Set("session_id", sid)
+	return sid
 }
 
 // assignsSession: the engine's agent assigns the session id (NewSessionID is ""). A drone of

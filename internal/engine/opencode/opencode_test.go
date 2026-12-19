@@ -23,7 +23,7 @@ func TestValidateMeta(t *testing.T) {
 		{`{"session_id":"ses_1","model":"a/b"}`, "runs engine 'claude', not opencode"},
 		{`{"engine":"codex","session_id":"ses_1","model":"a/b"}`, "runs engine 'codex', not opencode"},
 		{`{"engine":"opencode","session_id":"0b6f8a3e-uuid","model":"a/b"}`, "opencode takes only ids starting with 'ses'"},
-		{`{"engine":"opencode","session_id":"","model":"a/b"}`, "opencode takes only ids starting with 'ses'"},
+		{`{"engine":"opencode","model":"a/b"}`, ""}, // no session yet: a new drone
 		{`{"engine":"opencode","session_id":"ses_1; rm -rf /","model":"a/b"}`, "opencode takes only ids starting with 'ses'"},
 		{`{"engine":"opencode","session_id":"ses_1"}`, "has no model"},
 		{`{"engine":"opencode","session_id":"ses_1","model":"gpt-4"}`, "opencode takes <provider>/<model>"},

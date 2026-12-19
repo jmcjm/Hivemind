@@ -5,8 +5,6 @@ package opencode
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -20,6 +18,7 @@ import (
 
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
+	"github.com/jmcjm/Hivemind/internal/herdr"
 )
 
 // Engine is opencode.
@@ -35,7 +34,7 @@ func (Engine) HerdrKind() string { return "opencode" }
 // Caps: no hive accounts (credentials live in opencode's own store), signals through a plugin, and
 // models named <providerID>/<modelID>.
 func (Engine) Caps() engine.Caps {
-	return engine.Caps{Accounts: false, NativeHooks: false, ModelSyntax: "provider/model"}
+	return engine.Caps{Accounts: false, NativeHooks: false, ModelSyntax: "provider/model", ResumeNeedsSession: true}
 }
 
 // MinVersion is the oldest opencode a drone runs on: the version the engine, its plugin and its
@@ -117,18 +116,28 @@ func newerWarning(ctx context.Context) string {
 	return fmt.Sprintf("opencode %s is newer than the %d.%d line hive was verified on — if the drone sends no letters or hive says it to a half-typed prompt, its events or input box changed", text, LatestVerified[0], LatestVerified[1])
 }
 
-// NewSessionID is ses_ and 32 lowercase hex digits. opencode refuses a session id that does not
-// start with "ses", and --session creates a missing session under exactly the id given.
-func (Engine) NewSessionID() (string, error) {
-	var b [16]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
+// NewSessionID is "": opencode makes the session at the drone's first prompt, and the hive-drone
+// plugin reports its id (session-start), which the core records in meta.json. hive does not make
+// opencode's ids itself: their format is opencode's own business (it encodes the creation time,
+// and its free models refuse a session whose id does not).
+func (Engine) NewSessionID() (string, error) { return "", nil }
+
+// DiscoverSession is the session id of a drone whose plugin has not recorded it: the one herdr's
+// opencode integration reports for the pane. opencode's session list is not asked: it holds
+// every session of the machine's opencode, and nothing in it tells the drone's from another in
+// the same directory.
+func (Engine) DiscoverSession(_ context.Context, p herdr.Pane, m *drone.Meta) (string, error) {
+	if sid := m.Get("session_id"); sid != "" {
+		return sid, nil
 	}
-	return "ses_" + hex.EncodeToString(b[:]), nil
+	if p.AgentSession != nil && sessionRE.MatchString(p.AgentSession.Value) {
+		return p.AgentSession.Value, nil
+	}
+	return "", nil
 }
 
-// sessionRE is the shape of opencode's session ids: hive's ses_<hex> and opencode's own
-// (ses_d749cbda4ffek4cAv0F5Qh08bv).
+// sessionRE is the shape of opencode's session ids: opencode's own (ses_d749cbda4ffek4cAv0F5Qh08bv)
+// and the ses_<32 hex> earlier hives made.
 var sessionRE = regexp.MustCompile(`^ses[A-Za-z0-9_]+$`)
 
 // modelRE is <providerID>/<modelID>, split at the first '/': the model id may hold more of them
@@ -138,8 +147,8 @@ var modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[^\s/][^\s]*$`)
 // ValidModel reports whether m is a model opencode can be given: <providerID>/<modelID>.
 func ValidModel(m string) bool { return modelRE.MatchString(m) }
 
-// ValidateMeta checks what revive and move resume an opencode drone from: the engine, a session
-// id opencode accepts, and the model.
+// ValidateMeta checks what an opencode drone is started or resumed from: the engine, a session id
+// opencode accepts (or none), and the model.
 func (Engine) ValidateMeta(m *drone.Meta) error {
 	name := m.Get("name")
 	if e := m.Get("engine"); e != "opencode" {
@@ -148,7 +157,9 @@ func (Engine) ValidateMeta(m *drone.Meta) error {
 		}
 		return fmt.Errorf("drone %s runs engine '%s', not opencode", name, e)
 	}
-	if sid := m.Get("session_id"); !sessionRE.MatchString(sid) {
+	// No session is a drone opencode has not made one for yet: spawn starts it so, and revive and
+	// move refuse it (Caps.ResumeNeedsSession).
+	if sid := m.Get("session_id"); sid != "" && !sessionRE.MatchString(sid) {
 		return fmt.Errorf("drone %s has session id '%s' — opencode takes only ids starting with 'ses'", name, sid)
 	}
 	// hive has no default model: one the user's opencode would pick could be any provider's.

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine/opencode"
 )
 
@@ -151,6 +152,10 @@ func TestOpencodePluginMailsTheCoordinator(t *testing.T) {
 		}
 		if c, _ := os.ReadFile(filepath.Join(dd, opencode.ContextFile)); !strings.HasPrefix(string(c), `{"tokens":1250,"at":`) {
 			t.Errorf(".context %q, want 1250 tokens (input + cache read + cache write)", c)
+		}
+		// opencode made the session; the plugin reported the root's id and revive resumes it.
+		if m, _ := drone.LoadMeta(filepath.Join(dd, "meta.json")); m == nil || m.Get("session_id") != root {
+			t.Errorf("meta.json does not record the root session %s: %v", root, m)
 		}
 	})
 

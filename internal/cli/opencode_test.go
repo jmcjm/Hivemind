@@ -107,11 +107,11 @@ func TestOpencodeSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sid := meta.Get("session_id")
-	if meta.Get("engine") != "opencode" || meta.Get("model") != "groq/openai/gpt-oss-20b" || meta.Get("account") != "" || !strings.HasPrefix(sid, "ses_") || len(sid) != 36 {
+	// opencode makes the session at the first prompt: hive records none yet.
+	if meta.Get("engine") != "opencode" || meta.Get("model") != "groq/openai/gpt-oss-20b" || meta.Get("account") != "" || meta.Get("session_id") != "" {
 		t.Errorf("meta: %s", meta.JQ())
 	}
-	if !strings.Contains(out, "model=groq/openai/gpt-oss-20b account=opencode") || !strings.Contains(out, "sid="+sid) {
+	if !strings.Contains(out, "model=groq/openai/gpt-oss-20b account=opencode") {
 		t.Errorf("spawn lines:\n%s", out)
 	}
 
@@ -119,7 +119,7 @@ func TestOpencodeSpawn(t *testing.T) {
 	if len(starts) != 1 || !slices.Contains(starts[0], "opencode") || starts[0][slices.Index(starts[0], "--kind")+1] != "opencode" {
 		t.Fatalf("agent start: %q", starts)
 	}
-	if got, want := afterDash(starts[0]), []string{"--standalone", "--auto", "--session", sid}; !slices.Equal(got, want) {
+	if got, want := afterDash(starts[0]), []string{"--standalone", "--auto"}; !slices.Equal(got, want) {
 		t.Errorf("argv %q, want %q", got, want)
 	}
 	creates := callsOf(t, "tab", "create")
@@ -251,8 +251,21 @@ func TestOpencodeReviveAndMove(t *testing.T) {
 		t.Fatalf("spawn: exit %d\n%s%s", code, out, errs)
 	}
 	metaPath := filepath.Join(d, "drones/gamma/meta.json")
-	meta, _ := drone.LoadMeta(metaPath)
-	sid := meta.Get("session_id")
+
+	// Before its first prompt the drone has no session to resume: refused, nothing closed.
+	before := len(herdrCalls(t))
+	code, _, errs := run(t, "revive", "gamma")
+	if code != 1 || !strings.Contains(errs, "revive: gamma has no opencode session yet") || !strings.Contains(errs, "nothing closed") {
+		t.Errorf("revive before the first prompt: exit %d %s", code, errs)
+	}
+	for _, c := range herdrCalls(t)[before:] {
+		if c[1] == "close" {
+			t.Errorf("closed before refusing: %q", c)
+		}
+	}
+	// herdr's opencode integration saw the session: revive finds it there and records it.
+	const sid = "ses_d7408609fffePR0pzXDgdtcVeM"
+	t.Setenv("FAKE_SESSION_ID", sid)
 
 	code, out, errs := run(t, "revive", "gamma", "--account", "work")
 	if code != 0 || !strings.Contains(errs, "revive: --account ignored — opencode drones run without hive accounts") {
@@ -262,7 +275,7 @@ func TestOpencodeReviveAndMove(t *testing.T) {
 	if len(starts) != 2 || !slices.Equal(afterDash(starts[1]), []string{"--standalone", "--auto", "--session", sid}) {
 		t.Errorf("agent starts: %q", starts)
 	}
-	meta, _ = drone.LoadMeta(metaPath)
+	meta, _ := drone.LoadMeta(metaPath)
 	if meta.Get("engine") != "opencode" || meta.Get("model") != "a/b" || meta.Get("session_id") != sid {
 		t.Errorf("meta after revive: %s", meta.JQ())
 	}
@@ -282,7 +295,7 @@ func TestOpencodeReviveAndMove(t *testing.T) {
 	}
 
 	os.WriteFile(filepath.Join(d, "fronts/web/drones/gamma/meta.json"), []byte(`{"name":"gamma","pane_id":"w1:p9","session_id":"0b6f-uuid","cwd":"`+cwd+`","engine":"opencode","model":"a/b"}`), 0o644)
-	before := len(herdrCalls(t))
+	before = len(herdrCalls(t))
 	code, _, errs = run(t, "--front", "web", "revive", "gamma")
 	if code != 1 || !strings.Contains(errs, "opencode takes only ids starting with 'ses' — nothing closed") {
 		t.Errorf("revive of a bad meta: exit %d %s", code, errs)

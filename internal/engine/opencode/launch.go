@@ -100,13 +100,13 @@ func (Engine) Prepare(ctx context.Context, s engine.LaunchSpec) error {
 	return nil
 }
 
-// Launch is `opencode --standalone --auto --session <id>` and the pane's environment.
+// Launch is `opencode --standalone --auto [--session <id>]` and the pane's environment.
 //
 //   - --standalone: a private server per drone. Without it opencode attaches to the user's
 //     background service, which carries neither the drone's environment nor its config.
 //   - --auto approves what is not explicitly denied; the deny rules of the config still hold.
-//   - --session creates the session under hive's id, or resumes it: the same argv serves spawn,
-//     revive and move.
+//   - --session resumes the drone's session on revive and move. A new drone starts without it:
+//     opencode makes the session at the first prompt, and the plugin reports its id.
 //
 // The drone's config goes through OPENCODE_CONFIG_CONTENT, layered over the user's own (their
 // providers, credentials and MCP servers stay). opencode's implicit load of ~/.claude/CLAUDE.md
@@ -144,7 +144,11 @@ func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
 	if s.TmpDir != "" {
 		env["TMPDIR"] = s.TmpDir
 	}
-	return engine.Launch{Argv: []string{"--standalone", "--auto", "--session", s.SessionID}, Env: env}, nil
+	argv := []string{"--standalone", "--auto"}
+	if s.SessionID != "" {
+		argv = append(argv, "--session", s.SessionID)
+	}
+	return engine.Launch{Argv: argv, Env: env}, nil
 }
 
 // denyTools maps the disallowed tools to opencode permission keys; a name with no mapping is an

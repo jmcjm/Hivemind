@@ -52,6 +52,9 @@ type Caps struct {
 	Accounts    bool   // runs on hive's accounts (accounts.conf, --account)
 	NativeHooks bool   // signals through hook settings, not a plugin
 	ModelSyntax string // "claude-alias" | "provider/model" | ...
+	// ResumeNeedsSession: the agent assigns the session id, and a drone whose id was never
+	// recorded is not started afresh on revive or move but refused (after SessionDiscoverer).
+	ResumeNeedsSession bool
 }
 
 // Optional capabilities, found by type assertion.
