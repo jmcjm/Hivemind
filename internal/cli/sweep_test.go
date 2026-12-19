@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -81,5 +82,23 @@ func TestSweepDeliversATurnLetterTheHookCouldNot(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(d, "drones/beta/.unsent")); err == nil {
 		t.Error("the delivered letter is still kept")
+	}
+}
+
+// A drone whose brief was written before a night the machine spent off is not reported as
+// working all those hours: only the time the sweep saw it working counts.
+func TestSweepWorkingTimeLeavesOutTheNightOff(t *testing.T) {
+	d := swarm(t)
+	t.Setenv("HIVE_DISK_WARN_PCT", "100")
+	t.Setenv("FAKE_AGENT_STATUS", "working")
+	brief := filepath.Join(d, "drones/beta/brief.md")
+	os.WriteFile(brief, []byte("# Brief: beta\n"), 0o644)
+	evening := time.Now().Add(-10 * time.Hour)
+	os.Chtimes(brief, evening, evening)
+	if code, out, errs := run(t, "sweep"); code != 0 || strings.Contains(out, "working") {
+		t.Fatalf("sweep: exit %d\n%s%s", code, out, errs)
+	}
+	if l := eventLetters(t, d); len(l) != 0 {
+		t.Errorf("letters after a night off: %v", l)
 	}
 }
