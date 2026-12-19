@@ -125,12 +125,23 @@ func (Engine) Dialog(string) engine.Dialog { return engine.Dialog{Kind: engine.N
 func (Engine) PromptPending(string) string { return "" }
 
 // ParseEvent reads the payload the hive-drone plugin sends with each signal:
-// {"message":…, "session_id":…, "subagent":bool}. A subagent's event is not the drone's own.
+// {"message":…, "session_id":…, "subagent":bool, "tokens":{input, output, reasoning,
+// cache:{read, write}}}. The tokens are the usage of the session's last model step; the context
+// they stand for is input + cache.read + cache.write, the claude guard's formula. A subagent's
+// turn end or failure is not the drone's own and is ignored; a decision is forwarded whoever
+// raised it, since a real one must never be silenced.
 func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent, bool, error) {
 	var p struct {
 		Message   string `json:"message"`
 		SessionID string `json:"session_id"`
 		Subagent  bool   `json:"subagent"`
+		Tokens    struct {
+			Input int `json:"input"`
+			Cache struct {
+				Read  int `json:"read"`
+				Write int `json:"write"`
+			} `json:"cache"`
+		} `json:"tokens"`
 	}
 	data, err := io.ReadAll(stdin)
 	if err != nil {
@@ -141,12 +152,14 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 			return engine.DroneEvent{}, false, err
 		}
 	}
-	ev := engine.DroneEvent{Message: p.Message, SessionID: p.SessionID, Subagent: p.Subagent}
+	ev := engine.DroneEvent{Message: p.Message, SessionID: p.SessionID, Subagent: p.Subagent,
+		Tokens: p.Tokens.Input + p.Tokens.Cache.Read + p.Tokens.Cache.Write}
 	switch k {
 	case engine.HookTurn:
 		ev.Kind = engine.TurnEnded
 	case engine.HookDecision:
 		ev.Kind = engine.Decision
+		return ev, true, nil
 	case engine.HookFailed:
 		ev.Kind = engine.TurnFailed
 	case engine.HookSessionStart:
