@@ -366,18 +366,36 @@ func (e *Env) Revive(ctx context.Context, name, given string, accountGiven bool)
 	if accountGiven {
 		account = given
 	}
-	if sid == "" || cwd == "" {
-		return Die("revive: %s has no recorded session id or cwd — it cannot be resumed; nothing closed", name)
-	}
 	eng, err := engine.ForMeta(meta)
 	if err != nil {
 		return Die("revive: %s — nothing closed", err)
+	}
+	if cwd == "" || (sid == "" && !assignsSession(eng)) {
+		return Die("revive: %s has no recorded session id or cwd — it cannot be resumed; nothing closed", name)
 	}
 	if err := eng.ValidateMeta(meta); err != nil {
 		return Die("revive: %s — nothing closed", err)
 	}
 	if err := eng.Check(ctx); err != nil {
 		return Die("revive: %s — nothing closed", err)
+	}
+	if sid == "" {
+		fmt.Fprintf(e.Out, "revive: %s never got its first prompt — no session to resume, it starts afresh\n", name)
+	}
+	if h, ok := eng.(engine.AccountHomes); ok && eng.Caps().Accounts {
+		// The session belongs to the account it ran on: no move between accounts.
+		if accountGiven && accounts.Label(normal(given)) != accounts.Label(was) {
+			return Die("revive: %s drones stay on the account they ran on (%s) — no account move on revive; nothing closed", eng.Name(), accounts.Label(was))
+		}
+		dir, err := h.AccountDir(m.Home, normal(was))
+		if err == nil {
+			err = h.CheckAccount(ctx, normal(was), dir)
+		}
+		if err != nil {
+			return Die("revive: %s — nothing closed", err)
+		}
+		drone.Close(ctx, e.Herdr, m, f, name)
+		return e.Spawn(ctx, Options{Name: name, Cwd: cwd, Account: was, AccountGiven: true, Resume: true})
 	}
 	if !eng.Caps().Accounts {
 		if accountGiven {
@@ -466,15 +484,26 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		if meta.Get("adopted") == "True" {
 			return Die("move: %s is adopted and has no swarm env yet — revive it where it is first: hive --front %s revive %s", name, fromL, name)
 		}
-		if sid == "" || cwd == "" {
+		eng, err := engine.ForMeta(meta)
+		if err != nil {
+			return Die("move: %s — nothing moved", err)
+		}
+		if cwd == "" || (sid == "" && !assignsSession(eng)) {
 			return Die("move: %s has no recorded session id or cwd — it could not be resumed in front %s; nothing moved", name, toL)
 		}
-		if eng, err := engine.ForMeta(meta); err != nil {
-			return Die("move: %s — nothing moved", err)
-		} else if err := eng.ValidateMeta(meta); err != nil {
+		if err := eng.ValidateMeta(meta); err != nil {
 			return Die("move: %s — nothing moved", err)
 		} else if err := eng.Check(ctx); err != nil {
 			return Die("move: %s — nothing moved", err)
+		}
+		if h, ok := eng.(engine.AccountHomes); ok && eng.Caps().Accounts {
+			dir, err := h.AccountDir(m.Home, normal(account))
+			if err == nil {
+				err = h.CheckAccount(ctx, normal(account), dir)
+			}
+			if err != nil {
+				return Die("move: %s — nothing moved", err)
+			}
 		}
 	}
 	dst := e.In(toL)
@@ -550,6 +579,13 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		fmt.Fprintf(e.Err, "move: could not tell %s its new paths — tell it: report to %s/report.md\n", name, dstDir)
 	}
 	return nil
+}
+
+// assignsSession: the engine's agent assigns the session id (NewSessionID is ""). A drone of
+// such an engine that never got its first prompt has none, and is started afresh.
+func assignsSession(eng engine.Engine) bool {
+	sid, err := eng.NewSessionID()
+	return err == nil && sid == ""
 }
 
 func touch(p string) {

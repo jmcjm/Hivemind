@@ -99,11 +99,15 @@ func PromptPending(ctx context.Context, h herdr.Client, pane string) string {
 
 // PendingText is the input-field text of a Claude Code screen read with --format ansi: the bright
 // characters after the last ❯, "" when there are none.
-func PendingText(screen string) string {
+func PendingText(screen string) string { return PendingAfter(screen, "❯") }
+
+// PendingAfter is the bright text after the last line that starts with glyph, the input field of
+// an agent whose prompt is drawn with it.
+func PendingAfter(screen, glyph string) string {
 	last := ""
 	for _, raw := range pytext.SplitLines(screen) {
-		if strings.HasPrefix(pytext.Strip(sgr.ReplaceAllString(raw, "")), "❯") {
-			last = pytext.Strip(strings.TrimLeft(pytext.Strip(brightText(raw)), "❯"))
+		if strings.HasPrefix(pytext.Strip(sgr.ReplaceAllString(raw, "")), glyph) {
+			last = pytext.Strip(strings.TrimLeft(pytext.Strip(brightText(raw)), glyph))
 		}
 	}
 	return last

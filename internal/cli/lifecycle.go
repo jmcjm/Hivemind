@@ -9,6 +9,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/engine"
 	// The engines register themselves.
 	_ "github.com/jmcjm/Hivemind/internal/engine/claude"
+	_ "github.com/jmcjm/Hivemind/internal/engine/codex"
 	_ "github.com/jmcjm/Hivemind/internal/engine/opencode"
 	"github.com/jmcjm/Hivemind/internal/spawn"
 )
