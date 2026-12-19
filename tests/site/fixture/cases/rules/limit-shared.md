@@ -1,0 +1,2 @@
+- Never push without the owner.
+- Commits without trailers.
