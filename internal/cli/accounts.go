@@ -156,6 +156,19 @@ func usageCmd(app *App) *cobra.Command {
 				}
 				timeout = n
 			}
+			// A codex account listed in accounts.conf reports its limits itself.
+			if conf, err := accounts.LoadConf(e.Conf, ""); err == nil {
+				if a, ok := conf.Find(accounts.Label(normalAccount(account))); ok && a.Engine == accounts.EngineCodex {
+					fmt.Fprintf(cmd.OutOrStdout(), "account: %s (codex)\n", a.Name)
+					text, code, why := e.CodexUsage(a, timeout)
+					if code != 0 {
+						fmt.Fprintln(os.Stderr, "hive: usage: "+why)
+						return &ExitError{Code: 1}
+					}
+					fmt.Fprint(cmd.OutOrStdout(), text)
+					return nil
+				}
+			}
 			if code, msg := e.Precheck(account, cwd); code != 0 {
 				fmt.Fprintln(os.Stderr, msg)
 				return &ExitError{Code: 1}
