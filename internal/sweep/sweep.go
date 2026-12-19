@@ -483,11 +483,7 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 		}
 		s.sweepAlert(ctx, f, name, "idle", "SWEEP: drone "+name+" sits "+st+" without a report", body, out)
 	case "working":
-		t, ok := mtime(filepath.Join(d, "brief.md"))
-		if !ok {
-			t = now
-		}
-		if age := now - t; age >= int64(s.Cfg.Secs("HIVE_WORKING_WARN", 3600)) {
+		if age := workedFor(d, now); age >= int64(s.Cfg.Secs("HIVE_WORKING_WARN", 3600)) {
 			s.sweepAlert(ctx, f, name, "working", fmt.Sprintf("SWEEP: drone %s working %d min, no report yet", name, age/60),
 				"Long tasks happen; if this one should not be one, check hive peek "+name, out)
 		}
@@ -509,4 +505,35 @@ func digits(s string) bool {
 		}
 	}
 	return true
+}
+
+// WorkGap is the longest silence between two sweep passes that still counts as working time. The
+// timer runs every 5 minutes; a longer silence means the machine, or its sweep, was off (a night
+// of suspend), and those hours are no drone's work.
+const WorkGap = 15 * 60
+
+// workedFor is how long, in seconds, the drone in dir has worked on its current brief as the
+// sweep passes saw it: the time between passes that found it working, each gap counted up to
+// WorkGap. Its .worktime keeps "<seconds> <last pass> <brief mtime>"; a new brief starts over.
+// The first pass counts the brief's age, up to WorkGap.
+func workedFor(dir string, now int64) int64 {
+	bt, ok := mtime(filepath.Join(dir, "brief.md"))
+	if !ok {
+		bt = now
+	}
+	p := filepath.Join(dir, ".worktime")
+	acc, last, brief := int64(0), int64(0), int64(-1)
+	if b, err := os.ReadFile(p); err == nil {
+		if f := strings.Fields(string(b)); len(f) == 3 {
+			acc, _ = strconv.ParseInt(f[0], 10, 64)
+			last, _ = strconv.ParseInt(f[1], 10, 64)
+			brief, _ = strconv.ParseInt(f[2], 10, 64)
+		}
+	}
+	if brief != bt {
+		acc, last = 0, bt
+	}
+	acc += min(max(now-last, 0), WorkGap)
+	os.WriteFile(p, []byte(fmt.Sprintf("%d %d %d\n", acc, now, bt)), 0o666)
+	return acc
 }
