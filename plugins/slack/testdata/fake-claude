@@ -1,0 +1,15 @@
+#!/bin/sh
+# A stand-in for claude in the reader's tests. Call N (counted in $FAKE_CLAUDE_DIR/calls) records
+# its arguments (args<N>, one per line) and its prompt (prompt<N>, the last argument), copies
+# stderr<N> to stderr and session<N>.jsonl to stdout, sleeps sleep<N> seconds ignoring SIGTERM when
+# that file exists, and exits with rc<N> (default 0). env<N> gets the environment.
+d=$FAKE_CLAUDE_DIR
+n=$(cat "$d/calls" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$d/calls"
+for a; do last=$a; done
+printf '%s\n' "$last" > "$d/prompt$n"
+printf '%s\n' "$@" > "$d/args$n"
+env > "$d/env$n"
+[ -f "$d/stderr$n" ] && cat "$d/stderr$n" >&2
+[ -f "$d/session$n.jsonl" ] && cat "$d/session$n.jsonl"
+if [ -f "$d/sleep$n" ]; then trap '' TERM; sleep "$(cat "$d/sleep$n")"; fi
+exit "$(cat "$d/rc$n" 2>/dev/null || echo 0)"
