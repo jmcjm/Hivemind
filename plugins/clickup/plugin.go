@@ -109,13 +109,39 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 			say(&warn, "%v — the start writes of %s are not made", err, task)
 			return out, nil
 		}
-		if !ok || rec.Task != task || rec.Modules != metaStr(ev.Drone.Meta, "modules") ||
-			rec.Impact != metaStr(ev.Drone.Meta, "impact") || time.Since(time.Unix(rec.At, 0)) > gateRecordMaxAge {
-			say(&warn, "the start writes of %s are not made: its gate did not check this brief", task)
+		title, _ := ev.Data["title"].(string)
+		brief, _ := ev.Data["brief"].(string)
+		fresh := ok && time.Since(time.Unix(rec.At, 0)) <= gateRecordMaxAge
+		if fresh && rec.Task == task && rec.Modules == metaStr(ev.Drone.Meta, "modules") && rec.Impact == metaStr(ev.Drone.Meta, "impact") {
+			p.Started(ctx, cfg, rec, title, &warn)
 			return out, nil
 		}
-		title, _ := ev.Data["title"].(string)
-		p.Started(ctx, cfg, rec, title, &warn)
+		// The gate's record and the meta disagree, or the record is lost. The installed brief says
+		// which of the two is this brief's: the meta is stale when its write failed, the record when
+		// it could not be written (another brief's is left over).
+		briefTask := ""
+		if b, err := os.ReadFile(brief); err == nil && brief != "" {
+			briefTask = BriefTask(string(b))
+		}
+		switch {
+		case briefTask != "" && briefTask == task:
+			// The start writes go to the queue as the meta and the brief give them.
+			r := startRecord{Drone: ev.Drone.Name, Front: front, Task: task, Title: title,
+				Modules: metaStr(ev.Drone.Meta, "modules"), Impact: metaStr(ev.Drone.Meta, "impact"),
+				Settled: p.settledOffline(ctx, cfg, front, ev.Drone.Name, task, brief)}
+			if err := queueStart(cfg, r); err != nil {
+				say(&warn, "could not queue the start writes of %s: %v", task, err)
+			} else {
+				say(&warn, "the gate's record of this brief is missing — clickup-sync makes the start writes of %s", task)
+			}
+		case briefTask != "" && fresh && rec.Task == briefTask:
+			// The meta still names the previous brief's task: the record is what the gate checked.
+			say(&warn, "meta.json names %s, not this brief's task %s — the start writes follow the gate's record", task, rec.Task)
+			p.Started(ctx, cfg, rec, title, &warn)
+		default:
+			say(&warn, "the start writes of %s are not made: its gate did not check this brief", task)
+		}
+		return out, nil
 	case hiveplugin.EventTurnEnded:
 		if ev.Report == nil || !ev.Report.Exists || task == "" {
 			return out, nil
@@ -135,6 +161,41 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 		}
 	}
 	return out, nil
+}
+
+// settledOffline are the collisions a brief's 'Collision checked' lines settle, counted on the task
+// cache and the drones at work as the gate counted them, without ClickUp: what the gate's record
+// would have held. A line that settles no collision counted now is left out.
+func (p *Plugin) settledOffline(ctx context.Context, cfg *Config, front, drone, task, briefPath string) string {
+	b, err := os.ReadFile(briefPath)
+	if err != nil || briefPath == "" {
+		return ""
+	}
+	h, err := cfg.ReadHeader(string(b))
+	if err != nil || len(h.Checked) == 0 {
+		return ""
+	}
+	var claims []Claim
+	if p.State != nil {
+		if sw, err := p.State(ctx); err == nil {
+			claims = Claims(sw, front, drone)
+		}
+	}
+	col := cfg.Collisions(p.client(cfg).Registry().Rows(), claims, task, h.Want(), false)
+	var out []Settled
+	for _, line := range h.Checked {
+		id, reason := splitChecked(line)
+		if reason == "" {
+			continue
+		}
+		for _, x := range col {
+			if x.ID == id {
+				out = append(out, Settled{id, reason, x.Shared})
+				break
+			}
+		}
+	}
+	return settledText(out)
 }
 
 // moveTask hands a moved drone's task to its new front, with a comment saying so.
