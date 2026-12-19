@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmcjm/Hivemind/internal/config"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
 
@@ -24,6 +26,7 @@ type box struct {
 	home, bin, hive string
 	systemctlLog    string
 	out, err        bytes.Buffer
+	plugins         *plugin.Registry
 }
 
 func newBox(t *testing.T) *box {
@@ -76,7 +79,7 @@ func (b *box) install(managed bool) {
 		Systemctl:  filepath.Join(b.bin, "systemctl"), Herdr: filepath.Join(b.bin, "herdr"),
 		Claude: filepath.Join(b.bin, "claude"), Zsh: filepath.Join(b.bin, "no-zsh"),
 		Getenv: func(k string) string { return env[k] },
-		Out:    &b.out, Err: &b.err,
+		Out:    &b.out, Err: &b.err, Plugins: b.plugins,
 	})
 	if err != nil {
 		b.t.Fatalf("install: %v\n%s%s", err, b.out.String(), b.err.String())
@@ -410,5 +413,62 @@ func TestNoShimWithoutTheBinary(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(skill, s)); err == nil {
 			t.Errorf("%s was written although the binary was not installed", s)
 		}
+	}
+}
+
+// The jobs of an enabled plugin get units that run hive plugin run, with a machine's calendar
+// override; its skill.doc text joins the site's in SKILL.local.md. Disabled again, its units go.
+func TestPluginJobUnitsAndSkillDoc(t *testing.T) {
+	b := newBox(t)
+	hd := b.hiveDir()
+	src, _ := os.ReadFile("../../tests/plugins/hive-echo")
+	os.MkdirAll(filepath.Join(hd, "plugins/bin"), 0o755)
+	os.WriteFile(filepath.Join(hd, "plugins/bin/hive-echo"), src, 0o755)
+	os.MkdirAll(filepath.Join(hd, "text"), 0o755)
+	os.WriteFile(filepath.Join(hd, "text/skill.doc.md"), []byte("Site doc.\n"), 0o644)
+	load := func(conf string) {
+		os.WriteFile(filepath.Join(hd, "hive.conf"), []byte(conf), 0o644)
+		env := map[string]string{"HOME": b.home, "HIVE_DIR": hd}
+		cfg, _ := config.LoadEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+		b.plugins = plugin.Load(cfg, nil, "hive")
+	}
+	load("HIVE_PLUGINS=echo\nHIVE_JOB_ECHO_SLEEPY_CALENDAR=hourly; *-*-* 12:00\n")
+	b.install(true)
+	units := ".config/systemd/user/"
+	if got := b.read(units + "hive-echo-tick.service"); !strings.Contains(got, "ExecStart=%h/.claude/skills/hivemind/hive plugin run echo tick\n") ||
+		!strings.HasPrefix(got, "# hive plugin job echo tick\n") {
+		t.Errorf("tick service:\n%s", got)
+	}
+	if got := b.read(units + "hive-echo-tick.timer"); !strings.Contains(got, "OnCalendar=*:0/5\nOnCalendar=Mon *-*-* 07:00\n") {
+		t.Errorf("tick timer:\n%s", got)
+	}
+	if got := b.read(units + "hive-echo-sleepy.timer"); !strings.Contains(got, "OnCalendar=hourly\nOnCalendar=*-*-* 12:00\nAccuracySec") {
+		t.Errorf("sleepy timer (calendar overridden):\n%s", got)
+	}
+	if got := b.read(".claude/skills/hivemind/SKILL.local.md"); got != "Site doc.\n\nECHO TEXT skill.doc\n" {
+		t.Errorf("SKILL.local.md: %q", got)
+	}
+	for _, want := range []string{"enable --now hive-echo-sleepy.timer", "enable --now hive-echo-tick.timer"} {
+		if !strings.Contains(b.log(), want) {
+			t.Errorf("systemctl log lacks %q:\n%s", want, b.log())
+		}
+	}
+
+	os.Remove(b.systemctlLog)
+	load("")
+	b.install(true)
+	for _, u := range []string{"hive-echo-tick.service", "hive-echo-tick.timer", "hive-echo-sleepy.timer"} {
+		if _, err := os.Stat(filepath.Join(b.home, units, u)); err == nil {
+			t.Errorf("%s stayed after the plugin was disabled", u)
+		}
+	}
+	if !strings.Contains(b.log(), "disable --now hive-echo-tick.timer") || !strings.Contains(b.log(), "daemon-reload") {
+		t.Errorf("systemctl log:\n%s", b.log())
+	}
+	if got := b.read(".claude/skills/hivemind/SKILL.local.md"); got != "Site doc.\n" {
+		t.Errorf("SKILL.local.md without the plugin: %q", got)
+	}
+	if _, err := os.Stat(filepath.Join(b.home, units, "hive-sweep.timer")); err != nil {
+		t.Errorf("hive's own timer went with the plugin's: %v", err)
 	}
 }

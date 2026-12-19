@@ -34,8 +34,10 @@ import (
 
 	hivemind "github.com/jmcjm/Hivemind"
 	"github.com/jmcjm/Hivemind/internal/hooks"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/schedule"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // Options says what to install where.
@@ -45,6 +47,10 @@ type Options struct {
 	Home    string // $HOME
 	HiveDir string // the swarm's directory (HIVE_DIR, default ~/.herdr-hive)
 	Exe     string // the hive binary to install: normally the running one
+
+	// Plugins are the machine's plugins: their jobs get units, their skill.doc text SKILL.local.md.
+	// nil: none.
+	Plugins *plugin.Registry
 
 	// Completion holds the generated completion scripts, "bash" and "zsh".
 	Completion map[string][]byte
@@ -95,9 +101,10 @@ func (o *Options) unitDir() string {
 
 type run struct {
 	*Options
-	ctx    context.Context
-	stamp  string
-	failed bool
+	ctx        context.Context
+	stamp      string
+	failed     bool
+	staleUnits bool
 }
 
 func (r *run) ok(f string, a ...any)   { fmt.Fprintf(r.Out, "  ✓ "+f+"\n", a...) }
@@ -237,6 +244,20 @@ func (r *run) skillFiles() error {
 		if c {
 			changed = append(changed, s)
 		}
+	}
+	// The machine's additions to the skill: the site's text/skill.doc.md and the plugins' texts,
+	// as SKILL.local.md, which SKILL.md points at. Nothing to add: no file.
+	local := filepath.Join(dir, "SKILL.local.md")
+	if doc := r.Plugins.Slot(r.ctx, r.HiveDir, plugin.TextCtx{Slot: hiveplugin.SlotSkillDoc}); doc != "" {
+		c, err := putFile(local, []byte(doc+"\n"), 0o644, "")
+		if err != nil {
+			return err
+		}
+		if c {
+			changed = append(changed, "SKILL.local.md")
+		}
+	} else if os.Remove(local) == nil {
+		changed = append(changed, "SKILL.local.md (removed)")
 	}
 	if len(changed) > 0 {
 		r.ok("skill in %s (%d file(s) written)", dir, len(changed))
@@ -475,7 +496,8 @@ func (r *run) units() error {
 	}
 	// The bash hive's ClickUp safety net: ClickUp is the external plugin hive-clickup now, and
 	// its timer stays only where ClickUp is configured.
-	if _, err := os.Stat(filepath.Join(r.HiveDir, "clickup", "config")); errors.Is(err, os.ErrNotExist) {
+	clickupPlugin := r.Plugins.Enabled("clickup")
+	if _, err := os.Stat(filepath.Join(r.HiveDir, "clickup", "config")); errors.Is(err, os.ErrNotExist) && !clickupPlugin {
 		if _, err := os.Stat(filepath.Join(dir, "hive-clickup-sync.timer")); err == nil {
 			r.systemctl("disable", "--now", "hive-clickup-sync.timer")
 			os.Remove(filepath.Join(dir, "hive-clickup-sync.timer"))
@@ -484,6 +506,13 @@ func (r *run) units() error {
 			r.ok("hive-clickup-sync.timer removed (no ClickUp config in %s)", filepath.Join(r.HiveDir, "clickup"))
 		}
 	}
+	// The jobs of the enabled plugins: hive-<plugin>-<job>.service/.timer. Units of a job that is
+	// gone (its plugin disabled, the job dropped from its manifest) are disabled and removed.
+	pluginTimers, err := r.pluginUnits(dir, exe, put)
+	if err != nil {
+		return err
+	}
+	reload = reload || r.staleUnits
 	if reload {
 		if _, err := r.systemctl("daemon-reload"); err != nil {
 			r.warn("systemctl --user daemon-reload failed: %v", err)
@@ -509,7 +538,61 @@ func (r *run) units() error {
 	if jobs > 0 {
 		r.ok("%d schedule job(s) run %s", jobs, exe)
 	}
+	for _, t := range pluginTimers {
+		if _, err := r.systemctl("enable", "--now", t); err != nil {
+			r.warn("could not enable %s — run: systemctl --user enable --now %s", t, t)
+			continue
+		}
+		r.ok("%s enabled (plugin job)", t)
+	}
 	return nil
+}
+
+// pluginUnits writes the units of the enabled plugins' jobs and returns their timers; it removes
+// the units of plugin jobs no longer there (r.staleUnits then says a reload is due).
+func (r *run) pluginUnits(dir, exe string, put func(string, []byte) error) ([]string, error) {
+	for _, p := range r.Plugins.Problems() {
+		r.warn("%s — its jobs' units are left as they are", p)
+	}
+	want := map[string]bool{}
+	var timers []string
+	for _, u := range r.Plugins.JobUnits(unitPath(r.Home, exe), unitPATH) {
+		want[u.Name] = true
+		if err := put(u.Name, []byte(u.Content)); err != nil {
+			return nil, err
+		}
+		if strings.HasSuffix(u.Name, ".timer") {
+			timers = append(timers, u.Name)
+		}
+	}
+	broken := map[string]bool{}
+	for _, p := range r.Plugins.Problems() {
+		broken[p.Name] = true
+	}
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		n := e.Name()
+		if want[n] || !strings.HasPrefix(n, "hive-") {
+			continue
+		}
+		b, err := os.ReadFile(filepath.Join(dir, n))
+		if err != nil || !bytes.HasPrefix(b, []byte(plugin.UnitPrefix)) {
+			continue
+		}
+		// A plugin that did not load keeps its units: a broken binary must not cost the timers.
+		owner, _, _ := strings.Cut(strings.TrimPrefix(string(b), plugin.UnitPrefix), " ")
+		if broken[owner] {
+			continue
+		}
+		if strings.HasSuffix(n, ".timer") {
+			r.systemctl("disable", "--now", n)
+		}
+		if os.Remove(filepath.Join(dir, n)) == nil {
+			r.staleUnits = true
+			r.ok("%s removed (its plugin job is gone)", n)
+		}
+	}
+	return timers, nil
 }
 
 func (r *run) claudeMD() error {

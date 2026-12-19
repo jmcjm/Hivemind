@@ -25,6 +25,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 )
 
 // Env is what a hook runs with.
@@ -37,6 +38,8 @@ type Env struct {
 	Exe string
 	// ArmText is what `hive _arm` prints: how a coordinator gets its listener.
 	ArmText string
+	// Plugins are the machine's plugins: drone events, text slots. nil: none.
+	Plugins *plugin.Registry
 
 	Stdin  io.Reader
 	Stdout io.Writer
@@ -84,8 +87,12 @@ var hooks = map[string]hook{
 	"drone-event":           droneEvent,
 	"drone-deny":            droneDeny,
 	"drone-context-guard":   droneContextGuard,
-	clickupFollowUp:         clickupSync,
+	followUp:                turnFollowUp,
+	followUpOld:             turnFollowUp,
 }
+
+// internal: a follow-up a hook starts itself, never named by a settings file.
+func internal(name string) bool { return name == followUp || name == followUpOld }
 
 // Aliases are the short names of the migration plan (§1.4).
 var aliases = map[string]string{
@@ -102,7 +109,7 @@ var aliases = map[string]string{
 func Names() []string {
 	var out []string
 	for n := range hooks {
-		if n != clickupFollowUp {
+		if !internal(n) {
 			out = append(out, n)
 		}
 	}
@@ -125,7 +132,7 @@ func Canonical(name string) (string, bool) {
 	if a, ok := aliases[name]; ok {
 		return a, true
 	}
-	if _, ok := hooks[name]; ok && name != clickupFollowUp {
+	if _, ok := hooks[name]; ok && !internal(name) {
 		return name, true
 	}
 	return "", false

@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,6 +14,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 )
 
 // Build identifies the binary; main sets it from -ldflags.
@@ -28,6 +30,10 @@ type App struct {
 	Herdr  herdr.Client
 	Build  Build
 	Front  paths.Resolved
+
+	plugins *plugin.Registry
+	// pluginFront is the --front given before a plugin command's name, nil without one.
+	pluginFront *string
 }
 
 // ExitError ends the process with Code. A non-empty Msg is printed as "hive: <Msg>" on stderr.
@@ -68,7 +74,10 @@ func NewRoot(app *App, extra ...*cobra.Command) *cobra.Command {
 	root.AddCommand(lifecycleCmds(app)...)
 	root.AddCommand(gateCmd(app), sweepCmd(app), cleanCmd(app), scheduleCmd(app))
 	root.AddCommand(hookCmd(app), installCmd(app))
+	root.AddCommand(pluginCmd(app), stateCmd(app))
 	root.AddCommand(extra...)
+	// Main finds the app through the root's context to add the plugins' commands.
+	root.SetContext(context.WithValue(context.Background(), appKey{}, app))
 	return root
 }
 
@@ -109,9 +118,15 @@ func (app *App) setup(cmd *cobra.Command, _ []string) error {
 		return errors.New("herdr not found in PATH")
 	}
 	flag := cmd.Flag("front")
+	fv, fset := flag.Value.String(), flag.Changed
+	// A plugin command parses no flags: Main took the --front before its name out of its
+	// arguments and left it here.
+	if app.pluginFront != nil {
+		fv, fset = *app.pluginFront, true
+	}
 	r, err := paths.Resolve(app.Config, paths.Args{
-		Flag:    flag.Value.String(),
-		FlagSet: flag.Changed,
+		Flag:    fv,
+		FlagSet: fset,
 		Command: topLevel(cmd).Name(),
 	})
 	if err != nil {
@@ -132,10 +147,18 @@ func topLevel(cmd *cobra.Command) *cobra.Command {
 // Main runs the root on args and returns the process exit code, printing errors as
 // "hive: <message>" on stderr.
 func Main(root *cobra.Command, args []string, stderr io.Writer) int {
+	if app := appOf(root); app != nil {
+		app.addPluginCommands(root, args)
+		args = app.pluginArgs(root, args)
+	}
 	root.SetArgs(args)
 	err := root.Execute()
 	if err == nil {
 		return 0
+	}
+	var pc plugin.ExitCode
+	if errors.As(err, &pc) {
+		return int(pc)
 	}
 	var ee *ExitError
 	if errors.As(err, &ee) {

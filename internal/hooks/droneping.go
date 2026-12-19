@@ -1,18 +1,13 @@
 package hooks
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
-	"syscall"
-	"time"
 
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/mail"
@@ -105,14 +100,7 @@ func dronePing(ctx context.Context, e *Env, args []string) int {
 		body += "report: " + report
 	}
 
-	// With ClickUp tracking on, clickup-sync applies the report to its task first, so the subject
-	// says how that went. In the background: the hook never waits for the API.
-	if kind == "done" && hasReport && e.clickupOn(droneDir) {
-		if e.startClickupSync(kind, subject, body) {
-			return 0
-		}
-	}
-	e.send(ctx, kind, subject, body)
+	e.letter(ctx, droneDir, kind, subject, body, hasReport, note)
 	return 0
 }
 
@@ -187,9 +175,14 @@ func (e *Env) send(ctx context.Context, kind, subject, body string) {
 	p.Send(ctx, r.Front, "coord", mail.Message{From: e.env("HIVE_DRONE"), Kind: kind, Subject: subject, Body: body})
 }
 
-// clickupOn: ClickUp tracking is configured (HIVE_DIR/clickup/config), clickup-sync.sh is in the
-// skill directory, and the drone's meta.json names its task.
+// clickupOn: the bash-era ClickUp sync applies. ClickUp tracking is configured
+// (HIVE_DIR/clickup/config), clickup-sync.sh is in the skill directory, and the drone's meta.json
+// names its task.
 func (e *Env) clickupOn(droneDir string) bool {
+	// The external plugin hive-clickup, once enabled, takes the turn event itself.
+	if e.Plugins.Enabled("clickup") {
+		return false
+	}
 	if !exists(filepath.Join(e.Cfg.Dir, "clickup", "config")) {
 		return false
 	}
@@ -205,62 +198,3 @@ func (e *Env) clickupOn(droneDir string) bool {
 }
 
 func (e *Env) clickupSyncPath() string { return filepath.Join(e.SkillDir, "clickup-sync.sh") }
-
-// clickupFollowUp is the internal hook drone-ping starts in the background for ClickUp: it runs
-// clickup-sync, then sends the letter with the outcome in its subject.
-const clickupFollowUp = "_drone-ping-clickup"
-
-// startClickupSync starts the follow-up detached, in a session of its own, so the hook returns at
-// once. It reports whether the follow-up started; when it did not, the caller sends the plain
-// letter.
-func (e *Env) startClickupSync(kind, subject, body string) bool {
-	if e.Exe == "" {
-		return false
-	}
-	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
-	if err != nil {
-		return false
-	}
-	defer null.Close()
-	cmd := exec.Command(e.Exe, "hook", clickupFollowUp, kind, subject, body)
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, null, null
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	if err := cmd.Start(); err != nil {
-		return false
-	}
-	cmd.Process.Release()
-	return true
-}
-
-// clickupSync is the follow-up: `timeout 120 clickup-sync.sh`, then the outcome recorded in the
-// drone's .clickup-sync for the report's mtime ("<mtime>\t<outcome>") goes into the subject:
-// "finished a turn (report: DONE, ClickUp <outcome|sync pending>)".
-func clickupSync(ctx context.Context, e *Env, args []string) int {
-	if len(args) < 3 {
-		return 0
-	}
-	kind, subject, body := args[0], args[1], args[2]
-	droneDir := e.frontDir(e.env("HIVE_FRONT")) + "/drones/" + e.env("HIVE_DRONE")
-	sctx, cancel := context.WithTimeout(ctx, 120*time.Second)
-	cmd := exec.CommandContext(sctx, e.clickupSyncPath())
-	cmd.Env = append(withoutKey(os.Environ(), "HIVE_DIR"), "HIVE_DIR="+e.Cfg.Dir)
-	cmd.Run()
-	cancel()
-	outcome := ""
-	if fi, err := os.Stat(droneDir + "/report.md"); err == nil {
-		m := strconv.FormatInt(fi.ModTime().Unix(), 10)
-		if b, err := os.ReadFile(droneDir + "/.clickup-sync"); err == nil {
-			for _, line := range bytes.Split(b, []byte{'\n'}) {
-				f := strings.Split(string(line), "\t")
-				if len(f) >= 2 && f[0] == m {
-					outcome = f[1]
-				}
-			}
-		}
-	}
-	if outcome == "" {
-		outcome = "sync pending"
-	}
-	e.send(ctx, kind, strings.TrimSuffix(subject, ")")+", ClickUp "+outcome+")", body)
-	return 0
-}

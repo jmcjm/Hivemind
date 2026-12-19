@@ -15,7 +15,9 @@ import (
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // UnknownDrone is the refusal for a drone this front does not have. With several fronts the
@@ -88,18 +90,24 @@ func (e *Env) Task(ctx context.Context, name, src string, stdin io.Reader) error
 	if err != nil {
 		return Die("cannot read the brief: %s", src)
 	}
-	for _, g := range brief.Gates {
-		warn, err := g(name, f.Label(), text)
-		if err != nil {
-			return Die("brief refused: %s", err)
-		}
-		if warn != "" {
-			fmt.Fprintf(e.Err, "task: warning — %s\n", warn)
-		}
-	}
-
 	// Every brief states its boundaries: drones run with bypass permissions and ask about nothing.
 	v := brief.VocabularyFrom(e.Cfg)
+	// The plugins' brief gates see the brief as written, with its boundary blocks named, not yet
+	// expanded. A refusal leaves the drone's current brief alone.
+	var verdict plugin.Verdict
+	if e.Plugins != nil {
+		in := plugin.BriefIn{Drone: name, Front: f.Label(), Brief: string(text), Rules: v.Names(text), Meta: plugin.DroneOf(f, name).Meta}
+		if in.Rules == nil {
+			in.Rules = []string{}
+		}
+		verdict = e.Plugins.Gate(ctx, in)
+		if verdict.Refusal != "" {
+			return Die("brief refused: %s", verdict.Refusal)
+		}
+		for _, w := range verdict.Warnings {
+			fmt.Fprintf(e.Err, "task: warning — %s\n", w)
+		}
+	}
 	expanded, files, err := v.Expand(text, m.Rules)
 	var refused *brief.RefusedError
 	switch {
@@ -126,7 +134,13 @@ func (e *Env) Task(ctx context.Context, name, src string, stdin io.Reader) error
 
 	custom, _ := brief.Slot(m.Dir, brief.SlotReportProtocol)
 	footer, _ := brief.Slot(m.Dir, brief.SlotFooter)
-	text = append(text, brief.ReportProtocol(dir, custom)+brief.Footer(footer)...)
+	// The plugins' report sections follow the reporting protocol; their footer text, the site's.
+	extra := append(e.pluginText(ctx, hiveplugin.SlotReportProtocol, name), verdict.ReportProtocol...)
+	footers := append([]string{footer}, e.pluginText(ctx, hiveplugin.SlotFooter, name)...)
+	if footers[0] == "" {
+		footers = footers[1:]
+	}
+	text = append(text, brief.ReportProtocol(dir, custom)+brief.Extra(dir, extra)+brief.Footer(strings.Join(footers, "\n\n"))...)
 	// A planned big task says so: 'Context: large' (or off) turns the drone's context guard off
 	// for this task, 'Context: <N>' sets its limit; without the line the default limit holds.
 	limit, written, ok := brief.ContextLimit(text)
@@ -142,7 +156,11 @@ func (e *Env) Task(ctx context.Context, name, src string, stdin io.Reader) error
 		os.Remove(staged)
 		return Die("cannot install the brief for %s", name)
 	}
-	if drone.SetMeta(drone.MetaPath(f, name), "ctx_limit", limit) != nil {
+	kv := []string{"ctx_limit", limit}
+	for _, p := range verdict.Meta {
+		kv = append(kv, p[0], p[1])
+	}
+	if drone.SetMeta(drone.MetaPath(f, name), kv...) != nil {
 		fmt.Fprintln(e.Err, "task: warning — could not record the context limit in meta.json")
 	}
 	os.Remove(filepath.Join(dir, ".ctx-guard")) // each task starts the guard afresh
@@ -159,6 +177,10 @@ func (e *Env) Task(ctx context.Context, name, src string, stdin io.Reader) error
 		}
 	}
 	drone.ClearVerdicts(f, name, true)
+	// The plugins learn of the task once its brief is in place, before it is typed: whatever they
+	// do (ClickUp's start comment) never fails the brief.
+	e.emit(ctx, DroneEvent(hiveplugin.EventTaskAssigned, f, name, map[string]any{
+		"brief": filepath.Join(dir, "brief.md"), "title": brief.Title(text)}))
 
 	msg := "Read " + dir + "/brief.md and carry out the task it describes."
 	// 'done' = the previous turn finished: the state before sending keeps a stale 'done' from

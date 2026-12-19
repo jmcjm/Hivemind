@@ -19,7 +19,7 @@ func (app *App) lifecycle(cmd *cobra.Command) *spawn.Env {
 	acc := app.Accounts()
 	acc.Stderr = cmd.ErrOrStderr()
 	return &spawn.Env{Cfg: app.Config, Front: app.Front, Herdr: app.Herdr, Accounts: acc,
-		SkillDir: SkillDir(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}
+		SkillDir: SkillDir(), Plugins: app.Plugins(), Out: cmd.OutOrStdout(), Err: cmd.ErrOrStderr()}
 }
 
 // exit maps a lifecycle error to the process exit: 1, with "hive: <msg>" when it has a message.

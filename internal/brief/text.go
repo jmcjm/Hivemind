@@ -9,7 +9,7 @@ import (
 )
 
 // Text slots: files under $HIVE_DIR/text/ that a machine sets to change what drones are told,
-// without patching hive. Until the plugin API they are plain file includes.
+// without patching hive. Plugins contribute to the same slots (internal/plugin).
 const (
 	// SlotSystemPrompt is appended to the drone's swarm protocol (its system prompt).
 	SlotSystemPrompt = "drone.system_prompt"
@@ -74,6 +74,16 @@ func ReportProtocol(droneDir, custom string) string {
     ## Issues
     <what went wrong, what you need, or "none">
 `
+}
+
+// Extra is what plugins add after the reporting protocol, each text after a blank line; {report}
+// in them stands for the path of the drone's report.md. "" without any.
+func Extra(droneDir string, texts []string) string {
+	s := ""
+	for _, t := range texts {
+		s += "\n" + strings.ReplaceAll(t, "{report}", droneDir+"/report.md") + "\n"
+	}
+	return s
 }
 
 // Footer closes every brief; extra (the brief.footer slot) follows after a blank line.
@@ -174,10 +184,3 @@ func ReportStatus(report []byte) string {
 	}
 	return ""
 }
-
-// Gate checks a brief before it is installed. It may refuse it, or let it through with a warning.
-// No gate exists in the core; the ClickUp plugin adds one (plugin API, WP-A).
-type Gate func(drone, front string, brief []byte) (warning string, err error)
-
-// Gates are the brief gates in force; empty until plugins can register them.
-var Gates []Gate

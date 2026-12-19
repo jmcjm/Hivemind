@@ -14,7 +14,32 @@ import (
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
+
+// creed is the coordinator's rules: the skill's coord-creed.md, then the site's
+// $HIVE_DIR/text/coord.creed.md (in its place with HIVE_CREED_MODE=replace), then what the plugins
+// add to the coord.creed slot.
+func (e *Env) creed(ctx context.Context, core []byte, front string) []byte {
+	site, _ := os.ReadFile(filepath.Join(e.Cfg.Dir, "text", hiveplugin.SlotCreed+".md"))
+	if strings.TrimSpace(string(site)) == "" {
+		site = nil
+	}
+	var parts []string
+	if !(e.Cfg.String("HIVE_CREED_MODE", "") == "replace" && site != nil) && len(core) > 0 {
+		parts = append(parts, strings.TrimRight(string(core), "\n"))
+	}
+	if site != nil {
+		parts = append(parts, strings.TrimRight(string(site), "\n"))
+	}
+	parts = append(parts, e.Plugins.Text(ctx, plugin.TextCtx{Slot: hiveplugin.SlotCreed, Front: paths.Label(front)})...)
+	if len(parts) == 0 {
+		return nil
+	}
+	return []byte(strings.Join(parts, "\n\n") + "\n")
+}
 
 // creedInject is the coordinator's SessionStart hook (coord-creed-inject), for the sources
 // compact, resume, clear and fork. Compaction replaces the transcript with a summary written by a
@@ -25,9 +50,9 @@ import (
 // Deliberately not on startup: nothing is registered as coordinator that early, and injecting into
 // every fresh session on the machine would leak swarm text into unrelated work.
 func creedInject(ctx context.Context, e *Env, _ []string) int {
-	creed, err := os.ReadFile(filepath.Join(e.SkillDir, "coord-creed.md"))
+	core, err := os.ReadFile(filepath.Join(e.SkillDir, "coord-creed.md"))
 	if err != nil || !regular(filepath.Join(e.SkillDir, "coord-creed.md")) {
-		return 0
+		core = nil
 	}
 	p := readPayload(e.Stdin)
 	sid, source, agentType := p.field("session_id"), p.field("source"), p.field("agent_type")
@@ -41,6 +66,10 @@ func creedInject(ctx context.Context, e *Env, _ []string) int {
 	}
 	front, ok := e.coordinatorSession(ctx, sid)
 	if !ok {
+		return 0
+	}
+	creed := e.creed(ctx, core, front)
+	if len(creed) == 0 {
 		return 0
 	}
 	frontDir := e.frontDir(front)

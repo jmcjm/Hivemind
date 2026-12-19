@@ -97,14 +97,10 @@ func droneEvent(ctx context.Context, e *Env, args []string) int {
 
 	switch ev.Kind {
 	case engine.TurnEnded:
-		subject := "finished a turn (report: " + status + ")"
-		body := withReport("")
-		if hasReport && e.clickupOn(droneDir) && e.startClickupSync("done", subject, body) {
-			return 0
-		}
-		e.send(ctx, "done", subject, body)
+		e.letter(ctx, droneDir, "done", "finished a turn (report: "+status+")", withReport(""), hasReport, "")
 	case engine.Decision:
-		e.send(ctx, "decision", "needs a decision", withReport(strings.TrimRight(ev.Message, "\n")))
+		msg := strings.TrimRight(ev.Message, "\n")
+		e.letter(ctx, droneDir, "decision", "needs a decision", withReport(msg), hasReport, msg)
 	case engine.TurnFailed:
 		msg := strings.Join(strings.Fields(ev.Message), " ")
 		if msg == "" {

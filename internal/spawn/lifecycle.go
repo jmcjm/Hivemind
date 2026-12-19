@@ -14,6 +14,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // ReportArchive is where kill keeps a copy of the drone's report (HIVE_REPORT_ARCHIVE, a template
@@ -52,6 +54,9 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 	// The state is read BEFORE anything is closed: afterwards every drone looks dead.
 	state := drone.State(ctx, e.Herdr, f, name)
 	meta, _ := drone.Load(f, name)
+	// The event carries the drone as it was: a dead or purged one is gone once it is sent.
+	ev := DroneEvent(hiveplugin.EventDroneKilled, f, name, map[string]any{"state": state, "purged": purge, "report_archive": e.ReportArchive(name)})
+	defer func() { e.emit(ctx, ev) }()
 	closed := drone.Close(ctx, e.Herdr, m, f, name)
 	e.cleanup(ctx, name, meta)
 	os.Remove(f.WakeMarker(name))
@@ -132,10 +137,15 @@ func (e *Env) Prune(ctx context.Context, names []string, purge, dry bool) error 
 		}
 		arch = a
 	}
+	var evs []plugin.Event
 	for _, n := range dead {
 		meta, _ := drone.Load(f, n)
+		evs = append(evs, DroneEvent(hiveplugin.EventDroneKilled, f, n, map[string]any{"state": "dead", "purged": purge, "pruned": true}))
 		e.cleanup(ctx, n, meta)
 		drone.Remove(m, f, n)
+	}
+	for _, ev := range evs {
+		e.emit(ctx, ev)
 	}
 	fmt.Fprintf(e.Out, "prune: removed %d dead drone(s): %s\n", len(dead), strings.Join(dead, " "))
 	if arch != "" {
@@ -195,6 +205,7 @@ func (e *Env) Rename(ctx context.Context, old, new string) error {
 		return Die("rename: could not write %s", drone.MetaPath(f, new))
 	}
 	fmt.Fprintf(e.Out, "rename: %s -> %s\n", old, new)
+	e.emit(ctx, DroneEvent(hiveplugin.EventDroneRenamed, f, new, map[string]any{"old": old, "new": new}))
 	return nil
 }
 
@@ -560,6 +571,8 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		}
 	}
 	fmt.Fprintf(e.Out, "move: %s  front %s -> %s\n", name, fromL, toL)
+	// The plugins hear of it once its files are in the new front, whether or not it starts there.
+	e.emit(ctx, DroneEvent(hiveplugin.EventDroneMoved, df, name, map[string]any{"from": fromL, "to": toL, "live": live}))
 	if !live {
 		fmt.Fprintf(e.Out, "move: %s was not running — bring it back in its new front: hive --front %s revive %s\n", name, toL, name)
 		return nil

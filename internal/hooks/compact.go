@@ -3,6 +3,10 @@ package hooks
 import (
 	"context"
 	"fmt"
+
+	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // compactBrief is the coordinator's PreCompact hook (coord-compact-brief). A PreCompact hook's
@@ -25,6 +29,10 @@ func compactBrief(ctx context.Context, e *Env, _ []string) int {
 		fmt.Fprint(e.Stdout, "front in the summary: its drones and its mail are that front's, the other fronts are not its own.\n\n")
 	}
 	fmt.Fprint(e.Stdout, compactText)
+	// The site's and the plugins' additions: what else this machine's coordinators must keep.
+	if more := e.Plugins.Slot(ctx, e.Cfg.Dir, plugin.TextCtx{Slot: hiveplugin.SlotCompactBrief, Front: paths.Label(front)}); more != "" {
+		fmt.Fprint(e.Stdout, "\n"+more+"\n")
+	}
 	return 0
 }
 
