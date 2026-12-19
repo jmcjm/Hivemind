@@ -186,8 +186,8 @@ func (app *App) frontRm(out io.Writer, args []string) error {
 	if err := os.MkdirAll(m.Archive, 0o777); err != nil {
 		return &ExitError{Code: 1, Msg: "cannot create " + m.Archive}
 	}
-	tgz := filepath.Join(m.Archive, "front-"+name+"-"+time.Now().Format("20060102-150405")+".tar.gz")
-	if err := archive.TarGz(tgz, m.Fronts, name); err != nil {
+	tgz, err := archive.TarGzUnique(filepath.Join(m.Archive, "front-"+name+"-"+time.Now().Format("20060102-150405")), m.Fronts, name)
+	if err != nil {
 		return &ExitError{Code: 1, Msg: fmt.Sprintf("archiving front %s failed — nothing removed", name)}
 	}
 	if err := os.RemoveAll(f.Dir); err != nil {
