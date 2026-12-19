@@ -183,6 +183,19 @@ func TestOpencodeNewerThanVerified(t *testing.T) {
 	}
 }
 
+// A rules file the setting names but that is not there is said at spawn: the drone would start
+// without the owner's boundaries.
+func TestOpencodeSpawnSaysTheOwnersRulesAreMissing(t *testing.T) {
+	swarm(t)
+	fakeOpencode(t, true)
+	missing := filepath.Join(t.TempDir(), "CLAUDE.md")
+	t.Setenv("HIVE_OPENCODE_RULES", missing)
+	code, out, errs := run(t, "spawn", "gamma", "--engine", "opencode", "--model", "a/b", "--cwd", t.TempDir())
+	if code != 0 || !strings.Contains(errs, "spawn: the owner's rules file "+missing+" is not there — gamma starts without it") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
 // Every refusal comes before anything is opened in herdr or written for the drone.
 func TestOpencodeSpawnRefusals(t *testing.T) {
 	cases := []struct {
