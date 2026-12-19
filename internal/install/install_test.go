@@ -523,3 +523,34 @@ func TestSettingsKeepTheirMode(t *testing.T) {
 		t.Errorf("settings.json is %v after install, was 0600", fi.Mode().Perm())
 	}
 }
+
+// Registrations of one hook under different matchers are distinct: none is removed as a duplicate,
+// and a narrower one does not stand in for hive's own registration.
+func TestMergeKeepsRegistrationsUnderDistinctMatchers(t *testing.T) {
+	wake := strings.ReplaceAll(HookCommand("coord-mail-wake"), `"`, `\"`)
+	in := `{"hooks": {"SessionStart": [
+  {"matcher": "startup", "hooks": [{"type": "command", "command": "` + wake + `"}]},
+  {"matcher": "resume", "hooks": [{"type": "command", "command": "` + wake + `"}]}
+]}}`
+	out, r, err := MergeSettings([]byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, _ := pyjson.Decode(out)
+	hooksV, _ := doc.Get("hooks")
+	ss, _ := hooksV.Get("SessionStart")
+	var got []string
+	for _, g := range ss.Arr {
+		m, _ := g.Get("matcher")
+		hs, _ := g.Get("hooks")
+		for _, h := range hs.Arr {
+			if c, _ := h.Get("command"); HookName(c.Str) == "coord-mail-wake" {
+				got = append(got, m.Str)
+			}
+		}
+	}
+	want := []string{"startup", "resume", "startup|resume|clear|compact|fork"}
+	if strings.Join(got, " ") != strings.Join(want, " ") || r.Removed != 0 {
+		t.Errorf("SessionStart coord-mail-wake under %q (removed %d), want %q", got, r.Removed, want)
+	}
+}
