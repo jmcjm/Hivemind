@@ -70,7 +70,9 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 		m.RemovePath(t)
 	}
 	if purge {
-		drone.Remove(m, f, name)
+		if err := drone.Remove(m, f, name); err != nil {
+			return Die("kill: %s closed, but not all of it could be removed — %v", name, err)
+		}
 		fmt.Fprintf(e.Out, "kill: %s (removed along with mailbox and history)\n", name)
 		return nil
 	}
@@ -80,7 +82,9 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 		if err != nil {
 			return Die("kill: %s is dead but archiving failed — nothing removed", name)
 		}
-		drone.Remove(m, f, name)
+		if err := drone.Remove(m, f, name); err != nil {
+			return Die("kill: %s was already dead — archived to %s, but not all of it could be removed — %v", name, arch, err)
+		}
 		fmt.Fprintf(e.Out, "kill: %s was already dead — archived to %s and removed\n", name, arch)
 		return nil
 	}
@@ -144,18 +148,29 @@ func (e *Env) Prune(ctx context.Context, names []string, purge, dry bool) error 
 		arch = a
 	}
 	var evs []plugin.Event
+	var removed, failed []string
 	for _, n := range dead {
 		meta, _ := drone.Load(f, n)
 		evs = append(evs, DroneEvent(hiveplugin.EventDroneKilled, f, n, map[string]any{"state": "dead", "purged": purge, "pruned": true}))
 		e.cleanup(ctx, n, meta)
-		drone.Remove(m, f, n)
+		if err := drone.Remove(m, f, n); err != nil {
+			fmt.Fprintf(e.Err, "prune: %s not fully removed — %v\n", n, err)
+			failed = append(failed, n)
+			continue
+		}
+		removed = append(removed, n)
 	}
 	for _, ev := range evs {
 		e.emit(ctx, ev)
 	}
-	fmt.Fprintf(e.Out, "prune: removed %d dead drone(s): %s\n", len(dead), strings.Join(dead, " "))
+	if len(removed) > 0 {
+		fmt.Fprintf(e.Out, "prune: removed %d dead drone(s): %s\n", len(removed), strings.Join(removed, " "))
+	}
 	if arch != "" {
 		fmt.Fprintf(e.Out, "prune: archive %s\n", arch)
+	}
+	if len(failed) > 0 {
+		return Die("prune: %d dead drone(s) not fully removed: %s", len(failed), strings.Join(failed, " "))
 	}
 	return nil
 }
