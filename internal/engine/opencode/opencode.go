@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,8 +44,26 @@ var MinVersion = [3]int{2, 5, 0}
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// Check needs opencode on PATH in a version that has the flags the launch uses.
+// Check needs opencode on PATH in a version that has the flags the launch uses, and the hive-drone
+// plugin installed in the version this hive ships: without the plugin a drone runs but never
+// mails the coordinator.
 func (Engine) Check(ctx context.Context) error {
+	if err := checkVersion(ctx); err != nil {
+		return err
+	}
+	return checkPlugin(hiveDir())
+}
+
+// hiveDir is HIVE_DIR as the hive config reads it: the environment's value, or $HOME/.herdr-hive.
+func hiveDir() string {
+	if d := os.Getenv("HIVE_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".herdr-hive")
+}
+
+func checkVersion(ctx context.Context) error {
 	bin, err := exec.LookPath("opencode")
 	if err != nil {
 		return errors.New("opencode is not on PATH — an opencode drone cannot start")
