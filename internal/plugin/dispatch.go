@@ -153,12 +153,13 @@ func (r *Registry) Emit(ctx context.Context, ev Event, warn io.Writer) []string 
 		return nil
 	}
 	notes := make([]string, len(sinks))
+	warnings := make([]string, len(sinks))
 	errs := make([]error, len(sinks))
 	var wg sync.WaitGroup
 	for i, p := range sinks {
 		wg.Go(func() {
 			out, err := p.(EventSink).Handle(ctx, r.host, ev)
-			notes[i], errs[i] = strings.Join(strings.Fields(out.Note), " "), err
+			notes[i], warnings[i], errs[i] = strings.Join(strings.Fields(out.Note), " "), strings.TrimRight(out.Warning, "\n"), err
 		})
 	}
 	wg.Wait()
@@ -169,6 +170,11 @@ func (r *Registry) Emit(ctx context.Context, ev Event, warn io.Writer) []string 
 				fmt.Fprintf(warn, "hive: plugin %s: event %s: %v\n", p.Name(), ev.Event, errs[i])
 			}
 			continue
+		}
+		if warn != nil && strings.TrimSpace(warnings[i]) != "" {
+			for _, l := range strings.Split(warnings[i], "\n") {
+				fmt.Fprintf(warn, "hive: plugin %s: %s\n", p.Name(), l)
+			}
 		}
 		if notes[i] != "" {
 			out = append(out, notes[i])

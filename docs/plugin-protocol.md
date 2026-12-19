@@ -181,8 +181,11 @@ Request:
   the report is newer than `brief.md`, so it answers the current task.
 - Members are serialised in a stable order (map keys sorted).
 
-Reply: `{"note":"<text>"}`. Only `drone.turn_ended` uses the note; whitespace in it is folded to
-single spaces. An empty reply (`{}` or nothing) adds no note.
+Reply: `{"note":"<text>","warning":"<text>"}`, both optional. Only `drone.turn_ended` uses the note;
+whitespace in it is folded to single spaces. An empty reply (`{}` or nothing) adds no note. The
+warning is for a handler that did its work only in part (ClickUp queues the start writes it had no
+time for): a command prints each of its lines as `hive: plugin <n>: <line>` on stderr, a hook drops
+it. stderr of a successful op is never shown, so this is the way to tell the user.
 
 A failed handler is a warning on stderr in a command (`hive: plugin <n>: event <e>: …`) and silent in
 a hook. An event never fails or delays the command that reported it beyond the handler's timeout.

@@ -15,6 +15,7 @@
 #   ECHO_GATE_FAILURE              → gate_failure in its manifest (default: unset, refuse)
 #   ECHO_PROTOCOL                  → the protocol its manifest names (default 1)
 #   ECHO_EVENT_SLEEP               → seconds an event handler takes (default 0)
+#   ECHO_EVENT_WARNING             → a warning its event replies carry (default: none)
 # Jobs: tick mails coord "ECHO: tick" through $HIVE_BIN send and exits with its status;
 # sleepy sleeps past its 1s timeout.
 name=$(basename "$0")
@@ -68,7 +69,11 @@ brief-check)
 event)
   sleep "${ECHO_EVENT_SLEEP:-0}"
   ev=$(printf '%s' "$in" | sed -n 's/.*"event":"\([^"]*\)".*/\1/p')
-  printf '{"note":"%s saw %s"}\n' "$name" "$ev"
+  if [ -n "${ECHO_EVENT_WARNING:-}" ]; then
+    printf '{"note":"%s saw %s","warning":"%s"}\n' "$name" "$ev" "$ECHO_EVENT_WARNING"
+  else
+    printf '{"note":"%s saw %s"}\n' "$name" "$ev"
+  fi
   ;;
 job)
   case $arg in

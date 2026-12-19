@@ -233,9 +233,12 @@ type Event struct {
 }
 
 // EventReply is the reply of the event op. Note goes into the subject of the drone's turn letter
-// (drone.turn_ended only); empty adds nothing.
+// (drone.turn_ended only); empty adds nothing. Warning is shown by the command that reported the
+// event (hive task, hive move: "hive: plugin <name>: <warning>" on stderr) and dropped in a hook;
+// it is how a handler that did its work only in part says so without failing.
 type EventReply struct {
-	Note string `json:"note,omitempty"`
+	Note    string `json:"note,omitempty"`
+	Warning string `json:"warning,omitempty"`
 }
 
 // TextRequest is the request of the text op. Drone and Front are set where the text is for one
