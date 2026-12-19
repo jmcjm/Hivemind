@@ -124,16 +124,20 @@ func Flatten(s string) string {
 //   - resume: a long session resumed asks for a summary or a full replay; the summary is
 //     preselected and far cheaper.
 //   - permission: a real decision, never answered.
+//
+// The screen holds the transcript above the dialog too, so text of an answerable dialog (an earlier
+// resume, a conversation quoting it) can stand above a permission dialog. A permission indicator
+// therefore wins: an ambiguous screen is a decision, never one hive answers with Enter.
 func (Engine) Dialog(screen string) engine.Dialog {
 	switch {
+	case strings.Contains(screen, "Do you want to proceed"), strings.Contains(screen, "requires approval"):
+		return engine.Dialog{Kind: engine.Permission}
 	case strings.Contains(screen, "trust this folder"):
 		return engine.Dialog{Kind: engine.Trust, Keys: []string{"down", "enter"}}
 	case strings.Contains(screen, "Yes, I accept"):
 		return engine.Dialog{Kind: engine.Consent, Text: "2", Keys: []string{"enter"}}
 	case strings.Contains(screen, "Resume from summary"):
 		return engine.Dialog{Kind: engine.Resume, Keys: []string{"enter"}}
-	case strings.Contains(screen, "Do you want to proceed"), strings.Contains(screen, "requires approval"):
-		return engine.Dialog{Kind: engine.Permission}
 	}
 	return engine.Dialog{Kind: engine.None}
 }
