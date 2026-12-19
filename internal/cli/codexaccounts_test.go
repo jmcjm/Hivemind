@@ -1,0 +1,147 @@
+package cli
+
+import (
+	"encoding/base64"
+	"encoding/json/v2"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+)
+
+// codex accounts in accounts.conf, measured over the stand-in codex's app-server.
+
+// codexHome makes a codex account directory: logged in with an id token for email when email is
+// not "", its rate limits (the account/rateLimits/read result) when limits is not "", and an
+// app-server mode when mode is not "".
+func codexHome(t *testing.T, dir, email, limits, mode string) string {
+	t.Helper()
+	os.MkdirAll(dir, 0o700)
+	if email != "" {
+		payload := base64.RawURLEncoding.EncodeToString([]byte(`{"email":"` + email + `"}`))
+		auth := `{"auth_mode":"chatgpt","tokens":{"id_token":"eyJhbGciOiJub25lIn0.` + payload + `.c2ln"}}`
+		os.WriteFile(filepath.Join(dir, "auth.json"), []byte(auth), 0o600)
+	}
+	if limits != "" {
+		os.WriteFile(filepath.Join(dir, "rate-limits.json"), []byte(limits), 0o600)
+	}
+	if mode != "" {
+		os.WriteFile(filepath.Join(dir, "app-server.mode"), []byte(mode), 0o600)
+	}
+	return dir
+}
+
+// rateLimits is an account/rateLimits/read result with one weekly window, and a second, shorter
+// one when sessionPct >= 0.
+func rateLimits(weekPct, weekReset int64, sessionPct int, reached string) string {
+	secondary := "null"
+	if sessionPct >= 0 {
+		secondary = fmt.Sprintf(`{"usedPercent":%d,"windowDurationMins":300,"resetsAt":%d}`, sessionPct, weekReset-86400)
+	}
+	r := "null"
+	if reached != "" {
+		r = `"` + reached + `"`
+	}
+	return fmt.Sprintf(`{"ordinaryUsageAllowed":true,"rateLimits":{"limitId":"codex","primary":{"usedPercent":%d,`+
+		`"windowDurationMins":10080,"resetsAt":%d},"secondary":%s,"planType":"plus","rateLimitReachedType":%s}}`,
+		weekPct, weekReset, secondary, r)
+}
+
+type cacheEntry struct {
+	WeekPct      *float64 `json:"week_pct"`
+	WeekReset    *int64   `json:"week_reset"`
+	SessionPct   *float64 `json:"session_pct"`
+	SessionReset *int64   `json:"session_reset"`
+	Error        *string  `json:"error"`
+	Unusable     bool     `json:"unusable"`
+}
+
+func readUsageCache(t *testing.T, d string) map[string]cacheEntry {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(d, "usage-cache.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var c struct {
+		Accounts map[string]cacheEntry `json:"accounts"`
+	}
+	if err := json.Unmarshal(data, &c); err != nil {
+		t.Fatalf("usage-cache.json: %s\n%s", err, data)
+	}
+	return c.Accounts
+}
+
+func tableRow(out, name string) string {
+	for _, l := range strings.Split(out, "\n") {
+		if strings.HasPrefix(l, name+" ") {
+			return l
+		}
+	}
+	return ""
+}
+
+func TestCodexAccountsMeasured(t *testing.T) {
+	d := swarm(t)
+	fakeCodex(t, true)
+	home := os.Getenv("HOME")
+	t.Setenv("HIVE_USAGE_TIMEOUT", "3")
+	reset := time.Now().Add(72 * time.Hour).Unix()
+	codexHome(t, filepath.Join(home, "homes/cx"), "owner@example.com", rateLimits(22, reset, -1, ""), "")
+	codexHome(t, filepath.Join(home, ".codex-cy"), "", "", "")                                         // logged out
+	codexHome(t, filepath.Join(home, ".codex-cz"), "z@example.com", "", "hang")                        // never answers
+	codexHome(t, filepath.Join(home, ".codex-cv"), "v@example.com", rateLimits(95, reset, 40, ""), "") // over 90%
+	codexHome(t, filepath.Join(home, ".codex-cr"), "r@example.com", rateLimits(50, reset, -1, "primary"), "")
+	os.WriteFile(filepath.Join(d, "accounts.conf"), []byte(`max_age = 30
+account work disabled
+account cx engine=codex prio=2 week_threshold=80 dir=~/homes/cx
+account cy engine=codex prio=1
+account cz engine=codex prio=3
+account cv engine=codex prio=4
+account cr engine=codex prio=5
+`), 0o644)
+
+	code, out, errs := run(t, "accounts", "--refresh")
+	if code != 0 {
+		t.Fatalf("accounts --refresh: exit %d\n%s%s", code, out, errs)
+	}
+	c := readUsageCache(t, d)
+	if e := c["cx"]; e.WeekPct == nil || *e.WeekPct != 22 || e.WeekReset == nil || *e.WeekReset != reset || e.SessionPct != nil || e.Error != nil {
+		t.Errorf("cx: %+v", e)
+	}
+	if e := c["cy"]; !e.Unusable || e.Error == nil || !strings.Contains(*e.Error, "not logged in") {
+		t.Errorf("cy (logged out) is unusable: %+v", e)
+	}
+	if e := c["cz"]; e.Unusable || e.Error == nil || !strings.Contains(*e.Error, "no answer in time") {
+		t.Errorf("cz (hangs) is blind: %+v", e)
+	}
+	if e := c["cv"]; e.WeekPct == nil || *e.WeekPct != 95 || e.SessionPct == nil || *e.SessionPct != 40 {
+		t.Errorf("cv: the 300-minute window is the session: %+v", e)
+	}
+	if e := c["cr"]; e.WeekPct == nil || *e.WeekPct != 100 {
+		t.Errorf("cr: a reached limit is full: %+v", e)
+	}
+
+	row := tableRow(out, "cx")
+	if !regexp.MustCompile(`^cx +codex +2 +week 80% +owner@example\.com +- +- +22% +\S.* available <- SELECTED$`).MatchString(row) {
+		t.Errorf("cx row: %q\n%s", row, out)
+	}
+	for name, want := range map[string]string{
+		"cy": "UNAVAILABLE: codex is not logged in", "cz": "no data — measurement failed: codex app-server gave no answer in time",
+		"cv": "over threshold: week", "cr": "UNAVAILABLE: week 100%", "work": "disabled",
+	} {
+		if r := tableRow(out, name); !strings.Contains(r, want) || strings.Contains(r, "SELECTED") {
+			t.Errorf("%s row: want %q, got %q", name, want, r)
+		}
+	}
+	if !strings.Contains(out, "no account is selectable") {
+		t.Errorf("the only Claude Code account is disabled: %s", out)
+	}
+
+	code, out, errs = run(t, "usage", "--account", "cx")
+	if code != 0 || !strings.Contains(out, "account: cx (codex)\nCurrent week: 22% used, resets ") {
+		t.Errorf("usage --account cx: exit %d\n%s%s", code, out, errs)
+	}
+}

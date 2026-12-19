@@ -71,6 +71,9 @@ func status(a Account, e Entry, now int64) (Kind, string) {
 	}
 	if e.Unusable {
 		msg := "account cannot run Claude Code"
+		if a.Engine == EngineCodex {
+			msg = "account cannot run codex"
+		}
 		if e.Error != nil {
 			msg = *e.Error
 		}
