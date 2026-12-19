@@ -33,7 +33,9 @@ func droneDeny(_ context.Context, e *Env, args []string) int {
 		return 0
 	}
 	pats := append([]string{}, codex.DefaultDeny...)
-	for _, x := range strings.Split(e.env("HIVE_CODEX_DENY"), ",") {
+	// A setting, not a fact about the calling process: hive.conf counts, the environment wins.
+	extra, _ := e.Cfg.Get("HIVE_CODEX_DENY")
+	for _, x := range strings.Split(extra, ",") {
 		if x = strings.TrimSpace(x); x != "" {
 			pats = append(pats, x)
 		}
