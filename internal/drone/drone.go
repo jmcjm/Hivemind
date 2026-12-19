@@ -113,12 +113,21 @@ func brightText(raw string) string {
 		if params == "" {
 			params = "0"
 		}
-		for _, c := range strings.Split(params, ";") {
-			switch c {
+		cs := strings.Split(params, ";")
+		for i := 0; i < len(cs); i++ {
+			switch cs[i] {
 			case "2":
 				dim = true
 			case "0", "22", "":
 				dim = false
+			case "38", "48", "58":
+				// An extended colour is one unit: 38;5;<n> or 38;2;<r>;<g>;<b>. Its 2 selects
+				// true colour, it is not dim, and its components are no attributes.
+				if i+1 < len(cs) && cs[i+1] == "5" {
+					i += 2
+				} else if i+1 < len(cs) && cs[i+1] == "2" {
+					i += 4
+				}
 			}
 		}
 		pos = m[1]
