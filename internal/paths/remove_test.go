@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/jmcjm/Hivemind/internal/config"
@@ -58,8 +59,8 @@ func TestRemoveAllRefusesWhatHoldsTheSwarm(t *testing.T) {
 		{web.Dir, "mail"},
 		{web.Drones, ".."},
 		{home, "hive"}, // HIVE_DIR itself
-		{filepath.Dir(home), filepath.Base(home)}, // above HIVE_DIR
-		{"/", "var"},
+		{filepath.Dir(home), filepath.Base(home)},                       // above HIVE_DIR
+		{"/", strings.SplitN(strings.TrimPrefix(home, "/"), "/", 2)[0]}, // the root's entry above HIVE_DIR, never a real system directory
 		{web.Drones + "/../..", "."},
 		{m.Fronts + "/../tmp/..", "fronts"}, // the parent spelled through ".."
 	}
