@@ -43,6 +43,11 @@ type syncRun struct {
 	outcome                           string
 
 	cutLogged bool
+
+	// dry, when set, makes this a dry run: every write to ClickUp, every letter and every line the
+	// state files would gain or lose is printed on it instead, and nothing is written.
+	dry             io.Writer
+	writes, letters int
 }
 
 // Sync applies the '## ClickUp' section of every drone report to its ClickUp task, so drones never
@@ -72,7 +77,22 @@ type syncRun struct {
 //
 // It does nothing without the config; an error only when the config is broken. One sync at a
 // time: another one holding the lock past SyncLockWait (or ctx) ends this one silently.
-func (p *Plugin) Sync(ctx context.Context) error {
+func (p *Plugin) Sync(ctx context.Context) error { return p.sync(ctx, nil, nil) }
+
+// SyncDryRun is the sync's dry run: it reads ClickUp and the state files as the sync does and
+// prints on out every write the sync would make (ClickUp's requests as method, path and body, its
+// letters, the lines of its state files), then a count. It writes nothing to ClickUp and nothing to
+// the state files, sends no letter and does not refresh the cache. c is the client to read with
+// (nil: a new one). It waits for a sync under way to end (the lock) and fails when one holds it
+// past ctx or SyncLockWait.
+func (p *Plugin) SyncDryRun(ctx context.Context, c *Client, out io.Writer) error {
+	if out == nil {
+		out = io.Discard
+	}
+	return p.sync(ctx, out, c)
+}
+
+func (p *Plugin) sync(ctx context.Context, dry io.Writer, c *Client) error {
 	if !Enabled(p.HiveDir) {
 		return nil
 	}
@@ -81,21 +101,42 @@ func (p *Plugin) Sync(ctx context.Context) error {
 		say(p.Stderr, "%v", err)
 		return err
 	}
-	if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
-		return err
+	if dry == nil {
+		if err := os.MkdirAll(cfg.Dir, 0o755); err != nil {
+			return err
+		}
+	} else if !exists(cfg.Dir) {
+		fmt.Fprintf(dry, "dry run: nothing to sync (no %s)\n", cfg.Dir)
+		return nil
 	}
 	wait := SyncLockWait
 	if dl, ok := ctx.Deadline(); ok {
 		wait = min(wait, time.Until(dl))
 	}
-	unlock, err := lock.Flock(filepath.Join(cfg.Dir, "sync.lock"), wait)
-	if err != nil {
-		return nil
+	lockPath := filepath.Join(cfg.Dir, "sync.lock")
+	// A dry run where no sync ever ran (no lock file) has no sync to wait for and leaves no file.
+	if dry == nil || exists(lockPath) {
+		unlock, err := lock.Flock(lockPath, wait)
+		if err != nil {
+			if dry != nil {
+				return fmt.Errorf("another sync holds %s: try again", lockPath)
+			}
+			return nil
+		}
+		defer unlock()
 	}
-	defer unlock()
-	s := &syncRun{p: p, ctx: ctx, cfg: cfg, c: p.client(cfg),
+	if c == nil {
+		c = p.client(cfg)
+	}
+	s := &syncRun{p: p, ctx: ctx, cfg: cfg, c: c,
 		state: filepath.Join(cfg.Dir, "sync.state"), failed: filepath.Join(cfg.Dir, "sync.failed"),
-		retry: filepath.Join(cfg.Dir, "sync.retry"), logPath: filepath.Join(cfg.Dir, "sync.log")}
+		retry: filepath.Join(cfg.Dir, "sync.retry"), logPath: filepath.Join(cfg.Dir, "sync.log"), dry: dry}
+	if dry != nil {
+		s.c.EnableDryRun(func(method, path string, body []byte) {
+			s.writes++
+			fmt.Fprintf(dry, "clickup: %s %s %s\n", method, path, body)
+		})
+	}
 	if hc, err := config.LoadEnv(func(k string) (string, bool) {
 		if k == "HIVE_DIR" {
 			return p.HiveDir, true
@@ -108,10 +149,20 @@ func (p *Plugin) Sync(ctx context.Context) error {
 	}
 	s.c.Stop = func() bool { return ctx.Err() != nil }
 	s.run()
+	if dry != nil {
+		fmt.Fprintf(dry, "dry run: %d ClickUp writes, %d letters; nothing written\n", s.writes, s.letters)
+		if s.cutLogged {
+			return fmt.Errorf("the dry run was cut short: %v", context.Cause(ctx))
+		}
+	}
 	return nil
 }
 
 func (s *syncRun) log(format string, a ...any) {
+	if s.dry != nil {
+		fmt.Fprintf(s.dry, "sync.log: %s\n", fmt.Sprintf(format, a...))
+		return
+	}
 	f, err := os.OpenFile(s.logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		return
@@ -122,6 +173,11 @@ func (s *syncRun) log(format string, a ...any) {
 
 // letter mails the coordinator of the report's front.
 func (s *syncRun) letter(front, subject, body string) bool {
+	if s.dry != nil {
+		s.letters++
+		fmt.Fprintf(s.dry, "letter to coord of front %s: %s\n", front, subject)
+		return true
+	}
 	if front == "default" {
 		front = ""
 	}
@@ -134,13 +190,18 @@ func (s *syncRun) run() {
 	if v, ok := config.Digits(s.p.Getenv("HIVE_CLICKUP_SYNC_SINCE")); ok {
 		since = time.Now().Unix() - int64(v)
 	}
-	for _, f := range []string{s.state, s.failed, s.retry} {
-		touch(f)
+	if s.dry == nil {
+		for _, f := range []string{s.state, s.failed, s.retry} {
+			touch(f)
+		}
 	}
 	r := s.c.Registry()
 	// The gate only catches the cache up with the tasks changed since; the full refresh, which also
-	// drops the tasks deleted or moved out of the space, is made here.
-	if age(r.Full) >= RegistryTTL {
+	// drops the tasks deleted or moved out of the space, is made here (never in a dry run: it
+	// rewrites the cache).
+	if s.dry != nil && age(r.Full) >= RegistryTTL {
+		fmt.Fprintf(s.dry, "registry: the real run refreshes the cache first (no dry run does)\n")
+	} else if age(r.Full) >= RegistryTTL {
 		if s.c.Ready() != nil || s.c.Refresh() != nil {
 			s.log("cache not refreshed — ClickUp unavailable")
 		}
@@ -203,6 +264,9 @@ func hiddenComponent(rel string) bool {
 // next run.
 func (s *syncRun) replayStarts() {
 	dir := s.cfg.StartsDir()
+	// A dry run renames nothing: a record it would take up is replayed from its dot name, in the
+	// place its queued name sorts to.
+	takenUp := map[string]string{} // queued name -> dot path
 	entries, _ := os.ReadDir(dir)
 	for _, e := range entries {
 		name := e.Name()
@@ -215,17 +279,34 @@ func (s *syncRun) replayStarts() {
 			continue
 		}
 		queued := fmt.Sprintf("%d.%s.json", fi.ModTime().Unix(), strings.TrimPrefix(name, ".start."))
+		if s.dry != nil {
+			fmt.Fprintf(s.dry, "starts: %s would be taken up as %s\n", name, queued)
+			takenUp[queued] = path
+			continue
+		}
 		if os.Rename(path, filepath.Join(dir, queued)) == nil {
 			s.log("start record %s taken up: its 'hive task' died", queued)
 		}
 	}
+	paths := map[string]string{} // queued name -> the file to replay
 	entries, _ = os.ReadDir(dir)
 	for _, e := range entries {
 		name := e.Name()
 		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".json") || !e.Type().IsRegular() {
 			continue
 		}
-		path := filepath.Join(dir, name)
+		paths[name] = filepath.Join(dir, name)
+	}
+	for name, path := range takenUp {
+		paths[name] = path
+	}
+	names := make([]string, 0, len(paths))
+	for name := range paths {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		path := paths[name]
 		what := ""
 		if b, err := os.ReadFile(path); err == nil {
 			var r startRecord
@@ -243,7 +324,9 @@ func (s *syncRun) replayStarts() {
 			}
 			break
 		}
-		os.Remove(path)
+		if s.dry == nil {
+			os.Remove(path)
+		}
 		switch rc {
 		case OK:
 			s.log("start writes %s: applied", what)
@@ -287,18 +370,18 @@ func (s *syncRun) oneReport(report string, first bool, since int64) {
 		return
 	}
 	if first && mtime < since {
-		addLine(s.state, s.key)
+		s.add(s.state, s.key)
 		return
 	}
 	s.marker = "hive-report:" + s.drone + ":" + strconv.FormatInt(mtime, 10)
 	rc := s.syncReport()
 	switch rc {
 	case OK:
-		addLine(s.state, s.key)
-		dropLine(s.retry, s.key)
+		s.add(s.state, s.key)
+		s.drop(s.retry, s.key)
 	case Refused:
-		addLine(s.failed, s.key)
-		dropLine(s.retry, s.key)
+		s.add(s.failed, s.key)
+		s.drop(s.retry, s.key)
 		s.log("refused %s/%s %s: %s", s.front, s.drone, or(s.task, "?"), strings.TrimPrefix(s.outcome, "✗ "))
 	case Unavailable:
 		if s.cut() { // not ClickUp: this run ran out of time; the report waits for the next one
@@ -310,13 +393,17 @@ func (s *syncRun) oneReport(report string, first bool, since int64) {
 			if s.letter(s.front, "CLICKUP ✗ "+s.drone+prefixed(s.task)+": ClickUp unavailable", "report: "+report+`
 The sync retries on every run (hook and timer). If it keeps failing, apply the section by hand with
 hive ct set, then: hive ct ack `+s.drone+` --manual "<what you did>"`) {
-				addLine(s.retry, s.key)
+				s.add(s.retry, s.key)
 			}
 		}
 	case 6:
-		addLine(s.state, s.key)
+		s.add(s.state, s.key)
 		return
 	default: // the letter failed: nothing recorded, the next run tries again
+		return
+	}
+	if s.dry != nil {
+		fmt.Fprintf(s.dry, "%s: %s\n", filepath.Join(ddir, ".clickup-sync"), s.outcome)
 		return
 	}
 	os.WriteFile(filepath.Join(ddir, ".clickup-sync"), []byte(strconv.FormatInt(mtime, 10)+"\t"+s.outcome+"\n"), 0o644)
@@ -623,6 +710,9 @@ func (s *syncRun) decisionInfo() {
 	for _, id := range keep {
 		text += id + "\n"
 	}
+	if s.dry != nil {
+		return
+	}
 	if os.WriteFile(statePath+".new", []byte(text), 0o644) == nil {
 		os.Rename(statePath+".new", statePath)
 	}
@@ -644,6 +734,26 @@ func Dnum(name string) (int, bool) {
 func Dquestion(name string) string { return dnumRE.ReplaceAllString(name, "") }
 
 // --- line files: sync.state, sync.failed, sync.retry -------------------------------------------
+
+// add puts a line in one of the run's line files; a dry run prints it.
+func (s *syncRun) add(path, line string) {
+	if s.dry != nil {
+		fmt.Fprintf(s.dry, "%s: + %s\n", filepath.Base(path), line)
+		return
+	}
+	addLine(path, line)
+}
+
+// drop takes a line out of one of the run's line files; a dry run prints it.
+func (s *syncRun) drop(path, line string) {
+	if s.dry != nil {
+		if hasLine(path, line) {
+			fmt.Fprintf(s.dry, "%s: - %s\n", filepath.Base(path), line)
+		}
+		return
+	}
+	dropLine(path, line)
+}
 
 func exists(path string) bool { _, err := os.Stat(path); return err == nil }
 

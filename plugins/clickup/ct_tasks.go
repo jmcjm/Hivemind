@@ -1219,8 +1219,22 @@ func ctTodo(e *ctEnv, args []string) error {
 
 // sync — refreshes the cache and creates the taxonomy's tags missing from the space.
 func ctSync(e *ctEnv, args []string) error {
+	dry := false
+	for _, a := range args {
+		if a != "--dry-run" {
+			return e.die("usage: hive ct sync [--dry-run]")
+		}
+		dry = true
+	}
 	if err := e.need(); err != nil {
 		return err
+	}
+	if dry {
+		// The report sync's dry run (clickup-sync): its writes printed, none made.
+		if err := e.p.SyncDryRun(e.ctx, e.c, e.out); err != nil {
+			return e.die("%v", err)
+		}
+		return nil
 	}
 	for _, t := range e.cfg.AllTags() {
 		if err := e.c.EnsureTag(t); err != nil {

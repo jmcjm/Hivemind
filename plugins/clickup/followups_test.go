@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json/v2"
 	"errors"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -180,6 +182,54 @@ func TestStartWritesQueuedWithoutGateRecord(t *testing.T) {
 	}
 }
 
+// The dry run prints the writes the sync would make and makes none: no request but a GET reaches
+// ClickUp, no state file changes, no letter goes out.
+func TestSyncDryRunWritesNothing(t *testing.T) {
+	w := newFollowWorld(t)
+	w.task(t, "tq1", "backlog")
+	dir := w.reportReady(t, "d1", "tq1")
+	before := snapshot(t, w.hive)
+	var out bytes.Buffer
+	w.p.Stdout = &out
+
+	if rc := w.p.Command(context.Background(), []string{"ct", "sync", "--dry-run"}); rc != 0 {
+		t.Fatalf("rc %d, stderr %q", rc, w.p.Stderr.(*bytes.Buffer).String())
+	}
+	text := out.String()
+	for _, s := range []string{"clickup: POST /task/tq1/comment ", "hive-report:d1:", `clickup: PUT /task/tq1 {"status":"in progress"}`,
+		"sync.state: + " + filepath.Join(dir, "report.md"), "dry run: 2 ClickUp writes, 0 letters; nothing written"} {
+		if !strings.Contains(text, s) {
+			t.Errorf("dry run output lacks %q:\n%s", s, text)
+		}
+	}
+	for _, l := range w.requests(t) {
+		if l != "" && !strings.HasPrefix(l, "GET ") {
+			t.Errorf("a write reached ClickUp: %s", l)
+		}
+	}
+	if after := snapshot(t, w.hive); after != before {
+		t.Errorf("files changed:\nbefore:\n%s\nafter:\n%s", before, after)
+	}
+	if len(w.letters) != 0 {
+		t.Errorf("letters: %v, want none", w.letters)
+	}
+}
+
+// snapshot lists the files under dir with their sizes and mtimes.
+func snapshot(t *testing.T, dir string) string {
+	t.Helper()
+	var lines []string
+	filepath.Walk(dir, func(path string, fi os.FileInfo, err error) error {
+		if err != nil || fi.IsDir() {
+			return nil
+		}
+		lines = append(lines, fmt.Sprintf("%s %d %s", path, fi.Size(), fi.ModTime()))
+		return nil
+	})
+	sort.Strings(lines)
+	return strings.Join(lines, "\n")
+}
+
 // The meta still names the previous brief's task (its write failed) while the gate's fresh record
 // names the task this brief does: the start writes follow the record, never the stale meta.
 func TestStartWritesFollowTheBriefNotAStaleMeta(t *testing.T) {
@@ -213,5 +263,69 @@ func TestStartWritesFollowTheBriefNotAStaleMeta(t *testing.T) {
 	}
 	if strings.Join(tasks, " ") != "tqnew01" {
 		t.Errorf("start writes queued for %v, want [tqnew01] (warning: %q)", tasks, out.Warning)
+	}
+}
+
+// A dry run prints the very writes the real run then makes, when the run's own writes change what
+// it reads later: a start record a dead 'hive task' left under its dot name, and a start and a
+// report on one task (the start's status change decides the report's).
+func TestSyncDryRunMatchesRealRun(t *testing.T) {
+	startRecord := func(t *testing.T, w *followWorld, name, drone, task string, mtime time.Time) {
+		dir := filepath.Join(w.hive, "clickup", "starts")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(dir, name)
+		writeFile(t, path, `{"drone":"`+drone+`","front":"default","task":"`+task+`","title":"work","modules":"cache","impact":"","settled":"","at":"1700000000"}`)
+		os.Chtimes(path, mtime, mtime)
+	}
+	for _, tc := range []struct {
+		name  string
+		setup func(t *testing.T, w *followWorld)
+	}{
+		{"a dead hive task's dot record", func(t *testing.T, w *followWorld) {
+			w.task(t, "tq3", "backlog")
+			writeFile(t, filepath.Join(w.hive, "clickup", "sync.state"), "")
+			startRecord(t, w, ".start.bbbb", "d3", "tq3", time.Now().Add(-time.Hour))
+		}},
+		{"a start, then a report proposing the start's status", func(t *testing.T, w *followWorld) {
+			w.task(t, "tq1", "backlog")
+			w.reportReady(t, "d1", "tq1")
+			startRecord(t, w, "1700000000.cccc.json", "d1", "tq1", time.Now())
+		}},
+		{"a start, then a report proposing the status before it", func(t *testing.T, w *followWorld) {
+			w.task(t, "tq1", "backlog")
+			dir := w.reportReady(t, "d1", "tq1")
+			writeFile(t, filepath.Join(dir, "report.md"), "STATUS: BLOCKED\n## Result\nblocked\n## ClickUp\ntask: tq1\nstatus: backlog\ncomment: blocked on X\n")
+			startRecord(t, w, "1700000000.dddd.json", "d1", "tq1", time.Now())
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newFollowWorld(t)
+			tc.setup(t, w)
+			var out bytes.Buffer
+			w.p.Stdout = &out
+			if rc := w.p.Command(context.Background(), []string{"ct", "sync", "--dry-run"}); rc != 0 {
+				t.Fatalf("rc %d, stderr %q", rc, w.p.Stderr.(*bytes.Buffer).String())
+			}
+			var dry []string
+			for _, l := range strings.Split(out.String(), "\n") {
+				if x, ok := strings.CutPrefix(l, "clickup: "); ok {
+					dry = append(dry, x)
+				}
+			}
+			if err := w.p.Sync(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			var real []string
+			for _, l := range w.requests(t) {
+				if l != "" && !strings.HasPrefix(l, "GET ") {
+					real = append(real, strings.TrimRight(l, " "))
+				}
+			}
+			if strings.Join(dry, "\n") != strings.Join(real, "\n") || len(real) == 0 {
+				t.Errorf("dry run writes:\n%s\nreal writes:\n%s", strings.Join(dry, "\n"), strings.Join(real, "\n"))
+			}
+		})
 	}
 }
