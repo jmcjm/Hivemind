@@ -77,3 +77,27 @@ func TestWaitWaitsForAWorkingDroneWithoutABrief(t *testing.T) {
 		t.Errorf("wait: exit %d\n%s%s", code, out, errs)
 	}
 }
+
+// A ctx allow whose prompt cannot be delivered leaves the drone held with its handoff in place:
+// the next ctx allow still finds it held and tells it to go on.
+func TestCtxAllowThatCannotSayKeepsTheDroneHeld(t *testing.T) {
+	d := swarm(t)
+	dd := filepath.Join(d, "drones/beta")
+	os.WriteFile(filepath.Join(dd, ".ctx-guard"), []byte(`{"tokens": 650000, "limit": 600000, "warned_at": 650000, "pending": true, "held": true}`), 0o644)
+	os.WriteFile(filepath.Join(dd, "report.md"), []byte("STATUS: BLOCKED\n## Issues\ncontext limit\n"), 0o644)
+	t.Setenv("FAKE_PANE_READ_FAIL", "1")
+	if code, out, errs := run(t, "ctx", "beta", "allow", "900k"); code == 0 {
+		t.Fatalf("ctx allow reported success although nothing was sent:\n%s%s", out, errs)
+	}
+	if _, err := os.Stat(filepath.Join(dd, "report.md")); err != nil {
+		t.Errorf("the handoff report went although the drone was not told to go on: %v", err)
+	}
+	os.Unsetenv("FAKE_PANE_READ_FAIL")
+	code, out, errs := run(t, "ctx", "beta", "allow", "900k")
+	if code != 0 || strings.Contains(out, "it was not stopped at its limit") {
+		t.Fatalf("second ctx allow: exit %d\n%s%s", code, out, errs)
+	}
+	if prompts := callsOf(t, "agent", "prompt"); len(prompts) != 1 {
+		t.Errorf("prompts after the second ctx allow: %q", prompts)
+	}
+}

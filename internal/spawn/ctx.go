@@ -139,16 +139,22 @@ func (e *Env) Ctx(ctx context.Context, name string, allow bool, value string) er
 	// The warning is answered: a letter still pending would call the drone's next report a
 	// handoff. Only a drone the guard held has a handoff to archive and a task to go back to.
 	held := false
-	if st != nil {
-		w, _ := st.Get("warned_at")
-		h, hok := st.Get("held")
-		held = w != nil && w.Truthy() && (!hok || h.Truthy())
-		st.Set("pending", &pyjson.Value{Kind: pyjson.False})
-		st.Set("held", &pyjson.Value{Kind: pyjson.False})
+	writeGuard := func() {
 		tmp := gp + ".tmp"
 		if os.WriteFile(tmp, pyjson.PythonLine(st, true), 0o666) == nil {
 			os.Rename(tmp, gp)
 		}
+	}
+	var wasPending, wasHeld *pyjson.Value
+	if st != nil {
+		w, _ := st.Get("warned_at")
+		h, hok := st.Get("held")
+		held = w != nil && w.Truthy() && (!hok || h.Truthy())
+		wasPending, _ = st.Get("pending")
+		wasHeld, _ = st.Get("held")
+		st.Set("pending", &pyjson.Value{Kind: pyjson.False})
+		st.Set("held", &pyjson.Value{Kind: pyjson.False})
+		writeGuard()
 	}
 	if !held {
 		fmt.Fprintf(e.Out, "ctx: %s — limit %s (it was not stopped at its limit: its report stays, nothing sent)\n", name, lk)
@@ -156,13 +162,33 @@ func (e *Env) Ctx(ctx context.Context, name string, allow bool, value string) er
 	}
 	msg := "Context limit: the coordinator lets you go on (new limit: " + lk + ")."
 	report := filepath.Join(dir, "report.md")
+	prev := ""
 	if fileExists(report) {
-		prev := filepath.Join(dir, "report-"+time.Now().Format("20060102-150405")+".md")
-		if os.Rename(report, prev) == nil {
+		p := filepath.Join(dir, "report-"+time.Now().Format("20060102-150405")+".md")
+		if os.Rename(report, p) == nil {
+			prev = p
 			msg += " Your handoff report was archived as " + prev + "."
 		}
 	}
 	drone.ClearVerdicts(f, name, false)
 	fmt.Fprintf(e.Out, "ctx: %s — limit %s\n", name, lk)
-	return e.Say(ctx, name, []string{msg + " Continue the task from where you stopped and write the final report when it is done."}, nil)
+	err := e.Say(ctx, name, []string{msg + " Continue the task from where you stopped and write the final report when it is done."}, nil)
+	if err != nil {
+		// Nothing reached the drone: it still waits held, with its handoff in place, so that a
+		// later ctx allow finds a held drone and tells it to go on.
+		if prev != "" && !fileExists(report) {
+			os.Rename(prev, report)
+		}
+		if wasPending != nil {
+			st.Set("pending", wasPending)
+		}
+		if wasHeld != nil {
+			st.Set("held", wasHeld)
+		} else {
+			st.Set("held", &pyjson.Value{Kind: pyjson.True}) // absent read as held
+		}
+		writeGuard()
+		fmt.Fprintf(e.Err, "ctx: %s was not told to go on: it is still held and its report stays — once it can take a prompt: hive ctx %s allow %s\n", name, name, nw)
+	}
+	return err
 }
