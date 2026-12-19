@@ -139,10 +139,17 @@ func Due(c *Conf, cache *Cache, all bool, now int64) []string {
 func (e *Engine) Timeout() int { return e.Config.Secs("HIVE_USAGE_TIMEOUT", 45) }
 
 // Refresh measures the enabled accounts (all of them, or those whose measurement is older than
-// max_age) in parallel, one throwaway session each, and stores the result. Serialised by a lock:
-// two spawns that both find the cache stale measure once. The wait for the lock covers a whole
-// measurement: both steps and the rest.
-func (e *Engine) Refresh(all bool) error {
+// max_age) in parallel, and stores the result: a Claude Code account in a throwaway /usage session
+// each, a codex account over codex's app-server. Serialised by a lock: two spawns that both find
+// the cache stale measure once. The wait for the lock covers a whole measurement: both steps and
+// the rest.
+func (e *Engine) Refresh(all bool) error { return e.refresh(all, "") }
+
+// RefreshFor is Refresh for the accounts of one engine.
+func (e *Engine) RefreshFor(all bool, eng string) error { return e.refresh(all, eng) }
+
+// refresh is Refresh for the accounts of one engine ("" for every engine).
+func (e *Engine) refresh(all bool, eng string) error {
 	timeout := e.Timeout()
 	patience := 2*timeout + 60
 	unlock, err := lock.Flock(e.Lock, time.Duration(patience)*time.Second)
@@ -156,59 +163,91 @@ func (e *Engine) Refresh(all bool) error {
 	if err != nil {
 		return err
 	}
+	if eng != "" {
+		c = c.ForEngine(eng)
+	}
 	names := Due(c, e.LoadCache(), all, e.now())
 	if len(names) == 0 {
 		return nil
 	}
-	usage.Sweep()
-	e.say("accounts: measuring %s — /usage in a throwaway session each, up to %ds per step", strings.Join(names, " "), timeout)
-	results := make([]usage.Result, len(names))
+	var claude, codex []string
+	for _, n := range names {
+		if a, _ := c.Find(n); a.Engine == EngineCodex {
+			codex = append(codex, n)
+		} else {
+			claude = append(claude, n)
+		}
+	}
+	if len(claude) > 0 {
+		usage.Sweep()
+		e.say("accounts: measuring %s — /usage in a throwaway session each, up to %ds per step", strings.Join(claude, " "), timeout)
+	}
+	if len(codex) > 0 {
+		e.say("accounts: measuring %s — codex rate limits over its app-server, up to %ds", strings.Join(codex, " "), timeout)
+	}
+	results := make([]outcome, len(names))
 	var wg sync.WaitGroup
 	for i, n := range names {
-		wg.Go(func() { results[i] = e.Measure(n, timeout, "") })
+		a, _ := c.Find(n)
+		wg.Go(func() {
+			if a.Engine == EngineCodex {
+				results[i] = e.measureCodex(a, timeout)
+				return
+			}
+			results[i] = e.measureClaude(n, timeout)
+		})
 	}
 	wg.Wait()
 	return e.store(names, results)
 }
 
+// measureClaude measures a Claude Code account with /usage and parses the panel.
+func (e *Engine) measureClaude(name string, timeout int) outcome {
+	r := e.Measure(name, timeout, "")
+	if r.Code == 0 {
+		fresh, why := ParsePanel(pyDecode([]byte(r.Panel)), e.now())
+		if why != "" {
+			return outcome{code: 1, why: why, panel: r.Panel}
+		}
+		en := fresh.Entry()
+		return outcome{fresh: &en}
+	}
+	why := fmt.Sprintf("measurement failed (exit %d)", r.Code)
+	for j := len(r.Errs) - 1; j >= 0; j-- {
+		if l := pyStrip(r.Errs[j]); l != "" {
+			why = errPrefix.ReplaceAllString(l, "")
+			break
+		}
+	}
+	return outcome{code: r.Code, why: why}
+}
+
 // store puts the results of a refresh into the cache.
-func (e *Engine) store(names []string, results []usage.Result) error {
+func (e *Engine) store(names []string, results []outcome) error {
 	cache := e.LoadCache()
 	now := e.now()
 	for i, name := range names {
-		r := results[i]
-		var why string
-		var fresh *Panel
-		if r.Code == 0 {
-			fresh, why = ParsePanel(pyDecode([]byte(r.Panel)), now)
-			if why != "" {
-				// Evidence for whoever has to teach the parser the new panel.
-				keep := filepath.Join(filepath.Dir(e.Cache), "usage-panel-"+name+".txt")
-				if os.WriteFile(keep, []byte(r.Panel), 0o666) == nil {
-					why += " (raw panel kept in " + keep + ")"
-				}
-			}
-		} else {
-			why = fmt.Sprintf("measurement failed (exit %d)", r.Code)
-			for j := len(r.Errs) - 1; j >= 0; j-- {
-				if l := pyStrip(r.Errs[j]); l != "" {
-					why = errPrefix.ReplaceAllString(l, "")
-					break
-				}
-			}
-		}
-		if fresh != nil {
-			cache.Set(name, fresh.Entry())
+		o := results[i]
+		if o.fresh != nil {
+			cache.Set(name, *o.fresh)
 			continue
 		}
+		why := o.why
+		if o.panel != "" {
+			// Evidence for whoever has to teach the parser the new panel.
+			keep := filepath.Join(filepath.Dir(e.Cache), "usage-panel-"+name+".txt")
+			if os.WriteFile(keep, []byte(o.panel), 0o666) == nil {
+				why += " (raw panel kept in " + keep + ")"
+			}
+		}
 		// A failed attempt keeps the last good numbers: usage only grows inside a window, so they
-		// still say something. An account that cannot run Claude Code at all has nothing to keep.
+		// still say something. An account that cannot run its engine at all has nothing to keep.
 		var en Entry
-		if r.Code != 3 {
+		if o.code != 3 {
 			en = cache.Get(name)
 			en.fresh = false
 		}
-		en.Error, en.ErrorAt, en.Unusable = &why, Int(now), r.Code == 3
+		en.Error, en.ErrorAt, en.Unusable = &why, Int(now), o.code == 3
 		cache.Set(name, en)
 		e.say("accounts: %s: %s", name, why)
 	}
@@ -298,34 +337,48 @@ func normal(account string) string {
 // Room says whether the named account has room for a drone, on the stored measurements: what a
 // spawn on a named account checks, after Refresh(false). ok is false when the account is disabled,
 // unusable, full or over its threshold; why says which.
-func (e *Engine) Room(name string) (bool, string, error) {
+func (e *Engine) Room(name string) (bool, string, error) { return e.RoomFor(EngineClaude, name) }
+
+// RoomFor is Room for a drone of the engine eng: an account accounts.conf lists for another
+// engine has no room for it.
+func (e *Engine) RoomFor(eng, name string) (bool, string, error) {
 	c, err := e.Check()
 	if err != nil {
 		return false, "", err
+	}
+	if a, ok := c.Find(name); ok && a.Engine != eng {
+		return false, fmt.Sprintf("%s is a %s account in accounts.conf, not a %s one", name, a.Engine, eng), nil
 	}
 	ok, why := Room(c, e.LoadCache(), name, e.now())
 	return ok, why, nil
 }
 
-// Pick is the account a drone lands on when nobody named one: its name and the reason for it.
-// Stale measurements are refreshed first: landing a drone on an account that filled up an hour
-// ago costs more than the seconds /usage takes.
+// Pick is the account a Claude Code drone lands on when nobody named one: its name and the reason
+// for it. Stale measurements are refreshed first: landing a drone on an account that filled up an
+// hour ago costs more than the seconds /usage takes.
 // A revive passes the drone's session id and the account it runs on (own, "default" for the
 // default one). The drone then keeps its account for as long as that account has room, and moves
 // only off one that is over its threshold, full, unusable or disabled, to an account that sees
 // the session's transcript.
 // Progress and refusals go to Stderr; an error has been reported there.
 func (e *Engine) Pick(sid, own string) (name, reason string, err error) {
+	return e.PickFor(EngineClaude, sid, own)
+}
+
+// PickFor is Pick among the accounts of one engine. A codex drone never moves (sid and own are
+// "" for it): its session belongs to the account it ran on.
+func (e *Engine) PickFor(eng, sid, own string) (name, reason string, err error) {
 	if _, err := e.Check(); err != nil { // a broken accounts.conf is reported once, before anything is measured
 		return "", "", toReported(err)
 	}
-	if err := e.Refresh(false); err != nil {
+	if err := e.refresh(false, eng); err != nil {
 		e.say("hive: accounts: picking on the measurements already stored")
 	}
-	c, err := e.Check()
+	all, err := e.Check()
 	if err != nil {
 		return "", "", toReported(err)
 	}
+	c := all.ForEngine(eng)
 	cache, now := e.LoadCache(), e.now()
 	left := ""
 	if own != "" {
@@ -337,11 +390,23 @@ func (e *Engine) Pick(sid, own string) (name, reason string, err error) {
 	}
 	ranked := Rank(c, cache, now)
 	if len(ranked) == 0 {
-		e.say("hive: accounts: %s", Refusal(c, cache, now))
+		if len(c.Accounts) == 0 {
+			e.say("hive: accounts: accounts.conf lists no %s account", eng)
+		} else {
+			e.say("hive: accounts: %s", Refusal(c, cache, now))
+		}
 		return "", "", reported{1}
 	}
 	note := ""
 	for _, r := range ranked {
+		if eng == EngineCodex {
+			a, _ := c.Find(r.Name)
+			if fi, err := os.Stat(CodexDir(e.Home, a)); err != nil || !fi.IsDir() {
+				note += "; " + r.Name + " has no codex home"
+				continue
+			}
+			return r.Name, r.Reason + note, nil
+		}
 		// AccountDir has the last word on whether an account can run a drone; the cache may be behind.
 		dir, err := AccountDir(e.Home, r.Name)
 		if err != nil {
