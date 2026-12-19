@@ -87,8 +87,8 @@ func (e *Env) Ctx(ctx context.Context, name string, allow bool, value string) er
 	}
 	tokens, warned := pyOr(st, "tokens"), pyOr(st, "warned_at")
 	// An engine that measures its drone's context itself (opencode records each turn end in the
-	// drone's .context) has the latest figure; the guard's state is written by Claude Code's Stop
-	// hook only.
+	// drone's .context, codex reads its rollout) has the latest figure; the guard's state is
+	// written at turn ends only.
 	if r, ok := engineOf(meta).(engine.ContextReader); ok && meta != nil {
 		if n, err := r.ContextTokens(ctx, meta); err == nil && n > 0 {
 			tokens = strconv.Itoa(n)

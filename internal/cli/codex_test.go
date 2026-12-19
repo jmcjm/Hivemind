@@ -206,15 +206,16 @@ func TestCodexHooks(t *testing.T) {
 			`","cwd":"/home/u/repo","hook_event_name":"Stop","model":"gpt-6.3-astra","permission_mode":"bypassPermissions","stop_hook_active":` +
 			active + `,"last_assistant_message":"` + strings.Repeat("x", 200<<10) + `"}`
 	}
-	runIn(t, stop("true"), "hook", "drone-event", "turn", "--engine", "codex")
-	if l := eventLetters(t, d); len(l) != 0 {
-		t.Fatalf("a continued Stop sent %v", l)
-	}
 	if code, out, _ := runIn(t, stop("false"), "hook", "drone-event", "turn", "--engine", "codex"); code != 0 || out != "" {
 		t.Fatalf("turn: exit %d, stdout %q", code, out)
 	}
 	if l := eventLetters(t, d); len(l) != 1 || l[0]["subject"] != "finished a turn (report: no report)" || l[0]["kind"] != "done" {
 		t.Errorf("letters %v", l)
+	}
+	// A Stop after a held one (stop_hook_active) ends the turn the guard held: it is reported.
+	runIn(t, stop("true"), "hook", "drone-event", "turn", "--engine", "codex")
+	if l := eventLetters(t, d); len(l) != 2 {
+		t.Fatalf("a continued Stop: letters %v", l)
 	}
 
 	pre := func(cmd string) string {

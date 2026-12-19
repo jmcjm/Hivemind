@@ -15,7 +15,9 @@
 #
 # Checks: spawn (profile written, read by the real codex), the brief's turn and the deny hook,
 # the turn letter, the thread id recorded by SessionStart, revive resuming the same thread with its
-# history, kill removing the profile.
+# history, the soft context guard (a task with a tiny Context limit is held for its handoff, hive
+# ctx reads the context off the rollout, ctx allow lets the drone finish), kill removing the
+# profile.
 #
 # Knobs: HIVE_CODEX_MODEL (default: codex's own default model), HIVE_CODEX_EFFORT (default low),
 # HIVE_SMOKE_TIMEOUT seconds per turn (default 240).
@@ -102,12 +104,15 @@ letter() {
   done
   return 1
 }
+# A subject ending in * matches every subject that starts with what precedes it.
 letters() {
   python3 -I -c 'import glob,json,sys
+want=sys.argv[2]
 n=0
 for f in glob.glob(sys.argv[1]+"/mail/coord/*.json"):
-    try: n += json.load(open(f)).get("subject") == sys.argv[2]
-    except Exception: pass
+    try: s=json.load(open(f)).get("subject") or ""
+    except Exception: continue
+    n += s.startswith(want[:-1]) if want.endswith("*") else s == want
 print(n)' "$HIVE_DIR" "$1"
 }
 meta() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get(sys.argv[2],""))' "$HIVE_DIR/drones/smoke/meta.json" "$1"; }
@@ -157,6 +162,38 @@ herdr pane read "$(meta pane_id)" --source recent --lines 60 | grep -q 'REFUSED'
   || die "the revived drone does not remember its turn"
 [ "$(meta session_id)" = "$SID" ] || die "the revived drone is on another thread: $(meta session_id)"
 ok "revive: same thread $SID, history intact"
+
+# The soft context guard: a limit far under the context the drone already has. The first turn end
+# comes without a report, so it is held (codex's Stop block decision) until the drone writes its
+# handoff; ctx allow lets it go on.
+cat > "$WORK/brief2.md" <<EOF
+# Brief: smoke, step two
+
+Context: 5k
+
+## Boundaries
+- Touch nothing outside $REPORT.
+
+## Task
+This task takes two turns. In this first turn write no file: reply with only the word READY and
+end your turn. When you are later told to continue, write a file $REPORT containing exactly two
+lines:
+STATUS: DONE
+step: two
+Then stop.
+EOF
+"$HIVE" task smoke "$WORK/brief2.md" || die "task (step two)"
+letter "context limit 5k (context ~*" 1 || die "no handoff letter 'context limit 5k (context ~…k): handoff' within ${TIMEOUT}s"
+grep -q 'STATUS: BLOCKED' "$REPORT" || die "the held drone wrote no handoff (report: $(tr '\n' ' ' < "$REPORT"))"
+[ "$(letters 'context limit 5k (context ~*')" = 1 ] || die "more than one handoff letter"
+ok "context guard: turn held at 5k, handoff report BLOCKED, one letter"
+"$HIVE" ctx smoke | tee "$WORK/ctx.out" | grep -qE '^ctx: smoke — context ~[0-9]+k at its last turn end, limit 5k, warned at 5k$' \
+  || die "hive ctx: $(cat "$WORK/ctx.out")"
+"$HIVE" ctx smoke allow || die "ctx allow"
+letter "finished a turn (report: DONE)" 3 || die "no final turn letter after ctx allow within ${TIMEOUT}s"
+grep -q '^step: two' "$REPORT" || die "the final report is not step two's: $(tr '\n' ' ' < "$REPORT")"
+ls "$HIVE_DIR/drones/smoke"/report-*.md >/dev/null 2>&1 || die "ctx allow did not archive the handoff"
+ok "ctx: $(cut -d' ' -f5 "$WORK/ctx.out") read off the rollout; ctx allow: the drone finished, handoff archived"
 
 "$HIVE" kill smoke || die "kill"
 [ ! -e "$PROFILE" ] || die "kill left $PROFILE"

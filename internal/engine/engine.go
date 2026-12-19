@@ -74,6 +74,13 @@ type Adopter interface {
 	Adopt(ctx context.Context, p herdr.Pane) (*drone.Meta, error)
 }
 
+// TurnHolder is an engine whose turn-end hook can keep the turn going. HoldTurn is what that hook
+// writes to stdout so that the agent goes on with reason as its next instruction; the context
+// guard holds a drone this way to have it write its handoff.
+type TurnHolder interface {
+	HoldTurn(reason string) string
+}
+
 // Cleaner removes what Prepare staged outside the drone's directory. kill and prune call it once
 // the drone is closed; what lives in the drone's directory goes with the directory.
 type Cleaner interface {
@@ -239,6 +246,9 @@ type DroneEvent struct {
 	SessionID string
 	Subagent  bool
 	Tokens    int // 0 = unknown
+	// Continued: this turn end follows one a turn-end hook held (Claude Code's and codex's
+	// stop_hook_active). The turn is over now; the context guard does not hold it again.
+	Continued bool
 	// Transcript is the agent's own record of the session (session-start), "" when it has none.
 	Transcript string
 }
