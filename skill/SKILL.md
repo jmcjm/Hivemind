@@ -463,6 +463,99 @@ Traps:
   (its pid is dead), and so is a `hive-usage-<pid>` left by a version from before accounts.
   `tmux ls | grep hive-usage` outside a measurement should be empty.
 
+## opencode drones — a second engine
+
+A drone can run opencode instead of Claude Code. The swarm around it stays the same: the same tab,
+brief and report files, mail, `hive status`, `hive wait`, `hive kill`, `revive` and `move`.
+
+```bash
+hive spawn review --engine opencode --model opencode/deepseek-v4.1-flash-free   # <providerID>/<modelID>
+hive spawn review --engine opencode --model openrouter/anthropic/claude-x       # split at the first '/'
+# hive.conf: HIVE_ENGINE=opencode (the default engine of new spawns), HIVE_OPENCODE_MODEL=<provider>/<model>
+```
+
+**Before the first one:**
+- `opencode` **2.5.1 or newer** must be on PATH. Older versions are refused. 2.5.x is the line
+  verified live; a newer opencode still runs a drone, but spawn warns that its events or its input box
+  may have changed.
+- `hive install` writes the hive-drone plugin to `$HIVE_DIR/engines/opencode/hive-drone` with a
+  version stamp. spawn and revive refuse an opencode drone when the plugin is missing or belongs to
+  another hive version (`run 'hive install'`), before anything is opened. Your own opencode config is
+  not touched.
+- **The model is required.** There is no default: `--model` or `HIVE_OPENCODE_MODEL`. `opencode
+  models` lists what your opencode can reach; on a machine whose opencode background service holds
+  its port, run `opencode --standalone models`. The drone uses your opencode credentials and
+  providers, so an opencode drone spends provider credits or a free model, never a Claude Code
+  subscription.
+- **Free models can refuse a turn** with "Free usage limit reached". The drone's plugin then mails
+  `turn failed: Free usage limit reached …`, and `hive task` stops with `drone … is stuck at a
+  dialog` (the limit panel). Seen live with a session id opencode did not make itself. That is why
+  hive no longer makes one (see below). When the limit is real, only another model helps: `hive
+  kill` the drone and spawn it again with another `--model`.
+
+**What runs:** `opencode --standalone --auto`, and `--session <id>` on revive and move.
+- `--standalone` gives each drone a private server that carries its environment.
+- `--auto` approves everything that is not denied, like `--dangerously-skip-permissions`.
+- **opencode makes the session, hive does not.** A new drone starts without one; opencode creates
+  it at the first prompt, and the hive-drone plugin reports its id (`session-start`), which hive
+  records in `meta.json`. Until then `hive status` and the spawn line show no session id. revive and
+  move keep the engine, the model and the session, and the history comes back with it.
+- **A drone that never got its first prompt cannot be revived or moved.** With no id in
+  `meta.json`, hive asks herdr (its opencode integration reports the pane's session). Finding none,
+  it refuses with `has no opencode session yet` before closing anything: `hive kill` the drone and
+  spawn it again. opencode's own session list is not searched, because nothing in it tells the
+  drone's session from another one in the same directory.
+- The drone's config is layered over your own opencode config through `OPENCODE_CONFIG_CONTENT`.
+  It holds the plugin, the model, the instructions, the permissions and `compaction.auto: false`.
+
+**What the drone reads** (its system prompt, in this order):
+1. `<drone dir>/protocol.md`, the swarm protocol a Claude Code drone gets.
+2. The owner's rules: `HIVE_OPENCODE_RULES` (comma list), by default `~/.claude/CLAUDE.md`.
+3. The project's `CLAUDE.md` and `CLAUDE.local.md` from `/` down to the cwd.
+
+opencode's own load of Claude files is switched off, so each file comes in once. A project
+`AGENTS.md` is still read by opencode itself; Claude Code drones do not read it. The list is made at
+spawn time: a rules file created later reaches the drone at its next revive.
+
+**Mechanical boundaries.** The bash tool refuses `git push`, `gh pr`, `gh api`, `git reset --hard`,
+`git clean -f` and `git checkout --` in any form: with global options (`git -C . push`), a path
+(`/usr/bin/git push`), a wrapper (`env`, `sudo`) or inside `sh -c '…'`. Add more patterns with
+`HIVE_OPENCODE_DENY` (comma list of opencode globs). The question tool is denied, so a drone reports
+blockers by mail instead of waiting on a dialog. `HIVE_DRONE_DISALLOWED_TOOLS` is mapped to opencode's
+tools; a name opencode has no tool for is refused at spawn. This is a seatbelt, not the contract:
+`hive task` still demands the brief's boundaries, and a denied model may still **claim** in its report
+that the command ran. Check the effect, not the report.
+
+**Mail and status:**
+- The hive-drone plugin mails the coordinator with the same subjects as a Claude Code drone:
+  `finished a turn (report: …)` and `needs a decision`, and `.mute` is honoured. A subagent's turn
+  end sends nothing, and neither does an interrupted turn.
+- **A failed turn is a loud letter:** `turn failed: <provider's reason>`. A provider error that
+  opencode retries successfully sends only the normal turn letter.
+- Each turn end writes `<drone dir>/.context` (`{"tokens":N,"at":<unix>}`), the drone's context size.
+- hive passes herdr's opencode TUI plugin to each drone, so `hive status` shows `done` after a turn and
+  herdr learns the session. When herdr cannot stage it, spawn warns, and the status falls back to
+  what herdr reads off the screen: idle, working and blocked, never done.
+- **The typing guard works on opencode's input box:** `say`, `task` and the mail wake-up refuse to
+  type over text a human left there. `hive clear` empties a multi-line box and shell mode.
+
+**What does not carry over:**
+- **No accounts.** `--account` and `HIVE_ACCOUNT` are ignored with a note. The ACCOUNT column of
+  `hive status` and the spawn line show `opencode`. `hive accounts` and `hive usage` are for Claude
+  Code only.
+- `hive adopt` refuses an opencode agent. `hive unblock` has nothing to answer and exits 1. The
+  sweep's background-shell scan reports `n/a` for these drones.
+- **No context guard yet.** Auto-compaction is off, as for Claude Code drones, but no soft limit
+  reads `.context`, so `hive ctx` and the guard letters are for Claude Code drones only. Do not pile
+  task after task on one opencode drone.
+
+**Live check on a new opencode or herdr:** `HIVE_LIVE_OPENCODE=1 tests/live/opencode-smoke.sh`. It
+uses a throwaway HOME, herdr server and repo, and the free DeepSeek model unless `HIVE_OPENCODE_MODEL`
+says otherwise. It covers spawn, the brief's turn and its letter, the owner's rules, the denied push,
+`.context`, the session id the plugin records, status, revive with history and kill. Exit 3 means
+the model refused the turn with its free limit; the loud `turn failed` letter was checked before it
+stopped.
+
 ## The machine gate — one window for anything that eats the whole machine
 
 Full test gates and browser proofs contend for CPU/RAM; two at once produce flaky results that read
