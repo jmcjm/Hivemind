@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -129,7 +130,7 @@ func TestOpencodeSpawn(t *testing.T) {
 	protocol := filepath.Join(d, "drones/gamma", opencode.ProtocolFile)
 	wantCfg := `{"plugins":["` + filepath.Join(d, opencode.PluginDir) + `"],"instructions":["` + protocol + `","` + filepath.Join(home, ".claude/CLAUDE.md") + `","` + filepath.Join(cwd, "CLAUDE.md") + `"],` +
 		`"model":"groq/openai/gpt-oss-20b",` +
-		`"permission":{"bash":{"*":"allow","git push*":"deny","gh pr *":"deny","gh api*":"deny","git reset --hard*":"deny","git clean -f*":"deny","git checkout --*":"deny"},"question":"deny"},` +
+		`"permission":{"bash":{"*":"allow",` + denyJSON(opencode.DenyGlobs(opencode.DefaultDeny)) + `},"question":"deny"},` +
 		`"compaction":{"auto":false},"autoupdate":false}`
 	if env["OPENCODE_CONFIG_CONTENT"] != wantCfg {
 		t.Errorf("OPENCODE_CONFIG_CONTENT\n got %s\nwant %s", env["OPENCODE_CONFIG_CONTENT"], wantCfg)
@@ -163,7 +164,7 @@ func TestOpencodeSpawnTakesTheMachineKnobs(t *testing.T) {
 	cfg := envOf(callsOf(t, "tab", "create")[0])["OPENCODE_CONFIG_CONTENT"]
 	for _, want := range []string{
 		`{"plugins":["` + filepath.Join(d, opencode.PluginDir) + `"],"instructions":["` + filepath.Join(d, "drones/gamma/protocol.md") + `","` + rules + `"],"model":"anthropic/claude-x",`,
-		`"git checkout --*":"deny","npm publish*":"deny"},"question":"deny","task":"deny","webfetch":"deny"},`,
+		`"*\"git -* checkout --*":"deny","npm publish*":"deny","* npm publish*":"deny","*/npm publish*":"deny","*'npm publish*":"deny","*\"npm publish*":"deny"},"question":"deny","task":"deny","webfetch":"deny"},`,
 	} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("config lacks %s:\n%s", want, cfg)
@@ -313,4 +314,16 @@ func TestOpencodeAdoptAndUnblockRefuse(t *testing.T) {
 	if code != 1 || !strings.Contains(out, "unblock: beta is not stuck on a dialog hive can answer") {
 		t.Errorf("unblock: exit %d %s", code, out)
 	}
+}
+
+// denyJSON is globs as the deny entries of opencode's bash permission object.
+func denyJSON(globs []string) string {
+	var b strings.Builder
+	for i, g := range globs {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		b.WriteString(strconv.Quote(g) + `:"deny"`)
+	}
+	return b.String()
 }

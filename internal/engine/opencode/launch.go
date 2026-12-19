@@ -21,8 +21,46 @@ const PluginDir = "engines/opencode/hive-drone"
 
 // DefaultDeny are the shell commands an opencode drone is refused outright, a seatbelt under the
 // brief's boundaries: pushing, editing pull requests and the destructive git commands. Patterns
-// are opencode's globs over the command string; HIVE_OPENCODE_DENY adds more (comma list).
+// are opencode's globs ('*' is any text); HIVE_OPENCODE_DENY adds more (comma list). Each goes
+// into the config through DenyGlobs.
 var DefaultDeny = []string{"git push*", "gh pr *", "gh api*", "git reset --hard*", "git clean -f*", "git checkout --*"}
+
+// DenyGlobs is each deny pattern in the forms opencode needs to see through. opencode matches a
+// glob against the whole text of every simple command as written, so `git push*` alone misses
+// `git -C /r push`, `/usr/bin/git push`, `env X=1 git push`, `sudo git push` and
+// `bash -c 'git push'`. Every pattern also goes in with any text and a space, a '/', a ' or a "
+// before it, and a git or gh one with global options (`git -* push*`) between the program and
+// the subcommand. The price: a git command with a global option and " push" later on, as in
+// `git -C /r commit -m 'fix push'`, is refused too. A program name in quotes (`"git" push`)
+// still gets through; codex's deny hook, which parses the command, does not let it.
+func DenyGlobs(pats []string) []string {
+	var out []string
+	add := func(g string) {
+		if !contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	for _, p := range pats {
+		if p = strings.TrimSpace(p); p == "" {
+			continue
+		}
+		forms := []string{p}
+		for _, prog := range []string{"git ", "gh "} {
+			if rest, ok := strings.CutPrefix(p, prog); ok && !strings.HasPrefix(rest, "-") {
+				forms = append(forms, prog+"-* "+rest)
+			}
+		}
+		for _, f := range forms {
+			add(f)
+			if !strings.HasPrefix(f, "*") {
+				for _, before := range []string{"* ", "*/", "*'", `*"`} {
+					add(before + f)
+				}
+			}
+		}
+	}
+	return out
+}
 
 // toolKeys maps a tool name of HIVE_DRONE_DISALLOWED_TOOLS (Claude Code's names, shared by every
 // drone of a machine, or opencode's own) to opencode's permission key. An empty key is a tool
@@ -199,7 +237,7 @@ func config(s engine.LaunchSpec, deny []string) (string, error) {
 				}
 			}
 		}
-		for _, p := range pats {
+		for _, p := range DenyGlobs(pats) {
 			add(str(p), str("deny"))
 		}
 		add(jsontext.EndObject)
