@@ -484,7 +484,7 @@ func (r *run) units() error {
 		reload = reload || c
 		return err
 	}
-	tus := timerUnits(r.Home, exe)
+	tus := timerUnits(r.Home, r.HiveDir, exe)
 	for _, t := range tus {
 		if err := put(t.name+".service", []byte(t.service)); err != nil {
 			return err

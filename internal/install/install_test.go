@@ -476,3 +476,31 @@ func TestPluginJobUnitsAndSkillDoc(t *testing.T) {
 		t.Errorf("hive's own timer went with the plugin's: %v", err)
 	}
 }
+
+// The services run against the swarm the installer was pointed at: a cleanup timer enabled because
+// HIVE_DIR/hive.conf says dry-run must not run against ~/.herdr-hive, where it deletes for real.
+func TestTimerServicesCarryHiveDir(t *testing.T) {
+	b := newBox(t)
+	other := filepath.Join(t.TempDir(), "swarm 100%")
+	os.MkdirAll(other, 0o755)
+	os.WriteFile(filepath.Join(other, "hive.conf"), []byte("HIVE_CLEAN_TIMER=dry-run\n"), 0o644)
+	err := Run(context.Background(), Options{
+		Managed: true, Home: b.home, HiveDir: other, Exe: b.hive,
+		Completion: map[string][]byte{"bash": nil, "zsh": nil},
+		Systemctl:  filepath.Join(b.bin, "systemctl"), Zsh: filepath.Join(b.bin, "no-zsh"),
+		Getenv: func(string) string { return "" }, Out: &b.out, Err: &b.err,
+	})
+	if err != nil {
+		t.Fatalf("install: %v\n%s%s", err, b.out.String(), b.err.String())
+	}
+	want := `Environment="HIVE_DIR=` + strings.ReplaceAll(other, "%", "%%") + `"` + "\n"
+	for _, u := range []string{"hive-clean.service", "hive-sweep.service"} {
+		if got := b.read(".config/systemd/user/" + u); !strings.Contains(got, want) {
+			t.Errorf("%s does not pin HIVE_DIR (%q):\n%s", u, want, got)
+		}
+	}
+	b.install(true) // the default swarm under HOME is named through %h
+	if got := b.read(".config/systemd/user/hive-clean.service"); !strings.Contains(got, `Environment="HIVE_DIR=%h/.herdr-hive"`+"\n") {
+		t.Errorf("hive-clean.service for the default swarm:\n%s", got)
+	}
+}
