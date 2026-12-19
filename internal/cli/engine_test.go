@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/v2"
 	"io"
 	"os"
 	"path/filepath"
@@ -28,8 +29,16 @@ func (stub) ValidateMeta(*drone.Meta) error                   { return nil }
 func (stub) Dialog(string) engine.Dialog                      { return engine.Dialog{} }
 func (stub) PromptPending(string) string                      { return "" }
 func (stub) Prepare(context.Context, engine.LaunchSpec) error { return nil }
-func (stub) ParseEvent(engine.HookKind, io.Reader) (engine.DroneEvent, bool, error) {
-	return engine.DroneEvent{}, false, nil
+
+// ParseEvent reads {"tokens":N} as the end of a turn.
+func (stub) ParseEvent(_ engine.HookKind, r io.Reader) (engine.DroneEvent, bool, error) {
+	var p struct {
+		Tokens int `json:"tokens"`
+	}
+	if err := json.UnmarshalRead(r, &p); err != nil {
+		return engine.DroneEvent{}, false, err
+	}
+	return engine.DroneEvent{Kind: engine.TurnEnded, Tokens: p.Tokens}, true, nil
 }
 
 func (stub) Launch(s engine.LaunchSpec) (engine.Launch, error) {

@@ -158,6 +158,8 @@ type DroneEvent struct {
 	SessionID string
 	Subagent  bool
 	Tokens    int // 0 = unknown
+	// Transcript is the agent's own record of the session (session-start), "" when it has none.
+	Transcript string
 }
 
 // DialogKind is a startup or permission dialog an agent can sit on.
