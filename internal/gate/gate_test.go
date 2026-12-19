@@ -32,3 +32,40 @@ func TestQueuePopThatCannotWriteFails(t *testing.T) {
 		t.Errorf("queue = %q", got)
 	}
 }
+
+func gateAt(t *testing.T) paths.Machine {
+	dir := t.TempDir()
+	return paths.Machine{Dir: dir, GateLog: filepath.Join(dir, "gate.log"), GateQueue: filepath.Join(dir, "gate.queue"),
+		GateLock: filepath.Join(dir, ".gate-lock")}
+}
+
+// A line break in a description cannot forge a RELEASE: the window stays open and counts.
+func TestMultiLineDescriptionKeepsTheWindowOpen(t *testing.T) {
+	m := gateAt(t)
+	var out, errb bytes.Buffer
+	alpha := &Gate{Machine: m, Who: "alpha", Capacity: "1", Out: &out, Err: &errb}
+	if rc := alpha.Enter("build\nx alpha RELEASE"); rc != OK {
+		t.Fatalf("alpha enter: %d %s", rc, errb.String())
+	}
+	beta := &Gate{Machine: m, Who: "beta", Capacity: "1", Out: &out, Err: &errb}
+	if rc := beta.Enter("tests, ~5 min"); rc != Refused {
+		t.Errorf("beta entered past capacity 1 (rc %d):\n%s", rc, out.String())
+	}
+}
+
+// A gate log that cannot be read is not an empty one: nobody enters on it.
+func TestUnreadableLogRefusesEntry(t *testing.T) {
+	m := gateAt(t)
+	os.WriteFile(m.GateLog, []byte("2026-12-19T10:00:00+01:00 alpha ENTER build\n"), 0o644)
+	os.Chmod(m.GateLog, 0)
+	defer os.Chmod(m.GateLog, 0o644)
+	if f, err := os.Open(m.GateLog); err == nil {
+		f.Close()
+		t.Skip("running with permissions that read an unreadable file")
+	}
+	var out, errb bytes.Buffer
+	g := &Gate{Machine: m, Who: "beta", Capacity: "1", Out: &out, Err: &errb}
+	if rc := g.Enter("tests, ~5 min"); rc != Refused {
+		t.Errorf("entered on a log it could not read (rc %d): %s%s", rc, out.String(), errb.String())
+	}
+}
