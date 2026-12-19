@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jmcjm/Hivemind/internal/archive"
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -153,5 +155,42 @@ func TestWorktreeWithUntrackedFilesIsKept(t *testing.T) {
 	b.run(Options{})
 	if !exists(filepath.Join(wt, "new.go")) {
 		t.Fatalf("the worktree went with an untracked file in it:\n%s", b.out.String())
+	}
+}
+
+// Reducing a tarball writes no file through a link planted where it unpacks.
+func TestReduceDoesNotWriteThroughALink(t *testing.T) {
+	b := newCleanBox(t)
+	src := filepath.Join(filepath.Dir(b.dir), "src")
+	os.MkdirAll(filepath.Join(src, "drones", "alpha"), 0o755)
+	os.WriteFile(filepath.Join(src, "drones", "alpha", "report.md"), []byte("the report\n"), 0o644)
+	tb := filepath.Join(b.dir, "archive", "prune-20261219-010101.tar.gz")
+	os.MkdirAll(filepath.Dir(tb), 0o755)
+	if err := archive.TarGz(tb, src, "drones"); err != nil {
+		t.Fatal(err)
+	}
+	victim := filepath.Join(filepath.Dir(b.dir), "victim")
+	os.WriteFile(victim, []byte("precious\n"), 0o644)
+	planted := filepath.Join(strings.TrimSuffix(tb, ".tar.gz"), "drones", "alpha")
+	os.MkdirAll(planted, 0o755)
+	for _, n := range []string{"report.md", "report.md.part"} {
+		if err := os.Symlink(victim, filepath.Join(planted, n)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	b.run(Options{})
+	if got, _ := os.ReadFile(victim); string(got) != "precious\n" {
+		t.Fatalf("a write went through the planted link: victim holds %q\n%s", got, b.out.String())
+	}
+	reports, _ := filepath.Glob(filepath.Join(b.dir, "archive", "prune-*", "drones", "alpha", "report.md"))
+	found := false
+	for _, r := range reports {
+		if data, err := os.ReadFile(r); err == nil && string(data) == "the report\n" {
+			found = true
+		}
+	}
+	if !found || exists(tb) {
+		t.Fatalf("the report was not unpacked (or the tarball stayed): %v\n%s", reports, b.out.String())
 	}
 }
