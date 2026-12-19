@@ -5,6 +5,8 @@
 # of this checkout); see tests/lib/env.sh. tests/install always tests the files of this checkout.
 # tests/completion is bash-only: it always tests skill/hive of this checkout (the completion files are
 # replaced by cobra in the Go hive), so its green says nothing about a compiled hive's parity.
+# tests/site compares a patched bash hive with a compiled one under site configuration: it needs a Go
+# stage in HIVE_SKILL_DIR and passes, saying so, without one.
 # HIVE_SUITE_TIMEOUT (seconds, default 1800) ends a suite that hangs; it then counts as failed.
 set -uo pipefail
 
@@ -19,8 +21,9 @@ declare -A SUITE=(
   [install]="tests/install/test-install.sh"
   [golden]="tests/golden/capture.sh --check"
   [completion]="tests/completion/test-completion.sh"
+  [site]="tests/site/run.sh"
 )
-ORDER=(install golden ctx clickup accounts main completion)
+ORDER=(install golden ctx clickup accounts main completion site)
 
 if [ $# -gt 0 ]; then
   for s in "$@"; do [ -n "${SUITE[$s]:-}" ] || { echo "unknown suite: $s (known: ${ORDER[*]})" >&2; exit 2; }; done

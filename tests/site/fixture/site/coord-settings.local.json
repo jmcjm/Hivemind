@@ -1,0 +1,6 @@
+{
+  "preferredNotifChannel": "notifications_disabled",
+  "env": {
+    "HIVE_COORD_GUARD_MSG": "Context ~{k}k: save the state of front {front} where this site keeps it, then end the turn."
+  }
+}

@@ -1,0 +1,16 @@
+--- a/coord-settings.json
++++ b/coord-settings.json
+@@ -1,10 +1,12 @@
+ {
+   "autoCompactEnabled": true,
+   "autoCompactWindow": 400000,
++  "preferredNotifChannel": "notifications_disabled",
+   "env": {
+     "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000",
+     "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "330000",
+-    "HIVE_COORD_WARN_TOKENS": "330000"
++    "HIVE_COORD_WARN_TOKENS": "330000",
++    "HIVE_COORD_GUARD_MSG": "Context ~{k}k: save the state of front {front} where this site keeps it, then end the turn."
+   },
+   "hooks": {
+     "Stop": [

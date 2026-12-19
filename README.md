@@ -511,8 +511,9 @@ drone lands on" in `skill/SKILL.md`.
   backstop; `tests/completion/test-completion.sh` — a real Tab in zsh and bash, and the completed
   commands against the dispatch; `tests/clickup/test-clickup.sh` — ClickUp tracking against a fake API;
   `tests/install/test-install.sh` — the files `install.sh` reads besides `hive`; `tests/golden/capture.sh
-  --check` — a scripted session compared byte for byte with the recorded goldens. None starts a real
-  session. `tests/run-all.sh` runs every suite with one exit code (CI runs it on every pull request).
+  --check` — a scripted session compared byte for byte with the recorded goldens; `tests/site/run.sh` — a
+  patched bash hive against a compiled one given the same site configuration (`tests/site/parity.sh`
+  runs it for a real site's patches and files). None starts a real session. `tests/run-all.sh` runs every suite with one exit code (CI runs it on every pull request).
   `HIVE_SKILL_DIR=<dir>` points the suites at another skill directory: its `hive` and the hook scripts
   next to it. The suites pin the locale, the time zone and `HOME`, and ignore every `HIVE_*` setting of
   the calling shell.
