@@ -96,7 +96,15 @@ func TestLifecycleTakesItsLaunchFromTheEngine(t *testing.T) {
 	if code, out, errs := run(t, "prune", "echo"); code != 0 {
 		t.Fatalf("prune: exit %d\n%s%s", code, out, errs)
 	}
-	if b, _ := os.ReadFile(filepath.Join(d, "stub-cleaned")); string(b) != "delta\necho\n" {
+	// A stub drone that died without kill or prune: clean cleans up after it.
+	os.MkdirAll(filepath.Join(d, "drones/foxtrot"), 0o755)
+	os.WriteFile(filepath.Join(d, "drones/foxtrot/meta.json"), []byte(`{"name":"foxtrot","pane_id":"w8:p8","engine":"stub"}`), 0o644)
+	os.WriteFile(filepath.Join(d, "drones/foxtrot/report.md"), []byte("STATUS: DONE\n"), 0o644)
+	t.Setenv("FAKE_DEAD_PANES", "w7:p7 w8:p8")
+	if code, out, errs := run(t, "clean"); code != 0 {
+		t.Fatalf("clean: exit %d\n%s%s", code, out, errs)
+	}
+	if b, _ := os.ReadFile(filepath.Join(d, "stub-cleaned")); string(b) != "delta\necho\nfoxtrot\n" {
 		t.Errorf("cleaned up after: %q", strings.Split(string(b), "\n"))
 	}
 }

@@ -118,24 +118,9 @@ func droneEvent(ctx context.Context, e *Env, args []string) int {
 
 // droneEventArgs reads `<kind> [--engine <name>|--engine=<name>]`.
 func droneEventArgs(args []string) (kind, eng string, err error) {
-	for i := 0; i < len(args); i++ {
-		a := args[i]
-		switch {
-		case a == "--engine":
-			if i+1 >= len(args) {
-				return "", "", fmt.Errorf("--engine needs a name")
-			}
-			i++
-			eng = args[i]
-		case strings.HasPrefix(a, "--engine="):
-			eng = strings.TrimPrefix(a, "--engine=")
-		case strings.HasPrefix(a, "-"):
-			return "", "", fmt.Errorf("unknown flag '%s'", a)
-		case kind == "":
-			kind = a
-		default:
-			return "", "", fmt.Errorf("unexpected argument '%s'", a)
-		}
+	kind, eng, err = hookEngineArg(args)
+	if err != nil {
+		return "", "", err
 	}
 	switch engine.HookKind(kind) {
 	case engine.HookTurn, engine.HookDecision, engine.HookFailed, engine.HookSessionStart:

@@ -5,8 +5,9 @@
 // registered coordinator session exits 0 at once and prints nothing. The drone hook (drone-ping)
 // is loaded only by drones, through drone-settings.json.
 //
-// Every hook exits 0 on every path but one: coord-mail-wake exits 2 with its line on stderr, which
-// is how an asyncRewake hook wakes its session. A hook payload is read from stdin only, never
+// Every hook exits 0 on every path but two: coord-mail-wake exits 2 with its line on stderr, which
+// is how an asyncRewake hook wakes its session, and drone-deny exits 2 to refuse a codex drone's
+// command. A hook payload is read from stdin only, never
 // passed on as an argument: a Stop or PostToolUse payload can exceed 128 KiB.
 //
 // The names are the bash scripts' names without ".sh", so the shims that replace the scripts
@@ -81,6 +82,7 @@ var hooks = map[string]hook{
 	"coord-prompt-reminder": promptReminder,
 	"drone-ping":            dronePing,
 	"drone-event":           droneEvent,
+	"drone-deny":            droneDeny,
 	"drone-context-guard":   droneContextGuard,
 	clickupFollowUp:         clickupSync,
 }

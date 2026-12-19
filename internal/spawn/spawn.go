@@ -200,6 +200,10 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	// engine, model and session id, and the engine's binary.
 	probe := drone.NewMeta()
 	probe.Set("name", name, "session_id", sid)
+	if o.Resume && old != nil {
+		// The session is looked up in the account it ran on.
+		probe.Set("account", old.Get("account"))
+	}
 	if eng.Name() != engine.Default {
 		probe.Set("engine", eng.Name(), "model", model)
 	}
@@ -214,7 +218,26 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	accDir := ""
 	acc := e.Accounts
 	withAccounts := eng.Caps().Accounts
-	if !withAccounts {
+	homes, ownHomes := eng.(engine.AccountHomes)
+	if ownHomes && withAccounts {
+		// The engine's accounts are directories of its own: the one named is used as it is.
+		// HIVE_ACCOUNT names a Claude Code account and does not apply.
+		switch {
+		case o.Resume && !o.AccountGiven && old != nil:
+			account = old.Get("account")
+		case !o.AccountGiven:
+			account = e.Cfg.String("HIVE_"+strings.ToUpper(eng.Name())+"_ACCOUNT", "")
+		}
+		account = normal(account)
+		if accDir, err = homes.AccountDir(m.Home, account); err != nil {
+			return Die("spawn: %s — nothing started", err)
+		}
+		if err := homes.CheckAccount(ctx, account, accDir); err != nil {
+			return Die("spawn: %s — nothing started", err)
+		}
+		withAccounts = false // nothing of accounts.conf applies below
+	}
+	if !withAccounts && !ownHomes {
 		if normal(account) != "" {
 			fmt.Fprintf(e.Err, "spawn: account %s ignored — %s drones run without hive accounts\n", account, eng.Name())
 		}
@@ -222,7 +245,7 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	}
 	switch {
 	case !withAccounts:
-		// Nothing to pick: the engine keeps its credentials itself.
+		// Nothing to pick: the engine keeps its credentials itself, or names its own account.
 	case o.Resume && !o.AccountGiven && fileExists(drone.MetaPath(f, name)):
 		// A resumed session stays on the account it ran on unless moved explicitly: HIVE_ACCOUNT is
 		// the default for NEW drones and must not quietly carry an existing one elsewhere.

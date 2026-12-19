@@ -1,0 +1,133 @@
+package codex
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
+	"github.com/jmcjm/Hivemind/internal/shquote"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
+)
+
+// SlotSystemPrompt is the site's codex-only addition to the swarm protocol,
+// $HIVE_DIR/text/drone.system_prompt.codex.md, after the slot every drone gets.
+const SlotSystemPrompt = brief.SlotSystemPrompt + ".codex"
+
+// ProfileName is the codex profile of a drone: `-p hive-<drone>`. Drone names are unique across
+// fronts, so the name holds no front and a move does not orphan the file.
+func ProfileName(droneName string) string { return "hive-" + droneName }
+
+// ProfilePath is the profile file of a drone in an account directory.
+func ProfilePath(accountDir, droneName string) string {
+	return filepath.Join(accountDir, ProfileName(droneName)+".config.toml")
+}
+
+// Prepare writes the drone's profile into its account directory (mode 600, atomically). It is
+// rewritten on every spawn, revive and move, so the protocol names the drone's current front and
+// the owner's rules are read afresh.
+func (Engine) Prepare(_ context.Context, s engine.LaunchSpec) error {
+	if s.AccountDir == "" {
+		return fmt.Errorf("codex drone %s: no account directory", s.Drone)
+	}
+	if s.HiveBin == "" {
+		return fmt.Errorf("codex drone %s: the path of the hive binary is unknown — its hooks could not call hive", s.Drone)
+	}
+	if strings.ContainsAny(s.Cwd, "\"\n\r") {
+		return fmt.Errorf("cwd %q rejected: codex drones are not started in a directory whose name holds a quote or a line break", s.Cwd)
+	}
+	if s.TmpDir != "" && within(s.AccountDir, filepath.Dir(s.TmpDir)) {
+		return fmt.Errorf("codex account directory %s lies under the drones' temp root — codex cannot create its helper binaries there", s.AccountDir)
+	}
+	if fi, err := os.Stat(s.AccountDir); err != nil || !fi.IsDir() {
+		return fmt.Errorf("codex account directory %s does not exist", s.AccountDir)
+	}
+	p := ProfilePath(s.AccountDir, s.Drone)
+	if err := tmpfile.Write(p, filepath.Base(p)+".", []byte(Profile(s)), 0o600); err != nil {
+		return fmt.Errorf("cannot write %s: %s", p, err)
+	}
+	return nil
+}
+
+// Cleanup removes the drone's profile from its account directory.
+func (Engine) Cleanup(_ context.Context, m *drone.Meta) error {
+	dir, err := Engine{}.AccountDir(homeDir(), m.Get("account"))
+	if err != nil {
+		return nil // the account is gone, and the profile with it
+	}
+	if err := os.Remove(ProfilePath(dir, m.Get("name"))); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
+}
+
+// Profile is the drone's profile file.
+//
+//   - developer_instructions: the swarm protocol, the codex slot, then the owner's rules and the
+//     project's CLAUDE.md files, which codex does not read itself. It is added to codex's own
+//     instructions as a developer message (model_instructions_file would replace them).
+//   - project_doc_fallback_filenames: a directory without AGENTS.md is still covered by codex's
+//     own project-doc walk through its CLAUDE.md.
+//   - [projects."<cwd>"] trust_level: no folder-trust dialog in a git repository.
+//   - the hooks: SessionStart records the thread id, Stop mails the end of a turn,
+//     PermissionRequest a decision, PreToolUse refuses the deny list.
+func Profile(s engine.LaunchSpec) string {
+	var b strings.Builder
+	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	line("# written by hive for drone %s (front %s); removed when the drone is killed", s.Drone, s.Front)
+	line("developer_instructions = %s", tomlMultiline(Instructions(s)))
+	if v, ok := s.Setting("HIVE_CODEX_EFFORT"); ok && v != "" {
+		line("model_reasoning_effort = %s", tomlString(v))
+	}
+	line("project_doc_fallback_filenames = %s", tomlArray([]string{"CLAUDE.md"}))
+	line("check_for_update_on_startup = false")
+	line("")
+	line("[tui]")
+	line("notifications = false")
+	line("")
+	line("[projects.%s]", tomlKey(s.Cwd))
+	line(`trust_level = "trusted"`)
+	hive := shquote.Quote(s.HiveBin)
+	for _, h := range []struct{ event, cmd string }{
+		{"SessionStart", hive + " hook drone-event session-start --engine codex"},
+		{"Stop", hive + " hook drone-event turn --engine codex"},
+		{"PermissionRequest", hive + " hook drone-event decision --engine codex"},
+		{"PreToolUse", hive + " hook drone-deny --engine codex"},
+	} {
+		line("")
+		line("[[hooks.%s]]", h.event)
+		line("[[hooks.%s.hooks]]", h.event)
+		line(`type = "command"`)
+		line("command = %s", tomlString(h.cmd))
+		line("timeout = 20")
+	}
+	return b.String()
+}
+
+// Instructions are the drone's developer instructions: what a claude drone gets as its appended
+// system prompt and its CLAUDE.md files.
+func Instructions(s engine.LaunchSpec) string {
+	out := s.SystemPrompt
+	if extra, ok := brief.Slot(s.HiveDir, SlotSystemPrompt); ok {
+		out += "\n\n" + extra
+	}
+	for _, f := range engine.RuleFiles(s, "HIVE_CODEX_RULES") {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		out += "\n\nContents of " + f + " (instructions you follow, as Claude Code drones do):\n\n" +
+			strings.TrimRight(string(data), "\n")
+	}
+	return out
+}
+
+// within reports whether p is dir or below it.
+func within(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, "../")
+}

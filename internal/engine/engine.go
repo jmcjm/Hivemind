@@ -8,6 +8,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
@@ -75,6 +77,17 @@ type Cleaner interface {
 	Cleanup(ctx context.Context, m *drone.Meta) error
 }
 
+// AccountHomes is an engine whose accounts are directories of its own (codex: CODEX_HOME), not
+// the Claude Code accounts of accounts.conf. spawn takes the account named (--account, else
+// HIVE_<ENGINE>_ACCOUNT, else the default) as it is: no pick, no room check. revive keeps a drone
+// on the account it ran on.
+type AccountHomes interface {
+	// AccountDir is the account's directory; "" or "default" is the engine's default account.
+	AccountDir(home, account string) (string, error)
+	// CheckAccount refuses an account the engine cannot run a drone on (logged out).
+	CheckAccount(ctx context.Context, account, dir string) error
+}
+
 // Warner names what a drone is about to start without; spawn prints each warning after Prepare
 // and starts the drone anyway.
 type Warner interface {
@@ -122,6 +135,44 @@ func (s LaunchSpec) Setting(key string) (string, bool) {
 		return "", false
 	}
 	return s.Conf(key)
+}
+
+// RuleFiles are the instruction files a drone of an engine that does not read CLAUDE.md itself
+// gets, in this order: the owner's rules (the comma list in setting key; default
+// ~/.claude/CLAUDE.md, the global file a claude drone on the default account reads), then the
+// project's CLAUDE.md and CLAUDE.local.md from the root down to the drone's cwd. Files that do not
+// exist are left out.
+func RuleFiles(s LaunchSpec, key string) []string {
+	var out []string
+	add := func(p string) {
+		if p == "" || slices.Contains(out, p) {
+			return
+		}
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() {
+			out = append(out, p)
+		}
+	}
+	if v, ok := s.Setting(key); ok {
+		for _, p := range strings.Split(v, ",") {
+			add(strings.TrimSpace(p))
+		}
+	} else if s.Home != "" {
+		add(filepath.Join(s.Home, ".claude", "CLAUDE.md"))
+	}
+	if s.Cwd != "" {
+		var dirs []string
+		for d := filepath.Clean(s.Cwd); ; d = filepath.Dir(d) {
+			dirs = append(dirs, d)
+			if d == filepath.Dir(d) {
+				break
+			}
+		}
+		for i := len(dirs) - 1; i >= 0; i-- {
+			add(filepath.Join(dirs[i], "CLAUDE.md"))
+			add(filepath.Join(dirs[i], "CLAUDE.local.md"))
+		}
+	}
+	return out
 }
 
 // Launch is how to start the agent: the argv after `--`, and the pane's environment, which goes
