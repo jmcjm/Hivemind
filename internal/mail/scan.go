@@ -13,7 +13,8 @@ import (
 )
 
 // KindLabel is how a letter's kind is shown in the watcher line and the inbox: DECISION,
-// finished, or message for any other kind (a kind that is not a string included).
+// finished, PEER (mail from another machine's coordinator), receipt, or message for any other
+// kind (a kind that is not a string included).
 func KindLabel(kind *pyjson.Value, ok bool) string {
 	if ok && kind.Kind == pyjson.String {
 		switch kind.Str {
@@ -21,10 +22,21 @@ func KindLabel(kind *pyjson.Value, ok bool) string {
 			return "DECISION"
 		case "done":
 			return "finished"
+		case KindPeer:
+			return "PEER"
+		case KindReceipt:
+			return "receipt"
 		}
 	}
 	return "message"
 }
+
+// Kinds of the letters the peers plugin delivers: mail from another machine's coordinator, and
+// the quiet acknowledgement that a peer read a letter.
+const (
+	KindPeer    = "peer"
+	KindReceipt = "receipt"
+)
 
 // Entry is one letter as the watcher sees it.
 type Entry struct {
@@ -50,7 +62,7 @@ func Flat(v *pyjson.Value, ok bool) string {
 // Classify reads the letters at paths in order. A letter that is gone is skipped. One that cannot
 // be read is loud, so the watcher, the backstop, the sweep and the reminder never all miss it.
 // Quiet is a turn a drone ended without a report: kind "done" and a subject holding
-// "(report: no report" as a whole word. With every set (HIVE_WATCH_ALL=1) all letters are loud.
+// "(report: no report" as a whole word, and a receipt (kind "receipt"). With every set (HIVE_WATCH_ALL=1) all letters are loud.
 func Classify(paths []string, every bool) []Entry {
 	var out []Entry
 	for _, p := range paths {
@@ -64,7 +76,8 @@ func Classify(paths []string, every bool) []Entry {
 		}
 		subject := Flat(e.Get("subject"))
 		kind, kok := e.Get("kind")
-		quiet := !every && kok && kind.Kind == pyjson.String && kind.Str == "done" && noReport(subject)
+		quiet := !every && kok && kind.Kind == pyjson.String &&
+			(kind.Str == "done" && noReport(subject) || kind.Str == KindReceipt)
 		from := Flat(e.Get("from"))
 		if from == "" {
 			from = "?"

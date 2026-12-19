@@ -32,6 +32,9 @@ type Letter struct {
 	Kind    string // msg, done, decision, sweep, …
 	Subject string
 	Body    string
+	// Extra members follow body in the file, in this order: the peers plugin's "peer" object
+	// and "receipt". Readers that do not know a member ignore it.
+	Extra []pyjson.Member
 }
 
 // TSLayout is the layout of a letter's ts.
@@ -43,6 +46,11 @@ func (l Letter) Encode() []byte {
 	o := pyjson.NewObject()
 	for _, m := range [][2]string{{"ts", l.TS}, {"from", l.From}, {"to", l.To}, {"kind", l.Kind}, {"subject", l.Subject}, {"body", l.Body}} {
 		o.Set(m[0], pyjson.NewString(m[1]))
+	}
+	for _, m := range l.Extra {
+		if m.Value != nil {
+			o.Set(m.Name, m.Value)
+		}
 	}
 	return pyjson.Python(o, 1, false)
 }

@@ -32,6 +32,9 @@ var _ Host = (*CoreHost)(nil)
 // Paths are the machine's paths.
 func (h *CoreHost) Paths() paths.Machine { return paths.NewMachine(h.Cfg) }
 
+// Setting is a hive setting from the environment or hive.conf.
+func (h *CoreHost) Setting(key, def string) string { return h.Cfg.String(key, def) }
+
 // Log is where a compiled-in plugin logs (the journal, under systemd).
 func (h *CoreHost) Log() *slog.Logger {
 	if h.Logger != nil {
@@ -51,7 +54,7 @@ func (h *CoreHost) Send(ctx context.Context, m Mail) error {
 		return errors.New("unknown front " + paths.Label(m.Front))
 	}
 	p := &mail.Poster{Cfg: h.Cfg, Machine: machine, Herdr: h.Herdr, Out: io.Discard, Err: io.Discard}
-	if !p.Send(ctx, f, m.To, mail.Message{From: m.From, Kind: m.Kind, Subject: m.Subject, Body: m.Body}) {
+	if !p.Send(ctx, f, m.To, mail.Message{From: m.From, Kind: m.Kind, Subject: m.Subject, Body: m.Body, Extra: m.Extra}) {
 		return ErrNotDelivered
 	}
 	return nil
