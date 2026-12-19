@@ -1,9 +1,9 @@
 name: release
 
-# A tag v* builds the Go hive and the ClickUp plugin, proves them, and publishes them:
-# hive_linux_amd64, hive-clickup_linux_amd64 and SHA256SUMS on the tag's GitHub release. The plugin
-# is a release artifact of its own and never linked into hive. chezmoi pins a release by version
-# and sha256 and downloads it; no host needs a Go toolchain.
+# A tag v* builds the Go hive and the ClickUp and Slack plugins, proves them, and publishes them:
+# hive_linux_amd64, hive-clickup_linux_amd64, hive-slack_linux_amd64 and SHA256SUMS on the tag's
+# GitHub release. Each plugin is a release artifact of its own and never linked into hive.
+# chezmoi pins a release by version and sha256 and downloads it; no host needs a Go toolchain.
 on:
   push:
     tags: ["v*"]
@@ -59,6 +59,10 @@ jobs:
             -o hive-clickup_linux_amd64 ./cmd/hive-clickup
           grep -q 'statically linked' <<<"$(file hive-clickup_linux_amd64)"
           echo '{}' | ./hive-clickup_linux_amd64 hive-plugin manifest | grep -q "\"version\":\"${GITHUB_REF_NAME}\""
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
+            -o hive-slack_linux_amd64 ./cmd/hive-slack
+          grep -q 'statically linked' <<<"$(file hive-slack_linux_amd64)"
+          echo '{}' | ./hive-slack_linux_amd64 hive-plugin manifest | grep -q "\"version\":\"${GITHUB_REF_NAME}\""
       - name: stage the built binary for the suites
         run: ./hive_linux_amd64 install --stage "$RUNNER_TEMP/stage"
       - name: parity suites against the built binary
@@ -83,7 +87,7 @@ jobs:
           diff "$box/first" "$box/second"
           test "$("$box/home/.local/bin/hive" version)" = "hive ${GITHUB_REF_NAME} ${GITHUB_SHA}"
       - name: checksums
-        run: sha256sum hive_linux_amd64 hive-clickup_linux_amd64 | tee SHA256SUMS
+        run: sha256sum hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 | tee SHA256SUMS
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,5 +101,5 @@ jobs:
             cat SHA256SUMS
             echo '```'
           } >notes.md
-          gh release create "$GITHUB_REF_NAME" hive_linux_amd64 hive-clickup_linux_amd64 SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 SHA256SUMS \
             --verify-tag --title "hive ${GITHUB_REF_NAME}" --notes-file notes.md
