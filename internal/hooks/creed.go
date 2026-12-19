@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -120,8 +121,8 @@ func creedInject(ctx context.Context, e *Env, _ []string) int {
 	}
 	pr("Live pane states for every drone: hive status\n")
 
-	// The user-level CLAUDE.md of the Claude Code config this session runs on (creed rule 14):
-	// named last, so re-reading it is the first thing the rebuilt session does. Not printed:
+	// The user-level CLAUDE.md of the Claude Code config this session runs on (the creed rule that
+	// names it): named last, so re-reading it is the first thing the rebuilt session does. Not printed:
 	// Claude Code replaces hook output over 10,000 characters with a 2,000-character preview, and a
 	// CLAUDE.md of any size would push the creed and the board out with it.
 	cfgDir := e.env("CLAUDE_CONFIG_DIR")
@@ -130,11 +131,36 @@ func creedInject(ctx context.Context, e *Env, _ []string) int {
 	}
 	owner := cfgDir + "/CLAUDE.md"
 	if regular(owner) {
-		pr("\n--- The owner's instructions (creed rule 14) ---\n")
+		if n := ownerRule(creed); n != "" {
+			pr("\n--- The owner's instructions (creed rule %s) ---\n", n)
+		} else {
+			pr("\n--- The owner's instructions ---\n")
+		}
 		pr("Read `%s` in full now, first of all: it outranks everything above.\n", owner)
 	}
 	fmt.Fprint(e.Stdout, w.String())
 	return 0
+}
+
+// ownerRuleStart is the first line of a numbered creed rule: '14. **The owner's …'.
+var ownerRuleStart = regexp.MustCompile(`^([0-9]+)\. `)
+
+// ownerRule is the number of the creed rule about the owner's own instructions: the first numbered
+// rule whose text names `CLAUDE.md` (in backticks), "" when no rule does. The shipped creed has it as rule 14; a
+// site's creed (HIVE_CREED_MODE=replace, or one that adds rules) may number it otherwise or not at all.
+func ownerRule(creed []byte) string {
+	rule := ""
+	for _, l := range strings.Split(string(creed), "\n") {
+		if m := ownerRuleStart.FindStringSubmatch(l); m != nil {
+			rule = m[1]
+		} else if l != "" && l[0] != ' ' && l[0] != '\t' {
+			rule = "" // a heading or a paragraph ends the rule
+		}
+		if rule != "" && strings.Contains(l, "`CLAUDE.md`") {
+			return rule
+		}
+	}
+	return ""
 }
 
 // maxShown caps the in-flight rows: the injected block has a hard size limit.
