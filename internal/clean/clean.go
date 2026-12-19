@@ -502,59 +502,89 @@ func (c *Cleaner) reduce(tb, target string) {
 		c.freed += n
 		return
 	}
-	if err := extract(tb, target); err != nil {
+	dest, err := extract(tb, target)
+	if err != nil {
 		c.errs = append(c.errs, fmt.Sprintf("%s: %s (tarball kept)", tb, err))
 		fmt.Fprintf(c.Out, "clean: FAILED to read %s: %s — kept\n", tb, err)
 		return
 	}
 	os.Remove(tb)
 	c.freed += n
-	fmt.Fprintf(c.Out, "clean: reduced %7s  %s  to its reports in %s/\n", Human(n), tb, target)
+	fmt.Fprintf(c.Out, "clean: reduced %7s  %s  to its reports in %s/\n", Human(n), tb, dest)
 }
 
-func extract(tb, target string) error {
+// extract unpacks the report members of tb into a fresh private directory next to target, then
+// publishes that directory as target (target-2, -3, … when that name is taken) with a rename. No
+// file is ever written through a path that existed before: a link planted under target cannot
+// redirect a write. It returns the directory the reports landed in.
+func extract(tb, target string) (string, error) {
 	f, err := os.Open(tb)
 	if err != nil {
-		return errors.New(errText(err))
+		return "", errors.New(errText(err))
 	}
 	defer f.Close()
 	zr, err := gzip.NewReader(f)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer zr.Close()
+	tmp, err := os.MkdirTemp(filepath.Dir(target), "."+filepath.Base(target)+".part-")
+	if err != nil {
+		return "", errors.New(errText(err))
+	}
+	done := false
+	defer func() {
+		if !done {
+			os.RemoveAll(tmp)
+		}
+	}()
 	tr := tar.NewReader(zr)
 	for {
 		h, err := tr.Next()
 		if err == io.EOF {
-			return nil
+			break
 		}
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !(h.Typeflag == tar.TypeReg || h.Typeflag == tar.TypeCont) || !memberRE.MatchString(h.Name) {
 			continue
 		}
-		dest := filepath.Join(target, h.Name)
+		dest := filepath.Join(tmp, h.Name)
 		if err := os.MkdirAll(filepath.Dir(dest), 0o777); err != nil {
-			return errors.New(errText(err))
+			return "", errors.New(errText(err))
 		}
-		out, err := os.Create(dest + ".part")
+		out, err := os.OpenFile(dest, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0o666)
 		if err != nil {
-			return errors.New(errText(err))
+			return "", errors.New(errText(err))
 		}
 		_, err = io.Copy(out, tr)
 		if cerr := out.Close(); err == nil {
 			err = cerr
 		}
 		if err != nil {
-			return err
-		}
-		if err := os.Rename(dest+".part", dest); err != nil {
-			return errors.New(errText(err))
+			return "", err
 		}
 		os.Chtimes(dest, h.ModTime, h.ModTime)
 	}
+	if err := os.Chmod(tmp, 0o755); err != nil {
+		return "", errors.New(errText(err))
+	}
+	for i := 1; i < 100; i++ {
+		dest := target
+		if i > 1 {
+			dest = fmt.Sprintf("%s-%d", target, i)
+		}
+		if _, err := os.Lstat(dest); err == nil {
+			continue
+		}
+		// rename(2) replaces at most an empty directory: never a file, a link or a tree.
+		if err := os.Rename(tmp, dest); err == nil {
+			done = true
+			return dest, nil
+		}
+	}
+	return "", fmt.Errorf("no free directory name for %s", target)
 }
 
 // archiveTree walks an unpacked archive: drone directories get the drone rule, anything else
