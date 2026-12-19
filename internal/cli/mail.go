@@ -90,6 +90,9 @@ func inboxCmd(app *App) *cobra.Command {
 			if who == "" {
 				who = app.Me()
 			}
+			if !mail.ValidMailbox(who) {
+				return &ExitError{Code: 1, Msg: fmt.Sprintf("inbox: '%s' is no mailbox — coord or a drone's name", who)}
+			}
 			f := app.Front.Front
 			read := inbox(cmd.OutOrStdout(), f, who, keep)
 			app.receipts(cmd, f, who, read)
