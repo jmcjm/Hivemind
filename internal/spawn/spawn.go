@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -22,7 +23,9 @@ import (
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // Error ends a lifecycle command with exit 1. A non-empty Msg is printed as "hive: <Msg>"; an
@@ -44,6 +47,8 @@ type Env struct {
 	Herdr    herdr.Client
 	Accounts *accounts.Engine
 	SkillDir string
+	// Plugins are the machine's plugins: brief gates, events, text slots. nil: none.
+	Plugins  *plugin.Registry
 	Out, Err io.Writer
 	// Sleep pauses between polls; time.Sleep when nil.
 	Sleep func(time.Duration)
@@ -311,11 +316,20 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	}
 
 	extra, _ := brief.Slot(m.Dir, brief.SlotSystemPrompt)
+	if more := e.pluginText(ctx, hiveplugin.SlotSystemPrompt, name); len(more) > 0 {
+		extra = strings.TrimPrefix(extra+"\n\n"+strings.Join(more, "\n\n"), "\n\n")
+	}
+	tools := e.DisallowedTools()
+	for _, t := range e.pluginTools(ctx, name) {
+		if !slices.Contains(tools, t) {
+			tools = append(tools, t)
+		}
+	}
 	spec := engine.LaunchSpec{
 		Drone: name, Front: f.Label(), HiveDir: m.Dir, DroneDir: dir, Cwd: o.Cwd, SessionID: sid,
 		Resume: resume, Model: model, Account: account, AccountDir: accDir,
 		SystemPrompt: brief.DroneProtocol(name, dir, f.Name, extra), TmpDir: tmp,
-		Home: m.Home, SkillDir: e.SkillDir, CoordPane: coord, DisallowedTools: e.DisallowedTools(),
+		Home: m.Home, SkillDir: e.SkillDir, CoordPane: coord, DisallowedTools: tools,
 		HiveBin: hiveBin(), Conf: e.Cfg.Get,
 	}
 	if err := eng.Prepare(ctx, spec); err != nil {
@@ -422,6 +436,8 @@ restate what binds in one 'hive say' — state on disk, scope, boundaries. Do no
 	}
 	fmt.Fprintf(e.Out, "spawn: %s  ws=%s%s pane=%s model=%s account=%s cwd=%s\n", name, ws, tabPart, pane, model, accounts.Label(account), o.Cwd)
 	fmt.Fprintf(e.Out, "sid=%s\n", sid)
+	e.emit(ctx, DroneEvent(hiveplugin.EventDroneSpawned, f, name, map[string]any{
+		"resumed": resume, "engine": eng.Name(), "cwd": o.Cwd, "account": accounts.Label(account)}))
 	return nil
 }
 

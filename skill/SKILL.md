@@ -46,7 +46,12 @@ hive --front <front> <command>     act on that front (see "Fronts" below)
 hive fronts                        every front: its coordinator, watcher, unread mail, drones
 hive front add <front> [desc]      new front + its coordinator's home; describe <front> <desc>; rm <front>
 hive move   <drone> <front> [--force]  hand a drone to another front (a living one is resumed there)
+hive plugin list|manifest <p>|run <p> <job>  the machine's plugins (HIVE_PLUGINS), their manifests, a job run
+hive state --json                  the whole swarm as JSON (what plugins read)
 ```
+
+If `SKILL.local.md` exists next to this file, read it too: it holds this machine's additions
+(its site text and its plugins' notes for the coordinator).
 
 Swarm data: `~/.herdr-hive/drones/<name>/` → `meta.json`, `brief.md`, `report.md`.
 Each drone's temp files and scratchpad live on disk in `~/.herdr-hive/tmp/<name>.XXXXXX/`, recorded as `tmp` in `meta.json` (spawn and revive set `CLAUDE_CODE_TMPDIR` and `TMPDIR` there, kill and prune delete it, archives leave it out).

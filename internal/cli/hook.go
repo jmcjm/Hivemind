@@ -36,6 +36,7 @@ func hookCmd(app *App) *cobra.Command {
 				SkillDir: SkillDir(),
 				Exe:      exe,
 				ArmText:  WatchArm,
+				Plugins:  app.Plugins(),
 				Stdin:    cmd.InOrStdin(),
 				Stdout:   cmd.OutOrStdout(),
 				Stderr:   cmd.ErrOrStderr(),

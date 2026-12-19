@@ -58,6 +58,7 @@ func installCmd(app *App) *cobra.Command {
 				Exe:        exe,
 				Completion: map[string][]byte{"bash": bashC.Bytes(), "zsh": zshC.Bytes()},
 				Systemctl:  sc,
+				Plugins:    app.Plugins(),
 				Out:        cmd.OutOrStdout(),
 				Err:        cmd.ErrOrStderr(),
 			})

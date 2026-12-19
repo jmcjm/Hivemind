@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"encoding/json/v2"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,9 @@ import (
 
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
+	"github.com/jmcjm/Hivemind/internal/pyjson"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // Me is the mailbox and sender name of this process: HIVE_DRONE, or coord.
@@ -87,7 +91,8 @@ func inboxCmd(app *App) *cobra.Command {
 				who = app.Me()
 			}
 			f := app.Front.Front
-			inbox(cmd.OutOrStdout(), f, who, keep)
+			read := inbox(cmd.OutOrStdout(), f, who, keep)
+			app.receipts(cmd, f, who, read)
 			return nil
 		},
 		ValidArgsFunction: Positional(app, nil, boxes),
@@ -96,7 +101,37 @@ func inboxCmd(app *App) *cobra.Command {
 	return c
 }
 
-func inbox(out io.Writer, f paths.Front, who string, keep bool) {
+// receipts tells the plugins that want mail.read of every consumed letter that asked for a
+// receipt (a "receipt" member other than none, false or empty): the peers plugin acknowledges it
+// to the machine it came from.
+func (app *App) receipts(cmd *cobra.Command, f paths.Front, who string, read []string) {
+	if len(read) == 0 || len(plugin.Names(app.Config)) == 0 || !app.Plugins().Subscribed(hiveplugin.EventMailRead) {
+		return
+	}
+	for _, p := range read {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		l, err := pyjson.Decode(b)
+		if err != nil || l.Kind != pyjson.Object {
+			continue
+		}
+		r, ok := l.Get("receipt")
+		if !ok || !r.Truthy() || r.PyStr() == "none" {
+			continue
+		}
+		var letter map[string]any
+		if json.Unmarshal(pyjson.JQ(l), &letter) != nil {
+			continue
+		}
+		app.Plugins().Emit(context.Background(), plugin.Event{Event: hiveplugin.EventMailRead, Front: f.Label(),
+			Data: map[string]any{"mailbox": who, "path": p, "letter": letter}}, cmd.ErrOrStderr())
+	}
+}
+
+// inbox lists and, unless keep, consumes the mailbox; it returns where the consumed letters are now.
+func inbox(out io.Writer, f paths.Front, who string, keep bool) (read []string) {
 	box := f.Mailbox(who)
 	os.MkdirAll(box, 0o777)
 	// The wake-up is released BEFORE the scan: a letter landing while the inbox reads gets a
@@ -120,10 +155,14 @@ func inbox(out io.Writer, f paths.Front, who string, keep bool) {
 	}
 	mail.RenderInbox(out, letters, arch)
 	if keep {
-		return
+		return nil
 	}
 	os.MkdirAll(arch, 0o777)
 	for _, p := range letters {
-		os.Rename(p, filepath.Join(arch, filepath.Base(p)))
+		to := filepath.Join(arch, filepath.Base(p))
+		if os.Rename(p, to) == nil {
+			read = append(read, to)
+		}
 	}
+	return read
 }
