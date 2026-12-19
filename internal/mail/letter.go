@@ -138,11 +138,21 @@ func Read(path string) (*pyjson.Value, error) {
 }
 
 // List returns the letters of a mailbox directory, oldest first: every entry whose name ends in
-// .json, sorted by name. A missing mailbox has none.
+// .json, sorted by name. A missing or unreadable mailbox has none.
 func List(box string) []string {
+	out, _ := ListErr(box)
+	return out
+}
+
+// ListErr is List that tells an unreadable mailbox from an empty one: a missing mailbox has no
+// letters and no error, any other failure to read the directory is returned.
+func ListErr(box string) ([]string, error) {
 	entries, err := os.ReadDir(box)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	var out []string
 	for _, e := range entries {
@@ -151,5 +161,5 @@ func List(box string) []string {
 		}
 	}
 	sort.Strings(out)
-	return out
+	return out, nil
 }
