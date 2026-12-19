@@ -129,6 +129,12 @@ func (s *Sweeper) front(ctx context.Context, f paths.Front, out io.Writer) {
 	remote := mail.CoordRemote(f)
 	coordBox := f.Mailbox("coord")
 
+	// 0. Turn letters a drone's hook could not deliver: they go out now, before the mailbox is
+	//    looked at, so the passes below count them.
+	for _, name := range drone.Names(f) {
+		s.unsent(ctx, f, name, out)
+	}
+
 	// 1. Coordinator mail. For a remote coordinator, retry the ssh forward that failed at send
 	//    time.
 	if remote != "" {
@@ -222,6 +228,37 @@ func hasJSON(box string) bool {
 		}
 	}
 	return false
+}
+
+// Unsent is the directory of drone dir's letters to the coordinator that its hook could not
+// deliver (the mailbox was not writable): letters in the mailbox format, kept for the sweep.
+func Unsent(droneDir string) string { return filepath.Join(droneDir, ".unsent") }
+
+// unsent delivers the kept letters of drone name, oldest first, and removes each one that went
+// out. One that still cannot be delivered stays for the next pass.
+func (s *Sweeper) unsent(ctx context.Context, f paths.Front, name string, out io.Writer) {
+	dir := Unsent(f.DroneDir(name))
+	for _, p := range mail.List(dir) {
+		v, err := mail.Read(p)
+		if err != nil {
+			fmt.Fprintf(out, "sweep: unreadable unsent letter of %s left in place: %s\n", name, p)
+			continue
+		}
+		get := func(k string) string {
+			if x, ok := v.Get(k); ok && x.Truthy() {
+				return x.PyStr()
+			}
+			return ""
+		}
+		m := mail.Message{From: name, Kind: get("kind"), Subject: get("subject"), Body: get("body")}
+		if s.Poster.Deliver(ctx, f, "coord", m, io.Discard) != nil {
+			fmt.Fprintf(out, "sweep: unsent letter of %s still NOT delivered (coord mailbox not writable?) — %s\n", name, m.Subject)
+			return
+		}
+		os.Remove(p)
+		fmt.Fprintf(out, "sweep: delivered the unsent letter of %s — %s\n", name, m.Subject)
+	}
+	os.Remove(dir) // only when empty
 }
 
 // forward hands a letter stranded in a remote coordinator's local mailbox to it over ssh and

@@ -45,3 +45,41 @@ func TestSweepForwardsTheWholeSubject(t *testing.T) {
 		t.Errorf("%d letter(s) left in the mailbox after the forward", n)
 	}
 }
+
+// A turn letter the drone's hook could not deliver (the coordinator's mailbox was not writable)
+// is kept and said on stderr; the next sweep delivers it. The sweep looks at no other part of a
+// drone with a report, so without that the coordinator would never hear the task finished.
+func TestSweepDeliversATurnLetterTheHookCouldNot(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root writes into a read-only directory")
+	}
+	d := swarm(t)
+	t.Setenv("HIVE_DISK_WARN_PCT", "100")
+	os.WriteFile(filepath.Join(d, "drones/beta/report.md"), []byte("STATUS: DONE\n"), 0o644)
+	box := filepath.Join(d, "mail/coord")
+	os.MkdirAll(box, 0o755)
+	os.Chmod(box, 0o555)
+	defer os.Chmod(box, 0o755)
+
+	t.Setenv("HIVE_DRONE", "beta")
+	code, out, errs := runIn(t, `{"session_id":"s"}`, "hook", "drone-ping", "done")
+	if code != 0 || out != "" {
+		t.Fatalf("drone-ping: exit %d, stdout %q", code, out)
+	}
+	if !strings.Contains(errs, "was not delivered — kept in") {
+		t.Errorf("stderr does not say the letter was kept: %q", errs)
+	}
+	os.Unsetenv("HIVE_DRONE")
+
+	os.Chmod(box, 0o755)
+	if code, out, errs := run(t, "sweep"); code != 0 || !strings.Contains(out, "sweep: delivered the unsent letter of beta") {
+		t.Fatalf("sweep: exit %d\n%s%s", code, out, errs)
+	}
+	l := eventLetters(t, d)
+	if len(l) != 1 || l[0]["subject"] != "finished a turn (report: DONE)" || l[0]["from"] != "beta" || l[0]["kind"] != "done" {
+		t.Fatalf("coord letters %v", l)
+	}
+	if _, err := os.Stat(filepath.Join(d, "drones/beta/.unsent")); err == nil {
+		t.Error("the delivered letter is still kept")
+	}
+}
