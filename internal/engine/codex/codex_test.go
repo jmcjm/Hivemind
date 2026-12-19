@@ -191,7 +191,8 @@ func TestScreens(t *testing.T) {
 	}
 	trust := "  Trust this folder? Codex can read, edit, and run files here\n› 1. Trust and continue\n  2. Back to Agent Command Center\n"
 	login := "  Welcome to Codex, OpenAI's command-line coding agent\n> 1. Sign in with ChatGPT\n"
-	for screen, want := range map[string]engine.DialogKind{trust: engine.Trust, login: engine.Permission, "› Ask Codex to do anything": engine.None} {
+	for screen, want := range map[string]engine.DialogKind{trust: engine.Trust, login: engine.Permission, "› Ask Codex to do anything": engine.None,
+		"• The fixture holds the line '> 1. Sign in with ChatGPT'.\n› Ask Codex to do anything": engine.None} {
 		if got := (Engine{}).Dialog(screen); got.Kind != want {
 			t.Errorf("Dialog(%q) = %s, want %s", screen, got.Kind, want)
 		}

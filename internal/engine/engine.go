@@ -275,6 +275,10 @@ type Dialog struct {
 	Kind DialogKind
 	Text string   // typed into the pane first (pane send-text), when the answer starts with text
 	Keys []string // then these keys (agent send-keys), one at a time
+	// Note tells the coordinator what the dialog is and how to get the drone past it, for a
+	// dialog hive never answers and herdr may not report as blocked (codex's sign-in menu reads
+	// as idle). The sweep alerts with it whatever herdr's status.
+	Note string
 }
 
 var registry = map[string]Engine{}

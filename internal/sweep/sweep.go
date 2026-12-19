@@ -377,6 +377,14 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 	case "blocked", "idle", "done", "unknown":
 		d := s.Lifecycle.In(f.Name).DialogOf(ctx, eng, pane)
 		question = d.Kind == engine.Question
+		// A dialog the engine explains is reported whatever herdr makes of it: codex's sign-in
+		// menu reads as idle, and the idle alert would send the coordinator to the wrong fix.
+		if d.Note != "" {
+			sweepState(f, name, "blocked")
+			s.sweepAlert(ctx, f, name, "blocked", "SWEEP: drone "+name+" is blocked on a dialog",
+				d.Note+" Look with hive peek "+name, out)
+			return
+		}
 		if d.Kind == engine.Resume {
 			sweepState(f, name, "resume")
 			if v, _ := s.Cfg.Get("HIVE_SWEEP_AUTOUNBLOCK"); v == "1" {
