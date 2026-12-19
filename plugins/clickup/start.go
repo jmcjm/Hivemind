@@ -37,30 +37,10 @@ func (c *Config) StartsDir() string { return filepath.Join(c.Dir, "starts") }
 // write under way end, makes no other, and publishes the record; one killed outright leaves the dot
 // name, which the sync takes up once it is old. Warns on warn, never fails.
 func (p *Plugin) Started(ctx context.Context, cfg *Config, rec gateRecord, title string, warn io.Writer) {
-	dir := cfg.StartsDir()
-	at := time.Now().Unix()
+	tmp, queued, err := writeStartRecord(cfg, startRecord{Drone: rec.Drone, Front: rec.Front, Task: rec.Task, Title: title,
+		Modules: rec.Modules, Impact: rec.Impact, Settled: rec.Settled})
 	queueFail := func() { say(warn, "could not queue the start writes of %s", rec.Task) }
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		queueFail()
-		return
-	}
-	f, err := os.CreateTemp(dir, ".start.")
 	if err != nil {
-		queueFail()
-		return
-	}
-	tmp := f.Name()
-	suffix := strings.TrimPrefix(filepath.Base(tmp), ".start.")
-	queued := filepath.Join(dir, strconv.FormatInt(at, 10)+"."+suffix+".json") // oldest first in a listing
-	b, err := json.Marshal(startRecord{rec.Drone, rec.Front, rec.Task, title, rec.Modules, rec.Impact, rec.Settled, strconv.FormatInt(at, 10)})
-	if err == nil {
-		_, err = f.Write(b)
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(tmp)
 		queueFail()
 		return
 	}
@@ -92,6 +72,50 @@ func (p *Plugin) Started(ctx context.Context, cfg *Config, rec gateRecord, title
 	if rec.Up {
 		say(warn, "%s — clickup-sync retries the start writes of %s", why, rec.Task)
 	}
+}
+
+// writeStartRecord writes a start record (At set to now) under a dot name in the start queue, where
+// the sync does not see it yet, and returns that name and the name that publishes it: oldest first in
+// a listing.
+func writeStartRecord(cfg *Config, r startRecord) (tmp, queued string, err error) {
+	dir := cfg.StartsDir()
+	at := time.Now().Unix()
+	r.At = strconv.FormatInt(at, 10)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return "", "", err
+	}
+	f, err := os.CreateTemp(dir, ".start.")
+	if err != nil {
+		return "", "", err
+	}
+	tmp = f.Name()
+	suffix := strings.TrimPrefix(filepath.Base(tmp), ".start.")
+	queued = filepath.Join(dir, r.At+"."+suffix+".json")
+	b, err := json.Marshal(r)
+	if err == nil {
+		_, err = f.Write(b)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return "", "", err
+	}
+	return tmp, queued, nil
+}
+
+// queueStart puts a brief's start writes straight in the start queue: the sync makes them.
+func queueStart(cfg *Config, r startRecord) error {
+	tmp, queued, err := writeStartRecord(cfg, r)
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, queued); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // StartApply makes the start writes of a start record: the brief's modules the task lacks are

@@ -5,6 +5,7 @@ package clickup
 import (
 	"bytes"
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net/http/httptest"
 	"os"
@@ -113,5 +114,78 @@ func TestGateFailedStateIsNotSilent(t *testing.T) {
 				t.Errorf("verdict %s %q, want %s naming the failed hive state", v.Verdict, v.Message, tc.verdict)
 			}
 		})
+	}
+}
+
+// Without the gate's record (it could not be written, or it is another brief's) the start writes
+// are queued for the sync as the meta and the brief give them, not dropped.
+func TestStartWritesQueuedWithoutGateRecord(t *testing.T) {
+	w := newFollowWorld(t)
+	writeFile(t, filepath.Join(w.hive, "clickup", "registry.tsv"),
+		rowHeader+"\ntq2002\tin progress\tdefault\tcache\tother\t\ttask tq2002\t2026-12-01 10:00\n")
+	dir := filepath.Join(w.hive, "drones", "d1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(dir, "brief.md")
+	writeFile(t, brief, "# work\nClickUp: tq1001\nModules: cache\nImpact: none\nCollision checked: tq2002 — reads the cache only\n")
+	ev := hiveplugin.Event{Event: hiveplugin.EventTaskAssigned, Front: "default",
+		Drone: &hiveplugin.Drone{Name: "d1", Front: "default", Dir: dir,
+			Meta: map[string]any{"clickup_task": "tq1001", "modules": "cache", "impact": ""}},
+		Data: map[string]any{"brief": brief, "title": "work"}}
+
+	out, err := w.p.Handle(context.Background(), ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, _ := filepath.Glob(filepath.Join(w.hive, "clickup", "starts", "*.json"))
+	if len(queued) != 1 {
+		t.Fatalf("queued start records: %v, want one (warning: %q)", queued, out.Warning)
+	}
+	var r startRecord
+	b, _ := os.ReadFile(queued[0])
+	if err := json.Unmarshal(b, &r); err != nil {
+		t.Fatal(err)
+	}
+	want := startRecord{Drone: "d1", Front: "default", Task: "tq1001", Title: "work", Modules: "cache",
+		Settled: "tq2002\treads the cache only\tcache\n", At: r.At}
+	if r != want || r.At == "" {
+		t.Errorf("start record %+v, want %+v", r, want)
+	}
+}
+
+// The meta still names the previous brief's task (its write failed) while the gate's fresh record
+// names the task this brief does: the start writes follow the record, never the stale meta.
+func TestStartWritesFollowTheBriefNotAStaleMeta(t *testing.T) {
+	w := newFollowWorld(t)
+	dir := filepath.Join(w.hive, "drones", "d1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(dir, "brief.md")
+	writeFile(t, brief, "# new\nClickUp: tqnew01\nModules: cache\nImpact: none\n")
+	if err := w.p.writeGateRecord(gateRecord{Drone: "d1", Front: "default", Task: "tqnew01", Modules: "cache",
+		At: time.Now().Unix(), Deadline: time.Now().Add(GateBudget).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	ev := hiveplugin.Event{Event: hiveplugin.EventTaskAssigned, Front: "default",
+		Drone: &hiveplugin.Drone{Name: "d1", Front: "default", Dir: dir,
+			Meta: map[string]any{"clickup_task": "tqold01", "modules": "cache", "impact": ""}},
+		Data: map[string]any{"brief": brief, "title": "new"}}
+
+	out, err := w.p.Handle(context.Background(), ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, _ := filepath.Glob(filepath.Join(w.hive, "clickup", "starts", "*.json"))
+	var tasks []string
+	for _, f := range queued {
+		var r startRecord
+		b, _ := os.ReadFile(f)
+		json.Unmarshal(b, &r)
+		tasks = append(tasks, r.Task)
+	}
+	if strings.Join(tasks, " ") != "tqnew01" {
+		t.Errorf("start writes queued for %v, want [tqnew01] (warning: %q)", tasks, out.Warning)
 	}
 }
