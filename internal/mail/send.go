@@ -82,6 +82,10 @@ func (p *Poster) Send(ctx context.Context, f paths.Front, to string, m Message) 
 
 func (p *Poster) sendOne(ctx context.Context, f paths.Front, t string, m Message) bool {
 	a := ParseAddress(t)
+	if a.Name != "all" && !ValidMailbox(a.Name) {
+		fmt.Fprintf(p.Err, "send: '%s' is no address — coord, a drone, all, <front>:coord or <front>:<drone>; not sent\n", t)
+		return false
+	}
 	tfront := ""
 	if a.Explicit {
 		tfront = a.Front
@@ -282,6 +286,10 @@ func (p *Poster) StrandedNotice(ctx context.Context, f paths.Front) (outcome int
 	os.Remove(mark)
 	return NoticeUnseen, ""
 }
+
+// ValidMailbox reports whether who names a mailbox: coord or a name a drone may have. Anything
+// else joined under mail/ could name another directory (../drones/<name>).
+func ValidMailbox(who string) bool { return who == "coord" || drone.ValidName(who) }
 
 func isDir(p string) bool {
 	fi, err := os.Stat(p)

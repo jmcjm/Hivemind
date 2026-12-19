@@ -60,7 +60,7 @@ var ErrNotUTF8 = errors.New("the letter is not valid UTF-8")
 
 // Put writes l into the mailbox directory box (created when missing) and returns the letter's
 // path. TS is filled in from the clock when empty. The file is written to box/.tmp.XXXXXX and
-// renamed to <unix-ns>-<from>.json, so a reader never sees half a letter.
+// published as <unix-ns>-<from>.json, so a reader never sees half a letter.
 func Put(box string, l Letter) (string, error) {
 	for _, s := range []string{l.From, l.To, l.Kind, l.Subject, l.Body} {
 		if !utf8.ValidString(s) {
@@ -86,12 +86,31 @@ func Put(box string, l Letter) (string, error) {
 		os.Remove(tmp)
 		return "", werr
 	}
-	dst := filepath.Join(box, fmt.Sprintf("%d-%s.json", time.Now().UnixNano(), l.From))
-	if err := os.Rename(tmp, dst); err != nil {
+	// Published with link(2), which never replaces: a letter that took the same name in the same
+	// nanosecond stays, and this one takes the next.
+	for {
+		dst := filepath.Join(box, fmt.Sprintf("%d-%s.json", time.Now().UnixNano(), fileFrom(l.From)))
+		err := os.Link(tmp, dst)
+		if errors.Is(err, fs.ErrExist) {
+			continue
+		}
+		if err != nil {
+			// A file system without hard links: rename, as the bash hive did.
+			err = os.Rename(tmp, dst)
+		}
 		os.Remove(tmp)
-		return "", err
+		if err != nil {
+			return "", err
+		}
+		return dst, nil
 	}
-	return dst, nil
+}
+
+// fileFrom is the sender as its letter's file name carries it: one path component. A slash (no
+// address holds one, but HIVE_DRONE is whatever the caller set) or a NUL becomes "_", so the
+// name stays in the mailbox; the letter itself keeps the sender as written.
+func fileFrom(from string) string {
+	return strings.NewReplacer("/", "_", "\x00", "_").Replace(from)
 }
 
 // ErrUnreadable is a file in a mailbox that is not a letter: not UTF-8, not JSON, or JSON but not
