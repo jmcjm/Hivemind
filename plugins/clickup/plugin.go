@@ -124,6 +124,13 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 			briefTask = BriefTask(string(b))
 		}
 		switch {
+		case briefTask != "" && fresh && rec.Task == briefTask:
+			// The record is what the gate checked for this very brief; the meta is stale (its
+			// task, or its modules and impact on a re-brief of the same task, failed to land).
+			if task != briefTask {
+				say(&warn, "meta.json names %s, not this brief's task %s — the start writes follow the gate's record", task, rec.Task)
+			}
+			p.Started(ctx, cfg, rec, title, &warn)
 		case briefTask != "" && briefTask == task:
 			// The start writes go to the queue as the meta and the brief give them.
 			r := startRecord{Drone: ev.Drone.Name, Front: front, Task: task, Title: title,
@@ -134,10 +141,6 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 			} else {
 				say(&warn, "the gate's record of this brief is missing — clickup-sync makes the start writes of %s", task)
 			}
-		case briefTask != "" && fresh && rec.Task == briefTask:
-			// The meta still names the previous brief's task: the record is what the gate checked.
-			say(&warn, "meta.json names %s, not this brief's task %s — the start writes follow the gate's record", task, rec.Task)
-			p.Started(ctx, cfg, rec, title, &warn)
 		default:
 			say(&warn, "the start writes of %s are not made: its gate did not check this brief", task)
 		}
