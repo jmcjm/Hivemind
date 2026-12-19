@@ -13,7 +13,8 @@
 //	             HIVE_CLEAN_TMP_DAYS (7), except the coordinator's *.sh.txt and *.py
 //	archive/     tarballs are reduced to the reports they hold; then the drone rule above
 //	worktrees    <drone> or <drone>-* under HIVE_CLEAN_WORKTREES of a dead drone: removed with git
-//	             worktree remove --force when clean, otherwise kept and named in a letter. Without
+//	             worktree remove (never --force) when clean, untracked files counted, otherwise kept
+//	             and named in a letter. Without
 //	             HIVE_CLEAN_WORKTREES set no worktree is looked at.
 //
 // A living drone (any state but dead) and everything that matches its name is never touched.
@@ -589,7 +590,9 @@ func (c *Cleaner) worktree(p, who string) {
 		c.kept = append(c.kept, fmt.Sprintf("%s (dead drone %s): not a linked git worktree, left alone", p, who))
 		return
 	}
-	out, errOut, err := git(120*time.Second, "-C", p, "status", "--porcelain")
+	// Untracked files are asked for explicitly: status.showUntrackedFiles=no would hide a dead
+	// drone's new, never-added source files, and they would go with the worktree.
+	out, errOut, err := git(120*time.Second, "-C", p, "status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none")
 	if err != nil {
 		var ee *exec.ExitError
 		if errors.As(err, &ee) {
@@ -620,7 +623,9 @@ func (c *Cleaner) worktree(p, who string) {
 	msg := "no git common dir"
 	ok := false
 	if common != "" {
-		_, e, err := git(300*time.Second, "--git-dir", common, "worktree", "remove", "--force", p)
+		// Without --force: git checks once more, at removal time, and refuses a worktree that
+		// got changes since the status above.
+		_, e, err := git(300*time.Second, "--git-dir", common, "worktree", "remove", p)
 		ok = err == nil
 		msg = strings.TrimSpace(e)
 	}
