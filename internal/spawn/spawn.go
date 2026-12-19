@@ -244,6 +244,40 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		case !o.AccountGiven:
 			account = e.Cfg.String("HIVE_"+strings.ToUpper(eng.Name())+"_ACCOUNT", "")
 		}
+		// accounts.conf can list accounts of this engine too: then a new drone nobody named an
+		// account for lands on the one with room, and a named one listed there is checked for room.
+		// Without such lines the engine's default account is used, as before.
+		var conf *accounts.Conf
+		if acc.Exists() {
+			conf, _ = accounts.LoadConf(acc.Conf, acc.Example)
+		}
+		if conf != nil && !o.Resume {
+			listed := conf.HasEngine(eng.Name())
+			switch {
+			case account == "" && listed:
+				n, why, err := acc.PickFor(eng.Name(), "", "")
+				if err != nil {
+					if _, print := accounts.ExitCode(err); print {
+						fmt.Fprintf(e.Err, "hive: %s\n", err)
+					}
+					return Die("spawn: no %s account for %s — nothing started", eng.Name(), name)
+				}
+				account, picked = n, true
+				fmt.Fprintf(e.Out, "spawn: account %s — %s\n", account, why)
+			case account != "" && !o.Force:
+				// Only an account listed for this engine has measurements to check: a name listed for
+				// Claude Code is the engine's own account of that name (~/.codex-<name>), as before.
+				if a, ok := conf.Find(accounts.Label(normal(account))); ok && a.Engine == eng.Name() {
+					if err := acc.RefreshFor(false, eng.Name()); err != nil {
+						fmt.Fprintln(e.Err, "hive: accounts: checking on the measurements already stored")
+					}
+					if ok, why, err := acc.RoomFor(eng.Name(), a.Name); err == nil && !ok {
+						return Die("spawn: account %s has no room (%s) — nothing started. The reset is in 'hive accounts'; pass --force to start it anyway",
+							a.Name, why)
+					}
+				}
+			}
+		}
 		account = normal(account)
 		if accDir, err = homes.AccountDir(m.Home, account); err != nil {
 			return Die("spawn: %s — nothing started", err)
@@ -287,7 +321,7 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	// A broken accounts.conf cannot say anything about room; the named account wins then.
 	if withAccounts && !o.Resume && !picked && !o.Force && acc.Exists() {
 		if _, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil {
-			if err := acc.Refresh(false); err != nil {
+			if err := acc.RefreshFor(false, accounts.EngineClaude); err != nil {
 				fmt.Fprintln(e.Err, "hive: accounts: checking on the measurements already stored")
 			}
 			ok, why, err := acc.Room(accounts.Label(normal(account)))

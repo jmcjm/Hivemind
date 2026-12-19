@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
 )
@@ -143,16 +144,20 @@ func claudeModel(m string) bool {
 	return strings.HasPrefix(m, "claude-") || strings.HasPrefix(m, "claude/")
 }
 
-// AccountDir is the account's CODEX_HOME: ~/.codex for the default account, ~/.codex-<name> for
-// a named one, which must exist and hold the login.
+// AccountDir is the account's CODEX_HOME: the dir= that accounts.conf gives a codex account of
+// that name, else ~/.codex for the default account and ~/.codex-<name> for a named one, which
+// must exist and hold the login.
 func (Engine) AccountDir(home, account string) (string, error) {
-	if account == "" || account == "default" {
-		return filepath.Join(home, ".codex"), nil
-	}
-	if !accountRE.MatchString(account) {
+	if account != "" && !accounts.IsDefault(account) && !accountRE.MatchString(account) {
 		return "", fmt.Errorf("account '%s' rejected: [a-z0-9][a-z0-9_-]{0,31}", account)
 	}
-	d := filepath.Join(home, ".codex-"+account)
+	d, listed := accounts.ListedCodexDir(label(account))
+	if !listed && accounts.IsDefault(account) {
+		return filepath.Join(home, ".codex"), nil
+	}
+	if !listed {
+		d = filepath.Join(home, ".codex-"+account)
+	}
 	if fi, err := os.Stat(d); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("codex account '%s': no directory %s — create it with: CODEX_HOME=%s codex login", account, d, d)
 	}
