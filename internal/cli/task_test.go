@@ -67,3 +67,13 @@ func TestSayRefusesAPromptItCannotRead(t *testing.T) {
 		t.Errorf("say typed into a prompt it could not read")
 	}
 }
+
+// A drone told something with say has no brief, and wait still waits while it works.
+func TestWaitWaitsForAWorkingDroneWithoutABrief(t *testing.T) {
+	swarm(t)
+	t.Setenv("FAKE_AGENT_STATUS", "working")
+	code, out, errs := run(t, "wait", "beta", "--timeout", "1")
+	if code != 0 || !strings.Contains(out, "wait: 1s limit reached") {
+		t.Errorf("wait: exit %d\n%s%s", code, out, errs)
+	}
+}
