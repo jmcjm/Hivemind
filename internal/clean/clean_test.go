@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
@@ -121,5 +122,36 @@ func TestTimerReadsHiveConfPastAnOverlongLine(t *testing.T) {
 	b.run(Options{Timer: true})
 	if !exists(old) {
 		t.Fatalf("HIVE_CLEAN_TIMER=dry-run after a long line was not seen:\n%s", b.out.String())
+	}
+}
+
+// A dead drone's worktree holding only new, never-added files is not clean, even in a repository
+// whose status.showUntrackedFiles=no hides them from a plain git status.
+func TestWorktreeWithUntrackedFilesIsKept(t *testing.T) {
+	b := newCleanBox(t)
+	root := filepath.Join(filepath.Dir(b.dir), "worktrees")
+	repo := filepath.Join(filepath.Dir(b.dir), "repo")
+	b.env["HIVE_CLEAN_WORKTREES"] = root
+	gitRun := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1",
+			"GIT_AUTHOR_NAME=t", "GIT_AUTHOR_EMAIL=t@t", "GIT_COMMITTER_NAME=t", "GIT_COMMITTER_EMAIL=t@t")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	gitRun("init", "-q", repo)
+	gitRun("-C", repo, "commit", "-q", "--allow-empty", "-m", "init")
+	gitRun("-C", repo, "config", "status.showUntrackedFiles", "no")
+	wt := filepath.Join(root, "alpha")
+	gitRun("-C", repo, "worktree", "add", "-q", wt)
+	os.WriteFile(filepath.Join(wt, "new.go"), []byte("package main\n"), 0o644)
+	b.write("drones/alpha/meta.json", `{"name": "alpha", "pane_id": "w1:p1"}`, 0)
+	b.write("drones/alpha/report.md", "done\n", 0)
+
+	b.run(Options{})
+	if !exists(filepath.Join(wt, "new.go")) {
+		t.Fatalf("the worktree went with an untracked file in it:\n%s", b.out.String())
 	}
 }
