@@ -197,7 +197,7 @@ type Launch struct {
 }
 
 // envOrder is the order the bash hive passed its --env flags in; other keys follow, sorted.
-var envOrder = []string{"HIVE_DRONE", "HIVE_DIR", "HIVE_FRONT", "HIVE_COORD_PANE", "CLAUDE_CONFIG_DIR",
+var envOrder = []string{"HIVE_DRONE", "HIVE_DIR", "HIVE_FRONT", "HERDR_HIVE_ROLE", "HIVE_COORD_PANE", "CLAUDE_CONFIG_DIR",
 	"CLAUDE_CODE_TMPDIR", "TMPDIR"}
 
 // EnvList is the environment as KEY=VALUE strings in a fixed order: the swarm's keys in the order
