@@ -158,6 +158,7 @@ type Front struct {
 	WatchTold  string // Dir/.watch-coord.told: letters already announced
 	WatchLock  string // Dir/.watch-lock
 	WakeLock   string // Dir/.wake-lock
+	SweepLock  string // Dir/.sweep-lock
 }
 
 // Front returns the paths of the named front ("" or "default" for the default one).
@@ -182,6 +183,7 @@ func (m Machine) Front(name string) Front {
 		WatchTold:    filepath.Join(d, ".watch-coord.told"),
 		WatchLock:    filepath.Join(d, ".watch-lock"),
 		WakeLock:     filepath.Join(d, ".wake-lock"),
+		SweepLock:    filepath.Join(d, ".sweep-lock"),
 	}
 }
 
