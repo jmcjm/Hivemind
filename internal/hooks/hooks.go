@@ -80,6 +80,7 @@ var hooks = map[string]hook{
 	"coord-context-guard":   contextGuard,
 	"coord-prompt-reminder": promptReminder,
 	"drone-ping":            dronePing,
+	"drone-event":           droneEvent,
 	"drone-context-guard":   droneContextGuard,
 	clickupFollowUp:         clickupSync,
 }

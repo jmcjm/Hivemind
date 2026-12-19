@@ -20,7 +20,8 @@ import (
 // home_workspace_id (a tab in the coordinator's workspace) or workspace_id (a workspace of its
 // own); adopted: true for an adopted agent; clickup_task, modules, impact with ClickUp.
 type Meta struct {
-	v *pyjson.Value
+	v    *pyjson.Value
+	path string
 }
 
 // NewMeta returns an empty meta.
@@ -51,8 +52,12 @@ func LoadMeta(path string) (*Meta, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
+	m.path = path
 	return m, nil
 }
+
+// Path is the file LoadMeta read the meta from, "" for a meta built or parsed in memory.
+func (m *Meta) Path() string { return m.path }
 
 // Get returns a member as the bash meta_get printed it: str() of the value ("True" for true,
 // "None" for null), "" when the member is missing.
