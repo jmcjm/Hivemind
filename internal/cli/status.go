@@ -13,6 +13,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -81,6 +82,11 @@ func (app *App) status(ctx context.Context, out io.Writer, f paths.Front, names 
 		pane, acc := "-", ""
 		if meta, err := drone.Load(f, n); err == nil {
 			pane, acc = meta.Get("pane_id"), meta.Get("account")
+			// A drone of an engine without hive accounts runs on no account: the column names
+			// the engine instead.
+			if eng, err := engine.ForMeta(meta); err == nil && !eng.Caps().Accounts {
+				acc = eng.Name()
+			}
 		}
 		st := herdr.Status(ctx, app.Herdr, pane)
 		if acc == "" {
