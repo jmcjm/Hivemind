@@ -20,6 +20,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -58,7 +59,9 @@ type State struct {
 	LastRun  string `json:"last_run,omitempty"`
 	LastExit int    `json:"last_exit"`
 	Mailed   bool   `json:"mailed"`
-	Ended    bool   `json:"ended,omitempty"`
+	// FinalMailed: the end-date letter was delivered. Ended: and the timer is disabled too.
+	FinalMailed bool `json:"final_mailed,omitempty"`
+	Ended       bool `json:"ended,omitempty"`
 }
 
 // Mailer delivers a letter to the coordinator of front as sender from; false when it failed.
@@ -99,6 +102,16 @@ func Unit(name string) string { return "hive-schedule-" + name }
 
 func (s *Scheduler) jobDir(name string) string { return filepath.Join(s.Dir, name) }
 
+// lockJob takes the job's lock, HIVE_DIR/schedule/.<name>.lock: outside the job's directory, so
+// that removing a job never unlinks the lock a running or a new job holds. Add, Remove and Run
+// all take it. ok is false when another holds it.
+func (s *Scheduler) lockJob(name string) (unlock func(), ok bool, err error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return nil, false, err
+	}
+	return lock.TryFlock(filepath.Join(s.Dir, "."+name+".lock"))
+}
+
 func (s *Scheduler) systemctl(ctx context.Context, args ...string) (string, error) {
 	bin := s.Systemctl
 	if bin == "" {
@@ -129,6 +142,14 @@ func (s *Scheduler) Load(name string) (*Job, error) {
 	var j Job
 	if err := json.Unmarshal(data, &j); err != nil {
 		return nil, fmt.Errorf("schedule: %s/job.json is unreadable: %v", name, err)
+	}
+	switch {
+	case j.Name != name:
+		return nil, fmt.Errorf("schedule: %s/job.json names job '%s'", name, j.Name)
+	case len(j.Command) == 0 || j.Command[0] == "":
+		return nil, fmt.Errorf("schedule: %s/job.json has no command", name)
+	case j.Cwd == "":
+		return nil, fmt.Errorf("schedule: %s/job.json has no working directory", name)
 	}
 	return &j, nil
 }
@@ -175,8 +196,9 @@ func (s *Scheduler) Add(ctx context.Context, j Job) error {
 	if fi, err := os.Stat(j.Cwd); err != nil || !fi.IsDir() {
 		return fmt.Errorf("schedule: --cwd %s is not a directory", j.Cwd)
 	}
+	exists := fmt.Errorf("schedule: job %s exists — remove it first: hive schedule rm %s", j.Name, j.Name)
 	if _, err := os.Stat(s.jobDir(j.Name)); err == nil {
-		return fmt.Errorf("schedule: job %s exists — remove it first: hive schedule rm %s", j.Name, j.Name)
+		return exists
 	}
 	if an, err := exec.LookPath("systemd-analyze"); err == nil {
 		if out, err := exec.CommandContext(ctx, an, "calendar", j.Calendar).CombinedOutput(); err != nil {
@@ -187,7 +209,19 @@ func (s *Scheduler) Add(ctx context.Context, j Job) error {
 		j.From = j.Name
 	}
 	j.Created = s.now().Format(time.RFC3339)
-	if err := os.MkdirAll(s.jobDir(j.Name), 0o700); err != nil {
+	unlock, ok, err := s.lockJob(j.Name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return exists
+	}
+	defer unlock()
+	// Created exclusively: of two adds of one name only one gets the directory, and only that
+	// one may remove it again when its install fails.
+	if err := os.Mkdir(s.jobDir(j.Name), 0o700); errors.Is(err, fs.ErrExist) {
+		return exists
+	} else if err != nil {
 		return err
 	}
 	if err := writeJSON(filepath.Join(s.jobDir(j.Name), "job.json"), j); err != nil {
@@ -274,6 +308,14 @@ func (s *Scheduler) Remove(ctx context.Context, name string) error {
 			return err
 		}
 	}
+	unlock, ok, err := s.lockJob(name)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("schedule: %s is running or being changed — try again when it is done", name)
+	}
+	defer unlock()
 	s.uninstall(ctx, name)
 	if err := os.RemoveAll(s.jobDir(name)); err != nil {
 		return err
@@ -345,7 +387,7 @@ func (s *Scheduler) Run(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	unlock, ok, err := lock.TryFlock(filepath.Join(s.jobDir(name), ".lock"))
+	unlock, ok, err := s.lockJob(name)
 	if err != nil {
 		return err
 	}
@@ -406,24 +448,35 @@ func (s *Scheduler) Run(ctx context.Context, name string) error {
 }
 
 // end sends the final letter of a job past its end date and disables its timer. Without a
-// delivered letter the timer stays, so the next run tries again.
+// delivered letter the timer stays, so the next run tries again; a letter delivered but a timer
+// that could not be disabled is not ended either: the next run disables it, without a second
+// letter.
 func (s *Scheduler) end(ctx context.Context, j *Job, st State) error {
 	if st.Ended {
 		return nil
 	}
-	last := "it never ran"
-	if st.LastRun != "" {
-		last = "its last run was " + st.LastRun + " (exit " + strconv.Itoa(st.LastExit) + ")"
+	stateFile := filepath.Join(s.jobDir(j.Name), "state.json")
+	if !st.FinalMailed {
+		last := "it never ran"
+		if st.LastRun != "" {
+			last = "its last run was " + st.LastRun + " (exit " + strconv.Itoa(st.LastExit) + ")"
+		}
+		subject := fmt.Sprintf("schedule %s: ended (until %s)", j.Name, j.Until)
+		body := fmt.Sprintf("The watch %s passed its end date %s; %s. Its timer is disabled. Remove it: hive schedule rm %s", j.Name, j.Until, last, j.Name)
+		if !s.Mail(ctx, j.Front, j.From, subject, body) {
+			return fmt.Errorf("schedule: the final letter of %s was not delivered", j.Name)
+		}
+		st.FinalMailed = true
+		if err := writeJSON(stateFile, st); err != nil {
+			return fmt.Errorf("schedule: %s: final letter sent, but its state could not be saved: %v", j.Name, err)
+		}
 	}
-	subject := fmt.Sprintf("schedule %s: ended (until %s)", j.Name, j.Until)
-	body := fmt.Sprintf("The watch %s passed its end date %s; %s. Its timer is disabled. Remove it: hive schedule rm %s", j.Name, j.Until, last, j.Name)
-	if !s.Mail(ctx, j.Front, j.From, subject, body) {
-		return fmt.Errorf("schedule: the final letter of %s was not delivered", j.Name)
+	if _, err := s.systemctl(ctx, "disable", "--now", Unit(j.Name)+".timer"); err != nil {
+		return fmt.Errorf("schedule: %s ended, but %s.timer could not be disabled (the next run tries again): %v", j.Name, Unit(j.Name), err)
 	}
 	st.Ended = true
-	writeJSON(filepath.Join(s.jobDir(j.Name), "state.json"), st)
-	if _, err := s.systemctl(ctx, "disable", "--now", Unit(j.Name)+".timer"); err != nil {
-		fmt.Fprintf(s.Err, "schedule: could not disable %s.timer: %v\n", Unit(j.Name), err)
+	if err := writeJSON(stateFile, st); err != nil {
+		return fmt.Errorf("schedule: %s: timer disabled, but its state could not be saved: %v", j.Name, err)
 	}
 	fmt.Fprintf(s.Out, "schedule: %s ended — final letter sent, timer disabled\n", j.Name)
 	return nil
