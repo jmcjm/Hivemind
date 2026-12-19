@@ -69,9 +69,12 @@ type ContextReader interface {
 	ContextTokens(ctx context.Context, m *drone.Meta) (int, error)
 }
 
-// Adopter turns an agent started outside hive into a drone's meta.
+// Adopter turns an agent of this engine started outside hive into a drone's meta: what revive
+// needs to restart it as a drone (engine, session_id, cwd, account; model when the agent records
+// it). account is the one adopt was given ("" = the engine's default account). The core adds the
+// name, the pane and what the drone owns in herdr.
 type Adopter interface {
-	Adopt(ctx context.Context, p herdr.Pane) (*drone.Meta, error)
+	Adopt(ctx context.Context, p herdr.Pane, account string) (*drone.Meta, error)
 }
 
 // TurnHolder is an engine whose turn-end hook can keep the turn going. HoldTurn is what that hook

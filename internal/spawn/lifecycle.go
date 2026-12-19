@@ -340,9 +340,19 @@ func (e *Env) Unblock(ctx context.Context, name string) error {
 func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 	f, m := e.Front.Front, e.machine()
 	if _, err := accounts.AccountDir(m.Home, account); err != nil {
-		return Die("%s", err)
+		// An agent of another engine is adopted by that engine (engine.Adopter), on an account
+		// of its own kind: a codex account is no Claude Code account.
+		p, perr := e.Herdr.PaneGet(ctx, pane)
+		other, ok := engine.Engine(nil), false
+		if perr == nil {
+			other, ok = engine.ForKind(p.Agent)
+		}
+		if _, adopts := other.(engine.Adopter); !ok || !adopts || other.Name() == engine.Default {
+			return Die("%s", err)
+		}
+	} else {
+		account = normal(account)
 	}
-	account = normal(account)
 	if !drone.ValidName(name) {
 		return Die("name '%s' rejected: herdr requires [a-z][a-z0-9_-]{0,31}", name)
 	}
@@ -359,12 +369,16 @@ func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 	if err != nil {
 		return Die("no such pane: %s", pane)
 	}
-	if eng, ok := engine.ForKind(p.Agent); ok && eng.Name() != engine.Default {
-		// Started outside hive it lacks what an engine other than claude gets at launch (the
-		// swarm environment, its config, its signals), and none of it attaches to a running agent.
-		return Die("pane %s hosts an agent of engine %s — hive adopts only claude agents; such a drone is started by hive: end that agent and run 'hive spawn <name> --engine %s'", pane, eng.Name(), eng.Name())
-	}
-	if eng, _ := engine.Get(engine.Default); p.Agent != eng.HerdrKind() {
+	eng, _ := engine.Get(engine.Default)
+	if other, ok := engine.ForKind(p.Agent); ok && other.Name() != engine.Default {
+		if _, ok := other.(engine.Adopter); !ok {
+			// Started outside hive it lacks what an engine other than claude gets at launch (the
+			// swarm environment, its config, its signals), and none of it attaches to a running
+			// agent: only an engine that can read it back from the agent's own records adopts.
+			return Die("pane %s hosts an agent of engine %s — hive cannot adopt it; such a drone is started by hive: end that agent and run 'hive spawn <name> --engine %s'", pane, other.Name(), other.Name())
+		}
+		eng = other
+	} else if p.Agent != eng.HerdrKind() {
 		agent := p.Agent
 		if agent == "" {
 			agent = "nothing"
@@ -380,6 +394,13 @@ func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 	sid := ""
 	if p.AgentSession != nil && p.AgentSession.Kind == "id" {
 		sid = p.AgentSession.Value
+	}
+	var adopted *drone.Meta
+	if a, ok := eng.(engine.Adopter); ok {
+		if adopted, err = a.Adopt(ctx, p, account); err != nil {
+			return Die("adopt: %s — nothing adopted", err)
+		}
+		sid, cwd, account = adopted.Get("session_id"), adopted.Get("cwd"), adopted.Get("account")
 	}
 	// Adopting the coordinator's pane, or another drone's, would hand its place to the wrong owner.
 	if cf, ok := m.FrontOfPane(pane); ok {
@@ -421,6 +442,13 @@ func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 	drone.ClearVerdicts(f, name, true)
 	meta := drone.NewMeta()
 	meta.Set("name", name, "pane_id", pane, "session_id", sid, "cwd", cwd, "account", account)
+	if adopted != nil {
+		for _, k := range []string{"engine", "model", "transcript_path"} {
+			if v := adopted.Get(k); v != "" {
+				meta.Set(k, v)
+			}
+		}
+	}
 	meta.SetBool("adopted", true)
 	if ownWS != "" {
 		meta.Set("workspace_id", ownWS)
@@ -450,7 +478,11 @@ func (e *Env) Adopt(ctx context.Context, name, pane, account string) error {
 		return nil
 	}
 	fmt.Fprintf(e.Out, "sid=%s\n", sid)
-	fmt.Fprintf(e.Out, "note: an adopted agent has no swarm hooks (it will not report in), no swarm env and no mail protocol.\nFull integration: hive revive %s   (restart with --resume; the conversation history survives)\n", name)
+	how := "--resume"
+	if eng.Name() != engine.Default {
+		how = eng.Name() + "'s resume"
+	}
+	fmt.Fprintf(e.Out, "note: an adopted agent has no swarm hooks (it will not report in), no swarm env and no mail protocol.\nFull integration: hive revive %s   (restart with %s; the conversation history survives)\n", name, how)
 	return nil
 }
 
