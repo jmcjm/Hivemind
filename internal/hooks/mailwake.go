@@ -163,19 +163,34 @@ func (e *Env) watch(front string, args []string) string {
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	defer signal.Stop(sig)
+	if waitForwarding(cmd, sig) {
+		return "" // the hook was told to stop: no wake-up line, exit 0
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+// waitForwarding waits for the started cmd and passes every signal arriving on sig on to it. It
+// alone calls cmd.Wait: exec.Cmd allows one Wait, and the signal side only forwards. It reports
+// whether a signal arrived before the child ended.
+func waitForwarding(cmd *exec.Cmd, sig <-chan os.Signal) (signalled bool) {
 	done := make(chan struct{})
+	got := make(chan bool, 1)
 	go func() {
-		select {
-		case s := <-sig:
-			cmd.Process.Signal(s)
-			cmd.Wait()
-			os.Exit(0)
-		case <-done:
+		any := false
+		for {
+			select {
+			case s := <-sig:
+				any = true
+				cmd.Process.Signal(s)
+			case <-done:
+				got <- any
+				return
+			}
 		}
 	}()
 	cmd.Wait()
 	close(done)
-	return strings.TrimRight(out.String(), "\n")
+	return <-got
 }
 
 func withoutKey(env []string, key string) []string {
