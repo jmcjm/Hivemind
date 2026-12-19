@@ -41,6 +41,7 @@ import (
 
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/paths"
 )
@@ -263,6 +264,7 @@ func (c *Cleaner) pass(drones []inv) {
 		if !isDir(p) {
 			continue
 		}
+		c.engineCleanup(p, d.name)
 		c.droneDir(p, "dead drone "+d.name, true)
 	}
 
@@ -430,6 +432,27 @@ func reportAge(d string) (float64, bool) {
 		}
 	}
 	return best, found
+}
+
+// engineCleanup removes what a dead drone's engine staged outside its directory (engine.Cleaner),
+// as kill and prune do: a drone that died without either leaves it behind otherwise.
+func (c *Cleaner) engineCleanup(d, name string) {
+	if c.dry {
+		return
+	}
+	m, err := drone.LoadMeta(filepath.Join(d, "meta.json"))
+	if err != nil {
+		return
+	}
+	eng, err := engine.ForMeta(m)
+	if err != nil {
+		return
+	}
+	if cl, ok := eng.(engine.Cleaner); ok {
+		if err := cl.Cleanup(context.Background(), m); err != nil {
+			c.errs = append(c.errs, fmt.Sprintf("dead drone %s: %s left files behind: %s", name, eng.Name(), err))
+		}
+	}
 }
 
 // droneDir applies the dead-drone rule: the whole directory once its report is too old (or it
