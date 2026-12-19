@@ -115,3 +115,22 @@ func TestRenameFollowsTheDronesIdentity(t *testing.T) {
 		t.Errorf("a dead drone's old herdr ids were renamed:\n%s", log)
 	}
 }
+
+// A drone directory copied from another carries that drone's temp path: killing the copy must not
+// take the original's live temp files, nor a plain file that sits where a temp directory would.
+func TestKillLeavesATempDirectoryItDoesNotOwnAlone(t *testing.T) {
+	d := swarm(t)
+	tmp := filepath.Join(d, "tmp/beta.abc123")
+	os.MkdirAll(tmp, 0o700)
+	os.WriteFile(filepath.Join(tmp, "work"), []byte("live"), 0o644)
+	meta := `{"name": "%s", "pane_id": "w1:p%s", "tmp": "` + tmp + `"}`
+	os.WriteFile(filepath.Join(d, "drones/beta/meta.json"), []byte(strings.ReplaceAll(strings.Replace(meta, "%s", "beta", 1), "%s", "5")), 0o644)
+	os.MkdirAll(filepath.Join(d, "drones/copy"), 0o755)
+	os.WriteFile(filepath.Join(d, "drones/copy/meta.json"), []byte(strings.ReplaceAll(strings.Replace(meta, "%s", "copy", 1), "%s", "6")), 0o644)
+	if code, out, errs := run(t, "kill", "copy", "--purge"); code != 0 {
+		t.Fatalf("kill: exit %d\n%s%s", code, out, errs)
+	}
+	if _, err := os.Stat(filepath.Join(tmp, "work")); err != nil {
+		t.Errorf("killing the copy removed beta's temp files: %v", err)
+	}
+}
