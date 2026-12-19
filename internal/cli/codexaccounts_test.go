@@ -94,6 +94,7 @@ func TestCodexAccountsMeasured(t *testing.T) {
 	codexHome(t, filepath.Join(home, ".codex-cz"), "z@example.com", "", "hang")                        // never answers
 	codexHome(t, filepath.Join(home, ".codex-cv"), "v@example.com", rateLimits(95, reset, 40, ""), "") // over 90%
 	codexHome(t, filepath.Join(home, ".codex-cr"), "r@example.com", rateLimits(50, reset, -1, "primary"), "")
+	codexHome(t, filepath.Join(home, ".codex-ce"), "e@example.com", "", "exit") // a noisy stderr, no answer
 	os.WriteFile(filepath.Join(d, "accounts.conf"), []byte(`max_age = 30
 account work disabled
 account cx engine=codex prio=2 week_threshold=80 dir=~/homes/cx
@@ -101,6 +102,7 @@ account cy engine=codex prio=1
 account cz engine=codex prio=3
 account cv engine=codex prio=4
 account cr engine=codex prio=5
+account ce engine=codex prio=6
 `), 0o644)
 
 	code, out, errs := run(t, "accounts", "--refresh")
@@ -122,6 +124,10 @@ account cr engine=codex prio=5
 	}
 	if e := c["cr"]; e.WeekPct == nil || *e.WeekPct != 100 {
 		t.Errorf("cr: a reached limit is full: %+v", e)
+	}
+	if e := c["ce"]; e.Error == nil || !strings.HasPrefix(*e.Error, "codex app-server gave no limits: fake app-server: cannot start detail") ||
+		strings.ContainsRune(*e.Error, '\x1b') || len([]rune(*e.Error)) > 240 {
+		t.Errorf("ce: the stderr line goes into the cache tidied: %+v", e)
 	}
 
 	row := tableRow(out, "cx")

@@ -86,7 +86,8 @@ func appServer() {
 	mode, _ := os.ReadFile(filepath.Join(home, "app-server.mode"))
 	switch strings.TrimSpace(string(mode)) {
 	case "exit":
-		fmt.Fprintln(os.Stderr, "fake app-server: cannot start")
+		// As a terminal would show it: colour escapes and a line far too long for a table.
+		fmt.Fprintln(os.Stderr, "\x1b[31mfake app-server: cannot start\x1b[0m"+strings.Repeat(" detail", 100))
 		os.Exit(1)
 	case "hang":
 		time.Sleep(time.Hour)
