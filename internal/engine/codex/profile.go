@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -47,22 +48,64 @@ func (Engine) Prepare(_ context.Context, s engine.LaunchSpec) error {
 		return fmt.Errorf("codex account directory %s does not exist", s.AccountDir)
 	}
 	p := ProfilePath(s.AccountDir, s.Drone)
+	if owned, err := ownProfile(p, s.Drone); err != nil {
+		return fmt.Errorf("cannot read %s: %s", p, err)
+	} else if !owned {
+		return fmt.Errorf("%s exists and was not written by hive for drone %s — move it away or pick another drone name", p, s.Drone)
+	}
 	if err := tmpfile.Write(p, filepath.Base(p)+".", []byte(Profile(s)), 0o600); err != nil {
 		return fmt.Errorf("cannot write %s: %s", p, err)
 	}
 	return nil
 }
 
-// Cleanup removes the drone's profile from its account directory.
+// Cleanup removes the drone's profile from its account directory, when hive wrote it for this
+// drone: a file of that name the owner keeps, or one another drone's spawn wrote since, stays.
 func (Engine) Cleanup(_ context.Context, m *drone.Meta) error {
 	dir, err := Engine{}.AccountDir(homeDir(), m.Get("account"))
 	if err != nil {
 		return nil // the account is gone, and the profile with it
 	}
-	if err := os.Remove(ProfilePath(dir, m.Get("name"))); err != nil && !os.IsNotExist(err) {
+	p := ProfilePath(dir, m.Get("name"))
+	if _, err := os.Lstat(p); os.IsNotExist(err) {
+		return nil
+	}
+	if owned, err := ownProfile(p, m.Get("name")); err != nil || !owned {
+		return err
+	}
+	if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
+}
+
+// profileHeader is the first line of every profile hive writes, up to the front.
+func profileHeader(droneName string) string {
+	return "# written by hive for drone " + droneName + " (front "
+}
+
+// ownProfile reports whether p may be written or removed for the drone: it does not exist, or it
+// is a regular file whose first line is hive's header for this drone.
+func ownProfile(p, droneName string) (bool, error) {
+	fi, err := os.Lstat(p)
+	if os.IsNotExist(err) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !fi.Mode().IsRegular() {
+		return false, nil
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return false, err
+	}
+	defer f.Close()
+	head := make([]byte, 256)
+	n, _ := io.ReadFull(f, head)
+	line, _, _ := strings.Cut(string(head[:n]), "\n")
+	return strings.HasPrefix(line, profileHeader(droneName)), nil
 }
 
 // Profile is the drone's profile file.
@@ -78,7 +121,7 @@ func (Engine) Cleanup(_ context.Context, m *drone.Meta) error {
 func Profile(s engine.LaunchSpec) string {
 	var b strings.Builder
 	line := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
-	line("# written by hive for drone %s (front %s); removed when the drone is killed", s.Drone, s.Front)
+	line("%s%s); removed when the drone is killed", profileHeader(s.Drone), s.Front)
 	line("developer_instructions = %s", tomlMultiline(Instructions(s)))
 	if v, ok := s.Setting("HIVE_CODEX_EFFORT"); ok && v != "" {
 		line("model_reasoning_effort = %s", tomlString(v))

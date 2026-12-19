@@ -1,6 +1,8 @@
 package codex
 
 import (
+	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -225,5 +227,41 @@ func TestValidateMeta(t *testing.T) {
 		case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
 			t.Errorf("%s: got %v, want %q", c.meta, err, c.err)
 		}
+	}
+}
+
+// A profile file of the drone's name that hive did not write for it is neither replaced by a spawn
+// nor removed by a kill.
+func TestProfileOfSomeoneElseIsLeftAlone(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	acc := filepath.Join(home, ".codex")
+	os.MkdirAll(acc, 0o700)
+	mine := []byte("# the owner's own review profile\nmodel = \"x\"\n")
+	p := ProfilePath(acc, "review")
+	os.WriteFile(p, mine, 0o600)
+	s := engine.LaunchSpec{Drone: "review", Front: "default", HiveDir: t.TempDir(), Cwd: t.TempDir(),
+		Home: home, AccountDir: acc, HiveBin: "/bin/hive", Conf: func(string) (string, bool) { return "", false }}
+	if err := (Engine{}).Prepare(context.Background(), s); err == nil {
+		t.Error("Prepare replaced a profile hive did not write")
+	}
+	m := drone.NewMeta()
+	m.Set("name", "review", "account", "")
+	if err := (Engine{}).Cleanup(context.Background(), m); err != nil {
+		t.Errorf("Cleanup: %v", err)
+	}
+	if got, _ := os.ReadFile(p); !bytes.Equal(got, mine) {
+		t.Fatalf("the owner's profile was replaced or removed: %q", got)
+	}
+
+	os.Remove(p) // hive's own profile is written and removed as before
+	if err := (Engine{}).Prepare(context.Background(), s); err != nil {
+		t.Fatal(err)
+	}
+	if err := (Engine{}).Cleanup(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(p); !os.IsNotExist(err) {
+		t.Errorf("hive's own profile stayed after Cleanup")
 	}
 }
