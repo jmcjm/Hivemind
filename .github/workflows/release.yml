@@ -64,7 +64,9 @@ jobs:
       - name: parity suites against the built binary
         env:
           HIVE_SKILL_DIR: ${{ runner.temp }}/stage
-        run: tests/run-all.sh main ctx accounts golden
+          # The ClickUp suite runs in Go mode against the stage and the plugin binary published.
+          HIVE_CLICKUP_BIN: ${{ github.workspace }}/hive-clickup_linux_amd64
+        run: tests/run-all.sh main ctx accounts golden clickup
       - name: install into a throwaway HOME, twice
         run: |
           box="$RUNNER_TEMP/box"
