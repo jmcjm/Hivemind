@@ -11,6 +11,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/cli"
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/herdr"
+
+	_ "github.com/jmcjm/Hivemind/plugins/peers" // compiled-in plugin: coordinator mail between machines
 )
 
 // Set by the release build: -ldflags "-X main.version=<tag> -X main.commit=<sha>".
