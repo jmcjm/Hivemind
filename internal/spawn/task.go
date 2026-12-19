@@ -191,8 +191,18 @@ func (e *Env) Task(ctx context.Context, name, src string, stdin io.Reader) error
 		fmt.Fprintf(e.Out, "task: previous report of %s archived as %s\n", name, prev)
 	}
 	kv := []string{"ctx_limit", limit}
+	tracked := false
 	for _, p := range verdict.Meta {
 		kv = append(kv, p[0], p[1])
+		tracked = tracked || p[0] == "clickup_task"
+	}
+	// With ClickUp tracking configured, a brief no gate tied to a task holds none: the previous
+	// task's id would otherwise stay, and the turn-end sync would report this task's result to it.
+	if !tracked && fileExists(filepath.Join(e.Cfg.Dir, "clickup", "config")) {
+		kv = append(kv, "clickup_task", "", "modules", "", "impact", "")
+		if e.Cfg.String("HIVE_NO_CLICKUP", "0") != "1" {
+			fmt.Fprintf(e.Err, "task: warning — ClickUp tracking is configured, but no plugin gate tied this brief to a task: %s holds none (HIVE_NO_CLICKUP=1 when that is meant)\n", name)
+		}
 	}
 	if drone.SetMeta(drone.MetaPath(f, name), kv...) != nil {
 		fmt.Fprintln(e.Err, "task: warning — could not record the context limit in meta.json")
