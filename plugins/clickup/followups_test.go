@@ -329,3 +329,39 @@ func TestSyncDryRunMatchesRealRun(t *testing.T) {
 		})
 	}
 }
+
+// A re-brief of the same task with other modules whose meta write failed: the gate's fresh record
+// matches the brief, and the start writes carry its modules, not the stale meta's.
+func TestStartWritesFollowTheRecordNotStaleMetaModules(t *testing.T) {
+	w := newFollowWorld(t)
+	dir := filepath.Join(w.hive, "drones", "d1")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	brief := filepath.Join(dir, "brief.md")
+	writeFile(t, brief, "# again\nClickUp: tq1001\nModules: api\nImpact: none\n")
+	if err := w.p.writeGateRecord(gateRecord{Drone: "d1", Front: "default", Task: "tq1001", Modules: "api",
+		At: time.Now().Unix(), Deadline: time.Now().Add(GateBudget).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	ev := hiveplugin.Event{Event: hiveplugin.EventTaskAssigned, Front: "default",
+		Drone: &hiveplugin.Drone{Name: "d1", Front: "default", Dir: dir,
+			Meta: map[string]any{"clickup_task": "tq1001", "modules": "cache", "impact": ""}},
+		Data: map[string]any{"brief": brief, "title": "again"}}
+
+	out, err := w.p.Handle(context.Background(), ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	queued, _ := filepath.Glob(filepath.Join(w.hive, "clickup", "starts", "*.json"))
+	var mods []string
+	for _, f := range queued {
+		var r startRecord
+		b, _ := os.ReadFile(f)
+		json.Unmarshal(b, &r)
+		mods = append(mods, r.Modules)
+	}
+	if strings.Join(mods, " ") != "api" {
+		t.Errorf("start writes queued with modules %v, want [api] (warning: %q)", mods, out.Warning)
+	}
+}
