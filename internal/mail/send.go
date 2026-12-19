@@ -242,8 +242,8 @@ func (p *Poster) Wake(ctx context.Context, f paths.Front, who string) {
 	case "dead", "blocked":
 		return
 	}
-	if engine.PromptPending(ctx, p.Herdr, pane, m) != "" {
-		return // a human is typing; the mail can wait
+	if t, err := engine.PromptPending(ctx, p.Herdr, pane, m); err != nil || t != "" {
+		return // a human is typing, or the prompt cannot be read; the mail can wait
 	}
 	if p.Herdr.AgentPrompt(ctx, pane, WakeText) != nil {
 		return

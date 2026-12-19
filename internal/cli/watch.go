@@ -99,7 +99,11 @@ func internalCmds(app *App) []*cobra.Command {
 					break
 				}
 			}
-			fmt.Fprintln(cmd.OutOrStdout(), engine.PromptPending(context.Background(), app.Herdr, args[0], meta))
+			t, err := engine.PromptPending(context.Background(), app.Herdr, args[0], meta)
+			if err != nil {
+				return &ExitError{Code: 1, Msg: "_pending: cannot read pane " + args[0]}
+			}
+			fmt.Fprintln(cmd.OutOrStdout(), t)
 			return nil
 		}}),
 		// Exit 0 when a watcher listens on the front, 1 when none does (coord-creed-inject.sh).
