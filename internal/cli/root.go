@@ -70,7 +70,7 @@ func NewRoot(app *App, extra ...*cobra.Command) *cobra.Command {
 	root.AddCommand(internalCmds(app)...)
 	root.AddCommand(lifecycleCmds(app)...)
 	root.AddCommand(gateCmd(app), sweepCmd(app), cleanCmd(app), scheduleCmd(app))
-	root.AddCommand(hookCmd(app))
+	root.AddCommand(hookCmd(app), installCmd(app))
 	root.AddCommand(extra...)
 	return root
 }

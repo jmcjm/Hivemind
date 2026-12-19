@@ -221,23 +221,30 @@ func unitQuote(s string) string {
 	return `"` + r.Replace(s) + `"`
 }
 
+// UnitFiles are the service and the timer of job j, the service running s.Hive. hive install
+// renders them again for every job, so that a job made by a hive elsewhere runs the installed one.
+func (s *Scheduler) UnitFiles(j Job) (service, timer []byte) {
+	env := "Environment=" + unitQuote("HIVE_DIR="+s.HiveDir) + "\n"
+	if j.Path != "" {
+		env += "Environment=" + unitQuote("PATH="+j.Path) + "\n"
+	}
+	service = []byte("[Unit]\nDescription=hive schedule " + j.Name + "\n\n[Service]\nType=oneshot\n" + env +
+		"ExecStart=" + unitQuote(s.Hive) + " schedule run " + j.Name + "\n")
+	timer = []byte("[Unit]\nDescription=hive schedule " + j.Name + "\n\n[Timer]\nOnCalendar=" + j.Calendar +
+		"\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n")
+	return service, timer
+}
+
 func (s *Scheduler) install(ctx context.Context, j Job) error {
 	if err := os.MkdirAll(s.UnitDir, 0o755); err != nil {
 		return err
 	}
 	u := Unit(j.Name)
-	env := "Environment=" + unitQuote("HIVE_DIR="+s.HiveDir) + "\n"
-	if j.Path != "" {
-		env += "Environment=" + unitQuote("PATH="+j.Path) + "\n"
-	}
-	service := "[Unit]\nDescription=hive schedule " + j.Name + "\n\n[Service]\nType=oneshot\n" + env +
-		"ExecStart=" + unitQuote(s.Hive) + " schedule run " + j.Name + "\n"
-	timer := "[Unit]\nDescription=hive schedule " + j.Name + "\n\n[Timer]\nOnCalendar=" + j.Calendar +
-		"\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"
-	if err := tmpfile.Write(filepath.Join(s.UnitDir, u+".service"), ".tmp.", []byte(service), 0o644); err != nil {
+	service, timer := s.UnitFiles(j)
+	if err := tmpfile.Write(filepath.Join(s.UnitDir, u+".service"), ".tmp.", service, 0o644); err != nil {
 		return err
 	}
-	if err := tmpfile.Write(filepath.Join(s.UnitDir, u+".timer"), ".tmp.", []byte(timer), 0o644); err != nil {
+	if err := tmpfile.Write(filepath.Join(s.UnitDir, u+".timer"), ".tmp.", timer, 0o644); err != nil {
 		return err
 	}
 	if _, err := s.systemctl(ctx, "daemon-reload"); err != nil {
