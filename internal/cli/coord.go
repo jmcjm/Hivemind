@@ -9,17 +9,32 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 	"unicode"
 
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/internal/shquote"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
+
+// retireWatcher ends the local watcher of front f when its coordinator moves to another machine:
+// its owner and listener marks and its heartbeat go, under the arm lock, so a letter the ssh
+// forward could not deliver waits in the local mailbox for the sweep instead of waking the
+// previous local session. The watcher sees it has no owner at its next pass and stops.
+func retireWatcher(f paths.Front) {
+	if unlock, err := lock.Flock(f.WatchLock, 5*time.Second); err == nil {
+		defer unlock()
+	}
+	for _, p := range []string{f.WatchOwner, f.WatchFor, f.WatchBeat} {
+		os.Remove(p)
+	}
+}
 
 func coordCmd(app *App) *cobra.Command {
 	var remote string
@@ -43,6 +58,7 @@ func coordCmd(app *App) *cobra.Command {
 				for _, p := range []string{f.CoordPane, f.WakeMarker("coord"), mail.StrandedMark(f)} {
 					os.Remove(p)
 				}
+				retireWatcher(f)
 				fmt.Fprintf(out, "coord: remote at %s — coord mail is forwarded over ssh\n", remote)
 			} else {
 				// A session coord-start started carries its front in its environment, and so do
