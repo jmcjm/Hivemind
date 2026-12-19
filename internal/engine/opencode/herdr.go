@@ -140,10 +140,18 @@ func cliConfig(s engine.LaunchSpec) string {
 // Warnings are what a drone starts without. Without herdr's TUI plugin, hive status still shows
 // idle, working and blocked (herdr reads them off the screen), but never done, and herdr does not
 // learn the drone's session id.
+//
+// An opencode newer than the line hive was verified on is said too.
 func (Engine) Warnings(s engine.LaunchSpec) []string {
-	if globalTUI(s.Home) || isFile(filepath.Join(TUIPlugin(s.HiveDir), "tui.js")) {
-		return nil
+	var out []string
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if w := newerWarning(ctx); w != "" {
+		out = append(out, w)
 	}
-	return []string{"herdr's opencode integration is unavailable (herdr integration install opencode failed into " +
-		filepath.Join(s.HiveDir, HerdrDir) + ") — herdr reads " + s.Drone + "'s state off its screen: idle, working and blocked show, done does not"}
+	if globalTUI(s.Home) || isFile(filepath.Join(TUIPlugin(s.HiveDir), "tui.js")) {
+		return out
+	}
+	return append(out, "herdr's opencode integration is unavailable (herdr integration install opencode failed into "+
+		filepath.Join(s.HiveDir, HerdrDir)+") — herdr reads "+s.Drone+"'s state off its screen: idle, working and blocked show, done does not")
 }

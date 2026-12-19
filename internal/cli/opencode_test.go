@@ -172,6 +172,17 @@ func TestOpencodeSpawnTakesTheMachineKnobs(t *testing.T) {
 	}
 }
 
+// An opencode past the verified line still runs a drone, and spawn says it was not verified.
+func TestOpencodeNewerThanVerified(t *testing.T) {
+	swarm(t)
+	fakeOpencode(t, true)
+	t.Setenv("FAKE_OPENCODE_VERSION", "2.6.0")
+	code, out, errs := run(t, "spawn", "gamma", "--engine", "opencode", "--model", "a/b", "--cwd", t.TempDir())
+	if code != 0 || !strings.Contains(errs, "spawn: opencode 2.6.0 is newer than the 2.5 line hive was verified on") {
+		t.Errorf("exit %d\n%s%s", code, out, errs)
+	}
+}
+
 // Every refusal comes before anything is opened in herdr or written for the drone.
 func TestOpencodeSpawnRefusals(t *testing.T) {
 	cases := []struct {
@@ -183,7 +194,7 @@ func TestOpencodeSpawnRefusals(t *testing.T) {
 		stderr  string
 	}{
 		{"opencode not on PATH", false, "", nil, []string{"--engine", "opencode", "--model", "a/b"}, "opencode is not on PATH"},
-		{"opencode too old", true, "", map[string]string{"FAKE_OPENCODE_VERSION": "2.1.0"}, []string{"--engine", "opencode", "--model", "a/b"}, "opencode 2.1.0 is too old for a drone — 2.5.0 or newer is needed"},
+		{"opencode too old", true, "", map[string]string{"FAKE_OPENCODE_VERSION": "2.5.0"}, []string{"--engine", "opencode", "--model", "a/b"}, "opencode 2.5.0 is too old for a drone — 2.5.1 or newer is needed"},
 		{"no model", true, "", nil, []string{"--engine", "opencode"}, "an opencode drone needs --model <provider>/<model> (or HIVE_OPENCODE_MODEL)"},
 		{"malformed model", true, "", nil, []string{"--engine", "opencode", "--model", "gpt-4"}, "has model 'gpt-4' — opencode takes <provider>/<model>"},
 		{"--model on claude", true, "", nil, []string{"--model", "a/b"}, "--model is for drones of other engines; claude drones run HIVE_MODEL (opus)"},
