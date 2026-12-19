@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 )
@@ -100,5 +101,35 @@ func TestSweepWorkingTimeLeavesOutTheNightOff(t *testing.T) {
 	}
 	if l := eventLetters(t, d); len(l) != 0 {
 		t.Errorf("letters after a night off: %v", l)
+	}
+}
+
+// A sweep that finds another one passing over the front leaves its stranded letters to it: two
+// passes at once would forward the same letter twice.
+func TestSweepLeavesAFrontAnotherSweepHolds(t *testing.T) {
+	d := swarm(t)
+	t.Setenv("HIVE_DISK_WARN_PCT", "100")
+	bin := t.TempDir()
+	sent := filepath.Join(bin, "forwarded")
+	os.WriteFile(filepath.Join(bin, "ssh"), []byte("#!/bin/sh\necho x >> '"+sent+"'\ncat >/dev/null\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	os.WriteFile(filepath.Join(d, "coord.remote"), []byte("coordhost\n"), 0o644)
+	f := paths.Machine{Dir: d}.Front("")
+	if _, err := mail.Put(f.Mailbox("coord"), mail.Letter{From: "beta", To: "coord", Kind: "done", Subject: "s", Body: "b"}); err != nil {
+		t.Fatal(err)
+	}
+	unlock, err := lock.Flock(f.SweepLock, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	if code, out, errs := run(t, "sweep"); code != 0 {
+		t.Fatalf("sweep: exit %d\n%s%s", code, out, errs)
+	}
+	if _, err := os.Stat(sent); err == nil {
+		t.Error("a sweep forwarded a letter while another sweep held the front")
+	}
+	if n := len(mail.List(f.Mailbox("coord"))); n != 1 {
+		t.Errorf("%d letter(s) in the mailbox, want the one left for the other sweep", n)
 	}
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/herdr"
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
@@ -123,8 +124,18 @@ func tag(f paths.Front) string {
 	return " (" + f.Name + ")"
 }
 
-// front is one reconciliation pass over front f.
+// front is one reconciliation pass over front f. Two passes over one front at once (the timer's
+// and a hand-run sweep) would both forward a stranded letter, or deliver an unsent one, before
+// either removed it: a pass that finds the front's sweep lock held skips the front.
 func (s *Sweeper) front(ctx context.Context, f paths.Front, out io.Writer) {
+	unlock, ok, err := lock.TryFlock(f.SweepLock)
+	if err == nil && !ok {
+		fmt.Fprintln(out, "sweep: another sweep is passing over this front — skipped")
+		return
+	}
+	if unlock != nil {
+		defer unlock()
+	}
 	now := s.now().Unix()
 	remote := mail.CoordRemote(f)
 	coordBox := f.Mailbox("coord")
