@@ -178,8 +178,10 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 	if cfg.ReadOnly(in.Rules) {
 		return pass(warn)
 	}
+	current := rec.Up // the cache is caught up with ClickUp
 	if rec.Up {
 		if err := c.Catchup(); err != nil {
+			current = false
 			from := " (there is none)"
 			if r.Exists() {
 				from = r.ModTime().Format(" from 2006-01-02 15:04")
@@ -187,9 +189,22 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 			warn = fmt.Sprintf("the cache was not refreshed (%v) — collisions counted on the cache%s and the drones at work", err, from)
 		}
 	}
+	// The drones at work are the one source of collisions that does not lag behind ClickUp: a
+	// failed 'hive state' is never passed over in silence. With the cache not caught up as well
+	// (ClickUp down), nothing current is left to count collisions on, so the brief waits.
 	var claims []Claim
-	if sw, err := p.State(ctx); err == nil {
+	sw, err := p.State(ctx)
+	if err == nil {
 		claims = Claims(sw, front, in.Drone)
+	} else {
+		if !current {
+			msg := fmt.Sprintf("the drones at work cannot be read (hive state: %v) and the cache is not caught up with ClickUp — collisions cannot be counted; try again", err)
+			if warn != "" {
+				msg += "\nwarning: " + warn
+			}
+			return refuse("%s", msg)
+		}
+		warn = fmt.Sprintf("the drones at work cannot be read (hive state: %v) — collisions counted on ClickUp's tasks only", err)
 	}
 	col := cfg.Collisions(r.Rows(), claims, id, h.Want(), false)
 	var gone []string
