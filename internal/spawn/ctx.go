@@ -11,6 +11,7 @@ import (
 
 	"github.com/jmcjm/Hivemind/internal/brief"
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
 
@@ -85,6 +86,14 @@ func (e *Env) Ctx(ctx context.Context, name string, allow bool, value string) er
 		limit = e.Cfg.String("HIVE_DRONE_WARN_TOKENS", "600000")
 	}
 	tokens, warned := pyOr(st, "tokens"), pyOr(st, "warned_at")
+	// An engine that measures its drone's context itself (opencode records each turn end in the
+	// drone's .context) has the latest figure; the guard's state is written by Claude Code's Stop
+	// hook only.
+	if r, ok := engineOf(meta).(engine.ContextReader); ok && meta != nil {
+		if n, err := r.ContextTokens(ctx, meta); err == nil && n > 0 {
+			tokens = strconv.Itoa(n)
+		}
+	}
 	if !allow {
 		k := "?"
 		if tokens != "-" {

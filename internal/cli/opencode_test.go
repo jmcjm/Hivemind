@@ -351,3 +351,18 @@ func denyJSON(globs []string) string {
 	}
 	return b.String()
 }
+
+// hive ctx of an opencode drone shows the context its last turn end recorded (.context, written
+// by the hive-drone plugin's turn event), and ctx allow counts from it.
+func TestOpencodeCtxReadsTheRecordedContext(t *testing.T) {
+	d := swarm(t)
+	dd := filepath.Join(d, "drones/beta")
+	os.WriteFile(filepath.Join(dd, "meta.json"), []byte(`{"name": "beta", "pane_id": "w1:p5", "engine": "opencode", "ctx_limit": "600000"}`), 0o644)
+	os.WriteFile(filepath.Join(dd, ".context"), []byte(`{"tokens":750000,"at":1766000000}`), 0o644)
+	if code, out, errs := run(t, "ctx", "beta"); code != 0 || out != "ctx: beta — context ~750k at its last turn end, limit 600k\n" {
+		t.Fatalf("ctx: exit %d\n%s%s", code, out, errs)
+	}
+	if code, out, errs := run(t, "ctx", "beta", "allow"); code != 0 || !strings.Contains(out, "limit 1000k") {
+		t.Fatalf("ctx allow: exit %d\n%s%s", code, out, errs)
+	}
+}
