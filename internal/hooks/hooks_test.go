@@ -134,6 +134,11 @@ func TestCreedInjectNamesTheOwnersRule(t *testing.T) {
 			write(t, filepath.Join(hive, "coord.pane"), "w1:p1\n")
 			write(t, filepath.Join(skill, "coord-creed.md"), shipped)
 			write(t, filepath.Join(claude, "CLAUDE.md"), "owner\n")
+			// herdr is on PATH (the herdr stand-in answers for it): without one the hook takes no
+			// session for the coordinator's, as on a runner with no herdr installed.
+			write(t, filepath.Join(dir, "bin", "herdr"), "#!/bin/sh\nexit 1\n")
+			os.Chmod(filepath.Join(dir, "bin", "herdr"), 0o755)
+			t.Setenv("PATH", filepath.Join(dir, "bin"))
 			if r.site != "" {
 				write(t, filepath.Join(hive, "text", "coord.creed.md"), r.site)
 			}
