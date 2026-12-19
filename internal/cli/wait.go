@@ -53,9 +53,9 @@ func waitCmd(app *App) *cobra.Command {
 }
 
 // wait loops until no drone of names is still on its task or the limit is reached, then prints
-// the status table. A drone is off its task when it has no brief (nothing in flight), when its
-// report is there, or when its pane is blocked, dead or done (a done turn without a report is
-// said once on stderr). An unknown name is not waited for.
+// the status table. A drone is off its task when its report is there, or when its pane is
+// blocked, dead or done (a done turn without a report is said once on stderr). An unknown name is
+// not waited for.
 func (app *App) wait(ctx context.Context, cmd *cobra.Command, names []string, limit time.Duration) {
 	f := app.Front.Front
 	all := names
@@ -99,13 +99,15 @@ func (app *App) wait(ctx context.Context, cmd *cobra.Command, names []string, li
 	app.status(ctx, cmd.OutOrStdout(), f, names)
 }
 
-// inFlight says whether the drone in dir has a task without its report: a brief.md and no
-// report.md at least as new as it. A report from an earlier task does not end this one.
+// inFlight says whether the drone in dir may still be on something without its report: no
+// report.md at least as new as its brief.md. A report from an earlier task does not end this one.
+// A drone without a brief (told something with say, an adopted agent) is in flight until it has a
+// report, as in the bash hive: its pane's status says whether it still works.
 func inFlight(dir string) bool {
+	r, rerr := os.Stat(filepath.Join(dir, "report.md"))
 	b, err := os.Stat(filepath.Join(dir, "brief.md"))
 	if err != nil {
-		return false
+		return rerr != nil || !r.Mode().IsRegular()
 	}
-	r, err := os.Stat(filepath.Join(dir, "report.md"))
-	return err != nil || !r.Mode().IsRegular() || r.ModTime().Before(b.ModTime())
+	return rerr != nil || !r.Mode().IsRegular() || r.ModTime().Before(b.ModTime())
 }
