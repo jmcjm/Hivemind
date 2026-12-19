@@ -12,8 +12,10 @@ import (
 	"time"
 )
 
-// DiskPath is HIVE_DISK_PATH, the filesystem the disk check watches (default /).
-func (c *Cleaner) DiskPath() string { return c.Cfg.String("HIVE_DISK_PATH", "/") }
+// DiskPath is HIVE_DISK_PATH, the filesystem the disk check watches; by default the one HIVE_DIR
+// lives on. Not /: on an atomic system (Fedora Silverblue, Bazzite) / is a read-only image that
+// is always 100% full, and every pass would warn about it.
+func (c *Cleaner) DiskPath() string { return c.Cfg.String("HIVE_DISK_PATH", c.Machine.Dir) }
 
 // df runs df -P with extra flags on path and returns the fields of its second line.
 func df(ctx context.Context, path string, flags ...string) []string {
