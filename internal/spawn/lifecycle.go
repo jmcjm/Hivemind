@@ -57,7 +57,11 @@ func (e *Env) Kill(ctx context.Context, name string, purge bool) error {
 	// The event carries the drone as it was: a dead or purged one is gone once it is sent.
 	ev := DroneEvent(hiveplugin.EventDroneKilled, f, name, map[string]any{"state": state, "purged": purge, "report_archive": e.ReportArchive(name)})
 	defer func() { e.emit(ctx, ev) }()
-	closed := drone.Close(ctx, e.Herdr, m, f, name)
+	closed, err := drone.Close(ctx, e.Herdr, m, f, name)
+	if err != nil {
+		// The agent may still be running: its temp files, state and directory stay.
+		return Die("kill: %s — %v; nothing removed", name, err)
+	}
 	e.cleanup(ctx, name, meta)
 	if name != "coord" { // .wake-coord is the coordinator's
 		os.Remove(f.WakeMarker(name))

@@ -202,42 +202,40 @@ func TabExclusive(ctx context.Context, h herdr.Client, m paths.Machine, tab stri
 // Close ends the drone's place in herdr: the tab or workspace it owns, when herdr confirms the
 // drone's pane is still in it and alone there; else only its pane. A drone whose pane is gone has
 // nothing left to close: whatever now sits in its old tab or workspace is not its. It returns what
-// it closed ("tab <id>", "workspace <id>", "pane <id>"), "" when nothing was.
-func Close(ctx context.Context, h herdr.Client, m paths.Machine, f paths.Front, name string) string {
+// it closed ("tab <id>", "workspace <id>", "pane <id>"), "" when nothing was. err is set when the
+// drone may still be running: herdr could not say whether its pane exists, or refused to close it.
+func Close(ctx context.Context, h herdr.Client, m paths.Machine, f paths.Front, name string) (string, error) {
 	meta, err := Load(f, name)
 	if err != nil {
-		return ""
+		return "", nil
 	}
 	tab, ws, pane := meta.Get("tab_id"), meta.Get("workspace_id"), meta.Get("pane_id")
 	if pane == "" {
-		return ""
+		return "", nil
 	}
 	p, err := h.PaneGet(ctx, pane)
 	if err != nil {
-		return ""
+		if herdr.HasCode(err, "pane_not_found") {
+			return "", nil
+		}
+		return "", fmt.Errorf("cannot tell whether pane %s is still there: %w", pane, err)
+	}
+	closeErr := func(what, id string, err error) (string, error) {
+		if err != nil {
+			return "", fmt.Errorf("closing %s %s failed: %w", what, id, err)
+		}
+		return what + " " + id, nil
 	}
 	switch {
 	case tab != "" && p.TabID == tab && TabExclusive(ctx, h, m, tab):
-		if h.TabClose(ctx, tab) == nil {
-			return "tab " + tab
-		}
-		return ""
+		return closeErr("tab", tab, h.TabClose(ctx, tab))
 	case tab == "" && ws != "" && p.WorkspaceID == ws && WorkspaceExclusive(ctx, h, m, ws):
-		if h.WorkspaceClose(ctx, ws) == nil {
-			return "workspace " + ws
-		}
-		return ""
+		return closeErr("workspace", ws, h.WorkspaceClose(ctx, ws))
 	// A drone that owns a tab or a workspace owns at least the tab its pane is alone in.
 	case (tab != "" || ws != "") && p.TabID != "" && TabExclusive(ctx, h, m, p.TabID):
-		if h.TabClose(ctx, p.TabID) == nil {
-			return "tab " + p.TabID
-		}
-		return ""
+		return closeErr("tab", p.TabID, h.TabClose(ctx, p.TabID))
 	}
-	if h.PaneClose(ctx, pane) == nil {
-		return "pane " + pane
-	}
-	return ""
+	return closeErr("pane", pane, h.PaneClose(ctx, pane))
 }
 
 // WriteMeta writes a new meta.json the way the bash spawn, adopt and rename wrote it: under the
