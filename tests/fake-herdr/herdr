@@ -14,6 +14,8 @@
 #   FAKE_DEAD_PANES="<pane> ..."  'pane get' fails for these panes, as for a pane that is gone
 #   FAKE_PANE_TABS="<pane>=<tab> ..."  the tab 'pane get' reports for these panes
 #   FAKE_PANE_AGENT=<kind>  the agent kind 'pane get' reports (default claude)
+#   FAKE_AGENT_RENAME_FAIL=1  'agent rename' fails, as for a name another live agent holds
+#   FAKE_PANE_READ_FAIL=1  'pane read' fails, as for a read herdr cannot answer
 # 'pane get <ws>:p<n>' reports workspace <ws> and tab <ws>:t<n> (a pane alone in its tab) unless
 # FAKE_PANE_TABS says otherwise; 'tab create --workspace <ws>' answers tab <ws>:t9, root pane <ws>:p9.
 #   FAKE_TOAST_SHOWN=0    'notification show' answers like herdr with no client attached (not
@@ -79,7 +81,12 @@ case "$1 ${2:-}" in
                        echo '{"result":{"type":"ok"}}' ;;
   "pane current")      [ "${FAKE_NO_CURRENT_PANE:-0}" = 1 ] && exit 1
                        echo '{"result":{"pane":{"pane_id":"w1:p1"}}}' ;;
-  "pane read")         if [ -n "${FAKE_SCREENS:-}" ] && [ -f "$FAKE_SCREENS/${3:-}" ]; then cat "$FAKE_SCREENS/$3"; fi ;;
+  "agent rename")      if [ "${FAKE_AGENT_RENAME_FAIL:-0}" = 1 ]; then
+                         echo '{"error":{"code":"agent_name_taken","message":"fake: name taken"}}' >&2; exit 1
+                       fi
+                       echo '{"result":{"type":"ok"}}' ;;
+  "pane read")         [ "${FAKE_PANE_READ_FAIL:-0}" = 1 ] && exit 1
+                       if [ -n "${FAKE_SCREENS:-}" ] && [ -f "$FAKE_SCREENS/${3:-}" ]; then cat "$FAKE_SCREENS/$3"; fi ;;
   "notification show") if [ "${FAKE_TOAST_SHOWN:-1}" = 0 ]; then
                          echo '{"result":{"type":"notification_show","shown":false,"reason":"disabled"}}'
                        else echo '{"result":{"type":"notification_show","shown":true,"reason":"shown"}}'; fi ;;

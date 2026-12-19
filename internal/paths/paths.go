@@ -123,8 +123,12 @@ func (m Machine) FrontOfPane(pane string) (front string, ok bool) {
 	return "", false
 }
 
-// DroneFront returns the front a drone's directory lives in ("" for the default front).
+// DroneFront returns the front a drone's directory lives in ("" for the default front). A name that
+// is not one path component lives nowhere.
 func (m Machine) DroneFront(drone string) (front string, ok bool) {
+	if !Component(drone) {
+		return "", false // "../rules" would find HIVE_DIR/rules
+	}
 	for _, f := range m.FrontNames() {
 		if fi, err := os.Stat(filepath.Join(m.FrontDir(f), "drones", drone)); err == nil && fi.IsDir() {
 			return Normalize(f), true
@@ -190,5 +194,13 @@ func (f Front) DroneDir(name string) string { return filepath.Join(f.Drones, nam
 // Mailbox is Mail/<who>.
 func (f Front) Mailbox(who string) string { return filepath.Join(f.Mail, who) }
 
-// WakeMarker is Dir/.wake-<drone>.
-func (f Front) WakeMarker(drone string) string { return filepath.Join(f.Dir, ".wake-"+drone) }
+// WakeMarker is Dir/.wake-<drone>. A drone named "lock" (no longer spawned, but one may exist
+// from before) gets Dir/.wake-lock.drone instead: Dir/.wake-lock is the senders' shared flock, and
+// a marker there would suppress the drone's wake-ups and be unlinked by its inbox under a lock
+// another sender holds.
+func (f Front) WakeMarker(drone string) string {
+	if drone == "lock" {
+		return filepath.Join(f.Dir, ".wake-lock.drone")
+	}
+	return filepath.Join(f.Dir, ".wake-"+drone)
+}

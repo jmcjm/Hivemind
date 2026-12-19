@@ -24,8 +24,8 @@ func Component(name string) bool {
 
 // Protected reports whether p is, or holds, a directory a removal must never take: the root, HOME,
 // HIVE_DIR or anything above it, the machine-wide directories under HIVE_DIR (fronts, tmp, archive,
-// rules, the coordinator homes), and every front's own directory, drones/, mail/, mail/.archive
-// and archive/. Paths are compared both as written (cleaned, absolute) and with the links of their parent directories resolved.
+// rules, the coordinator homes), and every front's own directory, drones/, mail/, mail/.archive,
+// mail/coord (the coordinator's mailbox, never a drone's, whatever a drone is called) and archive/. Paths are compared both as written (cleaned, absolute) and with the links of their parent directories resolved.
 func (m Machine) Protected(p string) bool {
 	if p == "" {
 		return true
@@ -33,7 +33,7 @@ func (m Machine) Protected(p string) bool {
 	guard := []string{"/", m.Home, m.Fronts, m.Tmp, m.Archive, m.Rules, m.CoordHome}
 	for _, name := range m.FrontNames() {
 		f := m.Front(name)
-		guard = append(guard, f.Dir, f.Drones, f.Mail, f.MailArchive, f.Archive)
+		guard = append(guard, f.Dir, f.Drones, f.Mail, f.MailArchive, f.Archive, f.Mailbox("coord"))
 	}
 	for _, c := range forms(p) {
 		for _, d := range forms(m.Dir) {
