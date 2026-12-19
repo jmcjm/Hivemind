@@ -111,7 +111,7 @@ func TestOpencodeSpawn(t *testing.T) {
 	if meta.Get("engine") != "opencode" || meta.Get("model") != "groq/openai/gpt-oss-20b" || meta.Get("account") != "" || !strings.HasPrefix(sid, "ses_") || len(sid) != 36 {
 		t.Errorf("meta: %s", meta.JQ())
 	}
-	if !strings.Contains(out, "model=groq/openai/gpt-oss-20b account=default") || !strings.Contains(out, "sid="+sid) {
+	if !strings.Contains(out, "model=groq/openai/gpt-oss-20b account=opencode") || !strings.Contains(out, "sid="+sid) {
 		t.Errorf("spawn lines:\n%s", out)
 	}
 

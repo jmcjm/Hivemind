@@ -434,7 +434,12 @@ restate what binds in one 'hive say' — state on disk, scope, boundaries. Do no
 	if tab != "" {
 		tabPart = " tab=" + tab
 	}
-	fmt.Fprintf(e.Out, "spawn: %s  ws=%s%s pane=%s model=%s account=%s cwd=%s\n", name, ws, tabPart, pane, model, accounts.Label(account), o.Cwd)
+	// An engine without hive accounts shows its name there, as hive status does.
+	accLabel := accounts.Label(account)
+	if !withAccounts {
+		accLabel = eng.Name()
+	}
+	fmt.Fprintf(e.Out, "spawn: %s  ws=%s%s pane=%s model=%s account=%s cwd=%s\n", name, ws, tabPart, pane, model, accLabel, o.Cwd)
 	fmt.Fprintf(e.Out, "sid=%s\n", sid)
 	e.emit(ctx, DroneEvent(hiveplugin.EventDroneSpawned, f, name, map[string]any{
 		"resumed": resume, "engine": eng.Name(), "cwd": o.Cwd, "account": accounts.Label(account)}))
