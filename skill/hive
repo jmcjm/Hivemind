@@ -2984,13 +2984,24 @@ cmd_rename() {  # rename <old> <new>
     || die "name '$new' rejected: herdr requires [a-z][a-z0-9_-]{0,31}"
   [ -e "$(drone_dir "$new")" ] && die "drone $new already exists — pick another name"
   name_free_elsewhere "$new"
-  local ws pane tab; ws=$(meta_get "$old" workspace_id) || unknown_drone "$old"
+  local ws pane tab st; ws=$(meta_get "$old" workspace_id) || unknown_drone "$old"
   pane=$(pane_of "$old"); tab=$(meta_get "$old" tab_id)
-  # A drone in a tab renames its tab: the workspace is its coordinator's.
-  # A workspace's label follows the drone only while the workspace is still its own alone.
-  if [ -n "$tab" ]; then herdr tab rename "$tab" "$new" >/dev/null 2>&1
-  elif [ -n "$ws" ] && workspace_exclusive "$ws"; then herdr workspace rename "$ws" "$new" >/dev/null 2>&1; fi
-  herdr agent rename "$pane" "$new" >/dev/null 2>&1
+  # An unreachable server makes every living drone read as dead.
+  herdr_reachable || die "rename: herdr server unreachable (down, or older than this client) — every drone would read as dead; nothing renamed"
+  st=$(drone_state "$old")
+  # A dead drone's herdr ids are stale: only its files are renamed. A running swarm drone keeps its
+  # old name in its process (HIVE_DRONE, its mailbox, its brief and report paths), so it is refused;
+  # an adopted agent has no swarm env yet, so its agent and label follow the new name.
+  if [ "$st" != dead ]; then
+    [ "$(meta_get "$old" adopted)" = True ] \
+      || die "rename: $old is running ($st) — its process keeps the name $old (HIVE_DRONE, its mailbox, its brief and report paths). Kill it first (its report stays), rename it, then bring it back: hive revive $new"
+    herdr agent rename "$pane" "$new" >/dev/null 2>&1 \
+      || die "rename: herdr refused the name '$new' for $old (taken by another live agent?) — nothing renamed"
+    # A drone in a tab renames its tab: the workspace is its coordinator's.
+    # A workspace's label follows the drone only while the workspace is still its own alone.
+    if [ -n "$tab" ]; then herdr tab rename "$tab" "$new" >/dev/null 2>&1
+    elif [ -n "$ws" ] && workspace_exclusive "$ws"; then herdr workspace rename "$ws" "$new" >/dev/null 2>&1; fi
+  fi
   mv "$(drone_dir "$old")" "$(drone_dir "$new")"
   python3 -c "
 import json

@@ -815,12 +815,13 @@ t_rename_then_reused_name_gets_its_own_temp_dir() {
   spawn_home old > /dev/null 2>&1 || fail "spawn old"
   local tmp; tmp=$(drone_meta_field old tmp)
   touch "$tmp/in-use" || fail "spawn old recorded no temp dir"
-  "$HIVE" rename old newer > /dev/null 2>&1 || fail "rename"
+  # Its pane is gone (a crash, not a kill: the temp dir stays), so it may be renamed.
+  FAKE_DEAD_PANES="$(drone_meta_field old pane_id)" "$HIVE" rename old newer > "$T/o1" 2>&1 || fail "rename: $(cat "$T/o1")"
   [ "$(drone_meta_field newer tmp)" = "$tmp" ] || fail "rename lost the temp dir: $(drone_meta_field newer tmp)"
   spawn_home old > "$T/o2" 2>&1 || fail "spawn second old: $(cat "$T/o2")"
   [ "$(drone_meta_field old tmp)" != "$tmp" ] || fail "the new 'old' shares the renamed drone's temp dir"
   "$HIVE" kill old --purge > /dev/null 2>&1
-  [ -e "$tmp/in-use" ] || fail "killing the new 'old' wiped the temp dir the renamed live drone 'newer' still uses"
+  [ -e "$tmp/in-use" ] || fail "killing the new 'old' wiped the temp dir the renamed drone 'newer' still records"
 }
 
 t_revive_move_needs_visible_session() {
@@ -1713,10 +1714,24 @@ t_spawn_retries_while_the_pane_initialises() {
 }
 
 t_rename_renames_the_tab() {
-  spawn_home kafka > /dev/null 2>&1 || fail "spawn failed"
-  "$HIVE" rename kafka kafka2 > /dev/null 2>&1 || fail "rename failed"
-  assert_contains "$FAKE_HERDR_LOG" "tab rename w1:t9 kafka2"
+  # An adopted agent has no swarm env yet: a live one is renamed in place, its tab with it.
+  FAKE_WORKSPACE_PANES=3 "$HIVE" adopt guest w5:p2 > "$T/out" 2>&1 || fail "adopt failed: $(cat "$T/out")"
+  : > "$FAKE_HERDR_LOG"
+  "$HIVE" rename guest guest2 > "$T/out" 2>&1 || fail "rename failed: $(cat "$T/out")"
+  assert_contains "$FAKE_HERDR_LOG" "agent rename w5:p2 guest2"
+  assert_contains "$FAKE_HERDR_LOG" "tab rename w5:t2 guest2"
   assert_not_contains "$FAKE_HERDR_LOG" "workspace rename"
+  [ "$(drone_meta_field guest2 name)" = guest2 ] || fail "meta name: $(drone_meta_field guest2 name)"
+}
+
+t_rename_refuses_a_running_swarm_drone() {
+  # Its process keeps the old name (HIVE_DRONE, mailbox, brief and report paths): kill, rename, revive.
+  spawn_home kafka > /dev/null 2>&1 || fail "spawn failed"
+  : > "$FAKE_HERDR_LOG"
+  "$HIVE" rename kafka kafka2 > "$T/out" 2>&1 && fail "renamed a running swarm drone"
+  assert_contains "$T/out" "kafka is running"
+  assert_not_contains "$FAKE_HERDR_LOG" "rename"
+  [ -f "$HIVE_DIR/drones/kafka/meta.json" ] && [ ! -e "$HIVE_DIR/drones/kafka2" ] || fail "the refused rename moved the drone"
 }
 
 t_adopt_in_a_shared_workspace_owns_only_its_tab() {
@@ -1834,7 +1849,8 @@ t_a_drone_whose_pane_is_gone_closes_nothing() {
 }
 
 t_rename_leaves_a_workspace_the_drone_does_not_own() {
-  fake_drone default old w7:p1
+  fake_drone default old w7:p1                    # live, adopted: renamed in place
+  jq '.adopted = true' "$HIVE_DIR/drones/old/meta.json" > "$T/m" && mv "$T/m" "$HIVE_DIR/drones/old/meta.json"
   echo "w7:p2" > "$HIVE_DIR/coord.pane"           # the coordinator moved into the old drone's workspace
   "$HIVE" rename old older > /dev/null 2>&1 || fail "rename failed"
   assert_not_contains "$FAKE_HERDR_LOG" "workspace rename"
