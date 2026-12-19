@@ -713,7 +713,9 @@ A third thing slides after a compaction: the owner's own voice and standing rule
 `CLAUDE.md` (`$CLAUDE_CONFIG_DIR/CLAUDE.md`, `~/.claude/CLAUDE.md` without the variable) is still in
 the context, but far above a long summary, and the session drifts back to the default assistant
 register. So the injection ends with one line naming that file and telling the session to read it in
-full, first of all (creed rule 14); without the file the line is left out. The file is named,
+full, first of all (creed rule 14; with a site's creed in `$HIVE_DIR/text/coord.creed.md`, the number
+of the first rule there that names `CLAUDE.md`, or no number when none does); without the file the
+line is left out. The file is named,
 never printed: Claude Code caps hook output at 10,000 characters and replaces anything longer with a
 2,000-character preview and a file path, so a `CLAUDE.md` of any size printed here would push the
 creed and the board out of the context with it. The board is capped at 12 drones for the same reason,

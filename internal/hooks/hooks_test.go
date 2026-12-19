@@ -114,3 +114,43 @@ func write(t *testing.T, p, s string) {
 		t.Fatal(err)
 	}
 }
+
+// The order to re-read the owner's CLAUDE.md names the creed rule that is about it, as the creed in
+// force numbers it: the shipped one, a site's own (HIVE_CREED_MODE=replace), or none.
+func TestCreedInjectNamesTheOwnersRule(t *testing.T) {
+	shipped := "1. **Mail first.**\n\n14. **The owner's own instructions outrank this creed.** Their user-level `CLAUDE.md`\n    sets the voice.\n"
+	rows := []struct {
+		name, site, mode, want string
+	}{
+		{name: "shipped", want: "--- The owner's instructions (creed rule 14) ---"},
+		{name: "site renumbers", mode: "replace", site: "1. **Mail first.**\n2. **Answer drones.**\n9. **The owner's rules win.** Their\n   `CLAUDE.md` outranks this.\n", want: "--- The owner's instructions (creed rule 9) ---"},
+		{name: "site has no such rule", mode: "replace", site: "1. **Mail first.**\n\nThe owner's `CLAUDE.md` is mentioned in prose only.\n", want: "--- The owner's instructions ---\n"},
+		{name: "site appends", site: "15. **Decisions go on the list.**\n", want: "--- The owner's instructions (creed rule 14) ---"},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			dir := t.TempDir()
+			hive, skill, claude := filepath.Join(dir, "hive"), filepath.Join(dir, "skill"), filepath.Join(dir, "claude")
+			write(t, filepath.Join(hive, "coord.pane"), "w1:p1\n")
+			write(t, filepath.Join(skill, "coord-creed.md"), shipped)
+			write(t, filepath.Join(claude, "CLAUDE.md"), "owner\n")
+			if r.site != "" {
+				write(t, filepath.Join(hive, "text", "coord.creed.md"), r.site)
+			}
+			env := map[string]string{"HOME": dir, "HIVE_DIR": hive, "CLAUDE_CONFIG_DIR": claude, "HIVE_CREED_MODE": r.mode, "PATH": ""}
+			cfg, err := config.LoadEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
+			if err != nil {
+				t.Fatal(err)
+			}
+			var out, errb bytes.Buffer
+			e := &Env{Cfg: cfg, Herdr: paneOwner{sids: map[string]string{"w1:p1": "S1"}}, SkillDir: skill,
+				Stdin: strings.NewReader(`{"session_id":"S1","source":"compact"}`), Stdout: &out, Stderr: &errb}
+			if code := Run(context.Background(), e, "coord-creed-inject", nil); code != 0 {
+				t.Fatalf("exit %d (stderr %q)", code, errb.String())
+			}
+			if !strings.Contains(out.String(), r.want) {
+				t.Fatalf("want %q in:\n%s", r.want, out.String())
+			}
+		})
+	}
+}
