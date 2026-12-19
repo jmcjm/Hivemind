@@ -13,6 +13,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
+	"github.com/jmcjm/Hivemind/internal/sweep"
 )
 
 // dronePing is the drones' hook (drone-ping done|decision), wired in drone-settings.json: Stop
@@ -166,13 +167,24 @@ func floorDiv(a, b int64) int64 {
 }
 
 // send is `KIND=<kind> hive send coord <subject> --body <body>` of the drone, run in-process.
+// A letter that does not reach the coordinator is not lost: it waits as a letter in the drone's
+// .unsent directory (sweep.Unsent) for the sweep to deliver, and stderr says so. The sweep does
+// not otherwise look at a drone with a report, so without this a finished task would go unheard.
 func (e *Env) send(ctx context.Context, kind, subject, body string) {
-	r, err := paths.Resolve(e.Cfg, paths.Args{Command: "send"})
-	if err != nil {
+	me := e.env("HIVE_DRONE")
+	m := mail.Message{From: me, Kind: kind, Subject: subject, Body: body}
+	if r, err := paths.Resolve(e.Cfg, paths.Args{Command: "send"}); err == nil {
+		p := &mail.Poster{Cfg: e.Cfg, Machine: r.Machine, Herdr: e.Herdr, Out: io.Discard, Err: io.Discard}
+		if p.Send(ctx, r.Front, "coord", m) {
+			return
+		}
+	}
+	dir := sweep.Unsent(e.frontDir(e.env("HIVE_FRONT")) + "/drones/" + me)
+	if _, err := mail.Put(dir, mail.Letter{From: me, To: "coord", Kind: kind, Subject: subject, Body: body}); err != nil {
+		fmt.Fprintf(e.Stderr, "hive: the letter to the coordinator (%s) was not delivered and could not be kept for the sweep: %v\n", subject, err)
 		return
 	}
-	p := &mail.Poster{Cfg: e.Cfg, Machine: r.Machine, Herdr: e.Herdr, Out: io.Discard, Err: io.Discard}
-	p.Send(ctx, r.Front, "coord", mail.Message{From: e.env("HIVE_DRONE"), Kind: kind, Subject: subject, Body: body})
+	fmt.Fprintf(e.Stderr, "hive: the letter to the coordinator (%s) was not delivered — kept in %s for the sweep to retry\n", subject, dir)
 }
 
 // clickupOn: the bash-era ClickUp sync applies. ClickUp tracking is configured
