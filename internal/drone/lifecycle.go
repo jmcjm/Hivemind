@@ -119,10 +119,6 @@ func Archive(f paths.Front, label string, names ...string) (string, error) {
 		return "", err
 	}
 	base := filepath.Join(f.Archive, label+"-"+time.Now().Format("20060102-150405"))
-	out := base + ".tar.gz"
-	for i := 2; exists(out); i++ {
-		out = fmt.Sprintf("%s-%d.tar.gz", base, i)
-	}
 	var rel []string
 	for _, n := range names {
 		if isDir(f.DroneDir(n)) {
@@ -135,10 +131,7 @@ func Archive(f paths.Front, label string, names ...string) (string, error) {
 	if len(rel) == 0 {
 		return "", fmt.Errorf("nothing to archive")
 	}
-	if err := archive.TarGz(out, f.Dir, rel...); err != nil {
-		return "", err
-	}
-	return out, nil
+	return archive.TarGzUnique(base, f.Dir, rel...)
 }
 
 // --- where a drone lives in herdr ----------------------------------------------------------
@@ -276,8 +269,6 @@ func ClearVerdicts(f paths.Front, name string, killed bool) {
 		os.Remove(filepath.Join(dir, ".killed"))
 	}
 }
-
-func exists(p string) bool { _, err := os.Lstat(p); return err == nil }
 
 func isDir(p string) bool {
 	fi, err := os.Stat(p)
