@@ -487,6 +487,11 @@ func (e *Env) Revive(ctx context.Context, name, given string, accountGiven bool)
 	if err := eng.Check(ctx); err != nil {
 		return Die("revive: %s — nothing closed", err)
 	}
+	if model, err := e.modelOf(eng, Options{Resume: true}, meta); err != nil {
+		return err
+	} else if err := e.launchCheck(ctx, eng, name, cwd, model); err != nil {
+		return Die("revive: %s — nothing closed", err)
+	}
 	if sid == "" {
 		fmt.Fprintf(e.Out, "revive: %s never got its first prompt — no session to resume, it starts afresh\n", name)
 	}
@@ -608,6 +613,11 @@ func (e *Env) Move(ctx context.Context, name, to string, force bool) error {
 		if err := eng.ValidateMeta(meta); err != nil {
 			return Die("move: %s — nothing moved", err)
 		} else if err := eng.Check(ctx); err != nil {
+			return Die("move: %s — nothing moved", err)
+		}
+		if model, err := e.modelOf(eng, Options{Resume: true}, meta); err != nil {
+			return err
+		} else if err := e.launchCheck(ctx, eng, name, cwd, model); err != nil {
 			return Die("move: %s — nothing moved", err)
 		}
 		if h, ok := eng.(engine.AccountHomes); ok && eng.Caps().Accounts {

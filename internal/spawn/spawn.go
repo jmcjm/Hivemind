@@ -165,6 +165,11 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	if fi, err := os.Stat(o.Cwd); err != nil || !fi.IsDir() {
 		return Die("cwd does not exist: %s", o.Cwd)
 	}
+	// Recorded absolute: revive resolves it from wherever it runs, and a relative "repo" would
+	// resume the drone in another checkout of that name.
+	if abs, err := filepath.Abs(o.Cwd); err == nil {
+		o.Cwd = abs
+	}
 	if err := e.CheckLayout(); err != nil {
 		return err
 	}
@@ -219,6 +224,9 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		return Die("spawn: %s — nothing started", err)
 	}
 	if err := eng.Check(ctx); err != nil {
+		return Die("spawn: %s — nothing started", err)
+	}
+	if err := e.launchCheck(ctx, eng, name, o.Cwd, model); err != nil {
 		return Die("spawn: %s — nothing started", err)
 	}
 
@@ -296,7 +304,27 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	}
 	account = normal(account)
 
+	// What this spawn creates is undone when it fails: the drone's directory and temp directory
+	// when they are new, and the files a new drone's engine staged. A resumed drone keeps what it had.
 	dir := f.DroneDir(name)
+	dirExisted, newTmp, prepared := isDir(dir), false, false
+	var tmp string
+	undo := func() {
+		if prepared && old == nil {
+			cm := drone.NewMeta()
+			cm.Set("name", name, "account", account)
+			if eng.Name() != engine.Default {
+				cm.Set("engine", eng.Name())
+			}
+			e.cleanup(ctx, name, cm)
+		}
+		if newTmp {
+			m.RemovePath(tmp)
+		}
+		if !dirExisted {
+			m.RemoveAll(f.Drones, name)
+		}
+	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return Die("cannot create %s", dir)
 	}
@@ -306,28 +334,28 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 
 	tmp, ok := drone.Tmp(m, f, name)
 	if ok {
+		newTmp = !isDir(tmp)
 		if os.MkdirAll(tmp, 0o700) != nil || os.Chmod(tmp, 0o700) != nil {
+			undo()
 			return Die("spawn: cannot create the temp directory %s", tmp)
 		}
 	} else {
 		if err := os.MkdirAll(m.Tmp, 0o777); err != nil {
+			undo()
 			return Die("spawn: cannot create a temp directory in %s", m.Tmp)
 		}
 		if tmp, err = tmpfile.Dir(m.Tmp, name+"."); err != nil {
+			undo()
 			return Die("spawn: cannot create a temp directory in %s", m.Tmp)
 		}
+		newTmp = true
 	}
 
 	extra, _ := brief.Slot(m.Dir, brief.SlotSystemPrompt)
 	if more := e.pluginText(ctx, hiveplugin.SlotSystemPrompt, name); len(more) > 0 {
 		extra = strings.TrimPrefix(extra+"\n\n"+strings.Join(more, "\n\n"), "\n\n")
 	}
-	tools := e.DisallowedTools()
-	for _, t := range e.pluginTools(ctx, name) {
-		if !slices.Contains(tools, t) {
-			tools = append(tools, t)
-		}
-	}
+	tools := e.droneTools(ctx, name)
 	spec := engine.LaunchSpec{
 		Drone: name, Front: f.Label(), HiveDir: m.Dir, DroneDir: dir, Cwd: o.Cwd, SessionID: sid,
 		Resume: resume, Model: model, Account: account, AccountDir: accDir,
@@ -335,7 +363,11 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		Home: m.Home, SkillDir: e.SkillDir, CoordPane: coord, DisallowedTools: tools,
 		HiveBin: hiveBin(), Conf: e.Cfg.Get,
 	}
+	// The launch was checked before anything was written (launchCheck); it is built only now,
+	// since it may name what Prepare stages.
+	prepared = true
 	if err := eng.Prepare(ctx, spec); err != nil {
+		undo()
 		return Die("%s", err)
 	}
 	if w, ok := eng.(engine.Warner); ok {
@@ -345,6 +377,7 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	}
 	launch, err := eng.Launch(spec)
 	if err != nil {
+		undo()
 		return Die("%s", err)
 	}
 	opts := herdr.CreateOpts{Label: name, Cwd: o.Cwd, Env: launch.EnvList()}
@@ -362,6 +395,7 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	if pane == "" {
 		c, err := e.Herdr.WorkspaceCreate(ctx, opts)
 		if err != nil {
+			undo()
 			return Die("failed to create workspace")
 		}
 		ws, pane = c.WorkspaceID, c.PaneID
@@ -383,13 +417,17 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		}
 		e.sleep(e.retrySleep())
 	}
-	if !ready && !herdr.HasCode(startErr, "agent_not_ready") {
-		// Only what this spawn opened: a tab's workspace is the coordinator's.
+	// Only what this spawn opened: a tab's workspace is the coordinator's.
+	closeOwn := func() {
 		if tab != "" {
 			e.Herdr.TabClose(ctx, tab)
 		} else {
 			e.Herdr.WorkspaceClose(ctx, ws)
 		}
+	}
+	if !ready && !herdr.HasCode(startErr, "agent_not_ready") {
+		closeOwn()
+		undo()
 		return Die("failed to start the agent: %s", output(startErr))
 	}
 
@@ -419,6 +457,9 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		}
 	}
 	if err := drone.WriteMeta(f, name, meta); err != nil {
+		// An agent nobody recorded would run on untracked: it goes with the rest.
+		closeOwn()
+		undo()
 		return Die("cannot write %s", drone.MetaPath(f, name))
 	}
 
@@ -611,4 +652,31 @@ func output(err error) string {
 func fileExists(p string) bool {
 	fi, err := os.Stat(p)
 	return err == nil && fi.Mode().IsRegular()
+}
+
+// droneTools are the tools drone name is to lose: HIVE_DRONE_DISALLOWED_TOOLS and what the plugins
+// add to it.
+func (e *Env) droneTools(ctx context.Context, name string) []string {
+	tools := e.DisallowedTools()
+	for _, t := range e.pluginTools(ctx, name) {
+		if !slices.Contains(tools, t) {
+			tools = append(tools, t)
+		}
+	}
+	return tools
+}
+
+// launchCheck runs the engine's own launch checks for drone name (its model, the tools it is to
+// lose) and checks its working directory, starting nothing. Spawn runs it before it writes or
+// opens anything; revive and move run it before they close the living drone, which a launch
+// refused afterwards would leave closed.
+func (e *Env) launchCheck(ctx context.Context, eng engine.Engine, name, cwd, model string) error {
+	if fi, err := os.Stat(cwd); err != nil || !fi.IsDir() {
+		return fmt.Errorf("cwd does not exist: %s", cwd)
+	}
+	m := e.machine()
+	_, err := eng.Launch(engine.LaunchSpec{Drone: name, Front: e.Front.Label(), HiveDir: m.Dir,
+		DroneDir: e.Front.DroneDir(name), Cwd: cwd, Model: model, Home: m.Home, SkillDir: e.SkillDir,
+		DisallowedTools: e.droneTools(ctx, name), HiveBin: hiveBin(), Conf: e.Cfg.Get})
+	return err
 }
