@@ -102,6 +102,11 @@ func cmp(a, b []int) int {
 // once the drone has its first prompt.
 func (Engine) NewSessionID() (string, error) { return "", nil }
 
+// Warnings name the owner's rules a drone would start without (HIVE_CODEX_RULES).
+func (Engine) Warnings(s engine.LaunchSpec) []string {
+	return engine.RuleWarnings(s, "HIVE_CODEX_RULES")
+}
+
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
 
 // ValidateMeta checks what revive and move resume a codex drone from: the engine, and a session

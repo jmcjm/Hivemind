@@ -149,6 +149,7 @@ func (Engine) Warnings(s engine.LaunchSpec) []string {
 	if w := newerWarning(ctx); w != "" {
 		out = append(out, w)
 	}
+	out = append(out, engine.RuleWarnings(s, "HIVE_OPENCODE_RULES")...)
 	if globalTUI(s.Home) || isFile(filepath.Join(TUIPlugin(s.HiveDir), "tui.js")) {
 		return out
 	}

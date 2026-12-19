@@ -225,6 +225,32 @@ func RuleFiles(s LaunchSpec, key string) []string {
 	return out
 }
 
+// RuleWarnings name the owner's rules a drone would start without: a file setting key (or its
+// default, ~/.claude/CLAUDE.md) names that is not there, or a setting that names none. RuleFiles
+// leaves such files out, and the owner's boundaries live in them.
+func RuleWarnings(s LaunchSpec, key string) []string {
+	var named []string
+	if v, ok := s.Setting(key); ok {
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				named = append(named, p)
+			}
+		}
+		if len(named) == 0 {
+			return []string{key + " names no file — " + s.Drone + " starts without the owner's rules"}
+		}
+	} else if s.Home != "" {
+		named = append(named, filepath.Join(s.Home, ".claude", "CLAUDE.md"))
+	}
+	var out []string
+	for _, p := range named {
+		if fi, err := os.Stat(p); err != nil || !fi.Mode().IsRegular() {
+			out = append(out, "the owner's rules file "+p+" is not there — "+s.Drone+" starts without it")
+		}
+	}
+	return out
+}
+
 // Launch is how to start the agent: the argv after `--`, and the pane's environment, which goes
 // to herdr's tab or workspace create as --env (agent start has none).
 type Launch struct {
