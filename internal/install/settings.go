@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -111,8 +112,11 @@ func MergeSettings(data []byte) ([]byte, MergeResult, error) {
 		return nil, r, errors.New(`"hooks" is not a JSON object`)
 	}
 
-	// Duplicates first, so that what is left counts as present.
-	seen := map[string]bool{} // event + "\x00" + hook name
+	// Duplicates first, so that what is left counts as present. A duplicate is the same hook
+	// under the same event and the same matcher: registrations for different matchers are
+	// distinct, and all of them stay.
+	seen := map[string]bool{}         // event + "\x00" + matcher + "\x00" + hook name
+	matchers := map[string][]string{} // event + "\x00" + hook name → the matchers it is under
 	for i := range hooksV.Obj {
 		event, groups := hooksV.Obj[i].Name, hooksV.Obj[i].Value
 		if groups.Kind != pyjson.Array {
@@ -120,6 +124,10 @@ func MergeSettings(data []byte) ([]byte, MergeResult, error) {
 		}
 		var keep []*pyjson.Value
 		for _, g := range groups.Arr {
+			matcher := ""
+			if mv, ok := g.Get("matcher"); ok && mv.Kind == pyjson.String {
+				matcher = mv.Str
+			}
 			hs, ok := g.Get("hooks")
 			if !ok || hs.Kind != pyjson.Array || len(hs.Arr) == 0 {
 				keep = append(keep, g)
@@ -132,12 +140,13 @@ func MergeSettings(data []byte) ([]byte, MergeResult, error) {
 					name = HookName(c.Str)
 				}
 				if name != "" {
-					key := event + "\x00" + name
+					key := event + "\x00" + matcher + "\x00" + name
 					if seen[key] {
 						r.Removed++
 						continue
 					}
 					seen[key] = true
+					matchers[event+"\x00"+name] = append(matchers[event+"\x00"+name], matcher)
 				}
 				left = append(left, h)
 			}
@@ -152,7 +161,7 @@ func MergeSettings(data []byte) ([]byte, MergeResult, error) {
 
 	for _, w := range globalHooks {
 		label := w.event
-		if seen[w.event+"\x00"+w.name] {
+		if slices.ContainsFunc(matchers[w.event+"\x00"+w.name], func(m string) bool { return covers(m, w.matcher) }) {
 			r.Present = append(r.Present, label)
 			continue
 		}
@@ -172,11 +181,27 @@ func MergeSettings(data []byte) ([]byte, MergeResult, error) {
 		g.Set("matcher", pyjson.NewString(w.matcher))
 		g.Set("hooks", &pyjson.Value{Kind: pyjson.Array, Arr: []*pyjson.Value{h}})
 		groups.Arr = append(groups.Arr, g)
-		seen[w.event+"\x00"+w.name] = true
+		matchers[w.event+"\x00"+w.name] = append(matchers[w.event+"\x00"+w.name], w.matcher)
 		r.Added = append(r.Added, label)
 	}
 	r.Changed = len(r.Added) > 0 || r.Removed > 0
 	return pyjson.JQ(doc), r, nil
+}
+
+// covers reports whether a registration under matcher have fires for everything the matcher want
+// names: have matches all ("*" or empty), is the same, or lists every |-separated alternative of
+// want. A narrower registration does not make hive's own unnecessary.
+func covers(have, want string) bool {
+	if have == "" || have == "*" || have == want {
+		return true
+	}
+	alts := strings.Split(have, "|")
+	for _, w := range strings.Split(want, "|") {
+		if !slices.Contains(alts, w) {
+			return false
+		}
+	}
+	return true
 }
 
 // mergeSettingsFile applies MergeSettings to path, writing (after a backup of the old file) only
