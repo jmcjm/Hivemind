@@ -100,12 +100,18 @@ type ReadOpts struct {
 	ANSI  bool // --format ansi
 }
 
-// Status is a pane's agent status as the bash pane_status reported it: "dead" when herdr cannot
-// get the pane, "unknown" when it reports no status.
+// Status is a pane's agent status as the bash pane_status reported it, with one difference:
+// "dead" only when herdr answers that the pane does not exist (pane_not_found). Any other failure
+// (no server, a dropped connection, an unreadable reply) proves nothing about the pane and gives
+// "unknown", as a pane without a reported status does: callers that remove a dead drone's state
+// must never do it on a lookup that merely failed.
 func Status(ctx context.Context, c Client, pane string) string {
 	p, err := c.PaneGet(ctx, pane)
 	if err != nil {
-		return "dead"
+		if HasCode(err, "pane_not_found") {
+			return "dead"
+		}
+		return "unknown"
 	}
 	if p.AgentStatus == "" {
 		return "unknown"
