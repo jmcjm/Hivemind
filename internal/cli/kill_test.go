@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -22,5 +23,20 @@ func TestKillThatCannotCloseRemovesNothing(t *testing.T) {
 		if _, err := os.Stat(p); err != nil {
 			t.Errorf("%s removed although the drone may still run:\n%s%s", p, out, errs)
 		}
+	}
+}
+
+// A purge that cannot remove the drone's directory says so: the coordinator must not read a
+// drone half left on disk as gone.
+func TestKillPurgeThatCannotRemoveFails(t *testing.T) {
+	d := swarm(t)
+	stuck := filepath.Join(d, "drones/beta/stuck")
+	os.MkdirAll(stuck, 0o755)
+	os.WriteFile(filepath.Join(stuck, "file"), nil, 0o644)
+	os.Chmod(stuck, 0o555)
+	t.Cleanup(func() { os.Chmod(stuck, 0o755) })
+	code, out, errs := run(t, "kill", "beta", "--purge")
+	if code == 0 || strings.Contains(out, "removed along with mailbox") {
+		t.Errorf("kill --purge reported success although %s stayed:\n%s%s", stuck, out, errs)
 	}
 }

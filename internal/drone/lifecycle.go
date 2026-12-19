@@ -2,7 +2,9 @@ package drone
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -90,19 +92,23 @@ func oneComponent(name string) bool {
 // that, before.
 //
 // A name hive would not spawn removes nothing: every removal is one entry of drones/, mail/ or
-// tmp/ (paths.Machine.RemoveAll), never the directory itself or one above it.
-func Remove(m paths.Machine, f paths.Front, name string) {
+// tmp/ (paths.Machine.RemoveAll), never the directory itself or one above it. The error names
+// every part that could not be removed; the others are gone.
+func Remove(m paths.Machine, f paths.Front, name string) error {
 	if !ValidName(name) {
-		return
+		return fmt.Errorf("not a drone name: %q", name)
 	}
+	var errs []error
 	if t, ok := Tmp(m, f, name); ok {
-		m.RemovePath(t)
+		errs = append(errs, m.RemovePath(t))
 	}
-	m.RemoveAll(f.Drones, name)
-	m.RemoveAll(f.Mail, name)
+	errs = append(errs, m.RemoveAll(f.Drones, name), m.RemoveAll(f.Mail, name))
 	if name != "coord" { // .wake-coord is the coordinator's
-		os.Remove(f.WakeMarker(name))
+		if err := os.Remove(f.WakeMarker(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			errs = append(errs, err)
+		}
 	}
+	return errors.Join(errs...)
 }
 
 // Archive packs the drones' directories and mailboxes into F/archive/<label>-YYYYmmdd-HHMMSS.tar.gz
