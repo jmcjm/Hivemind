@@ -146,6 +146,11 @@ func TestExecFailures(t *testing.T) {
 		t.Errorf("NotificationShow with no client = %v, %v", shown, err)
 	}
 
+	t.Setenv("FAKE_DEAD_PANES", "gone")
+	if st := Status(ctx, x, "gone"); st != "dead" {
+		t.Errorf("Status of a pane herdr does not have = %q, want dead", st)
+	}
+
 	t.Setenv("FAKE_HERDR_DOWN", "1")
 	if x.Reachable(ctx) {
 		t.Error("Reachable with the server down")
@@ -153,8 +158,9 @@ func TestExecFailures(t *testing.T) {
 	if _, err := x.PaneGet(ctx, "p"); !HasCode(err, "server_not_running") {
 		t.Errorf("PaneGet with the server down: err = %v", err)
 	}
-	if st := Status(ctx, x, "p"); st != "dead" {
-		t.Errorf("Status with the server down = %q", st)
+	// A server that does not answer says nothing about the pane.
+	if st := Status(ctx, x, "p"); st != "unknown" {
+		t.Errorf("Status with the server down = %q, want unknown", st)
 	}
 
 	if (Exec{Bin: filepath.Join(t.TempDir(), "no-herdr")}).Reachable(ctx) {

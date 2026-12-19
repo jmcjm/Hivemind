@@ -3,6 +3,7 @@ package clean
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -192,5 +193,27 @@ func TestReduceDoesNotWriteThroughALink(t *testing.T) {
 	}
 	if !found || exists(tb) {
 		t.Fatalf("the report was not unpacked (or the tarball stayed): %v\n%s", reports, b.out.String())
+	}
+}
+
+// A herdr lookup that fails for any reason but "no such pane" proves nothing: the drone is not
+// dead, and its temp directory and working files stay.
+func TestFailedPaneLookupIsNotDeath(t *testing.T) {
+	b := newCleanBox(t)
+	b.herdr.fail = errors.New("herdr pane get: connection reset by peer")
+	tmp := filepath.Join(b.dir, "tmp", "alpha.Ab12Cd")
+	b.write("drones/alpha/meta.json", `{"name": "alpha", "pane_id": "w1:p1", "tmp": "`+tmp+`"}`, 0)
+	work := b.write("drones/alpha/notes.txt", "work in progress\n", 0)
+	b.write("tmp/alpha.Ab12Cd/build.log", "x", 0)
+
+	b.run(Options{})
+	if !exists(tmp) || !exists(work) {
+		t.Fatalf("a drone whose pane lookup failed was cleaned as dead:\n%s", b.out.String())
+	}
+
+	b.herdr.fail = nil // now herdr says pane_not_found: dead, and cleaned
+	b.run(Options{})
+	if exists(tmp) || exists(work) {
+		t.Fatalf("a drone herdr reports gone was not cleaned:\n%s", b.out.String())
 	}
 }

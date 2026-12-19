@@ -50,7 +50,7 @@ case "$1 ${2:-}" in
   "workspace list")    echo '{"result":{"type":"workspace_list","workspaces":[]}}' ;;
   "workspace create")  [ "${FAKE_WORKSPACE_CREATE_FAIL:-0}" = 1 ] && exit 1
                        echo '{"result":{"workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}' ;;
-  "pane get")          case " ${FAKE_DEAD_PANES:-} " in *" ${3:-} "*) exit 1 ;; esac
+  "pane get")          case " ${FAKE_DEAD_PANES:-} " in *" ${3:-} "*) printf '{"error":{"code":"pane_not_found","message":"pane %s not found"},"id":"cli:pane:get"}\n' "${3:-}" >&2; exit 1 ;; esac
                        if [ -n "${FAKE_STATUS_AFTER_PROMPT:-}" ] && grep -q '^agent prompt ' "$FAKE_HERDR_LOG"; then
                          FAKE_AGENT_STATUS=$FAKE_STATUS_AFTER_PROMPT
                        fi
