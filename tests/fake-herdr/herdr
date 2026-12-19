@@ -11,6 +11,7 @@
 #   FAKE_WORKSPACE_PANES=<n> / FAKE_WORKSPACE_TABS=<n> / FAKE_TAB_PANES=<n>  the pane_count and
 #                         tab_count 'workspace get' and 'tab get' report (1 each)
 #   FAKE_WORKSPACE_GET_FAIL=1  'workspace get' fails
+#   FAKE_CLOSE_FAIL=1     'tab close', 'workspace close' and 'pane close' fail
 #   FAKE_DEAD_PANES="<pane> ..."  'pane get' fails for these panes, as for a pane that is gone
 #   FAKE_PANE_TABS="<pane>=<tab> ..."  the tab 'pane get' reports for these panes
 #   FAKE_PANE_AGENT=<kind>  the agent kind 'pane get' reports (default claude)
@@ -48,6 +49,10 @@ case "$1 ${2:-}" in
 esac
 case "$1 ${2:-}" in
   "workspace list")    echo '{"result":{"type":"workspace_list","workspaces":[]}}' ;;
+  "tab close"|"workspace close"|"pane close")
+                       if [ "${FAKE_CLOSE_FAIL:-0}" = 1 ]; then
+                         echo '{"error":{"code":"internal","message":"fake close failure"}}' >&2; exit 1
+                       fi ;;
   "workspace create")  [ "${FAKE_WORKSPACE_CREATE_FAIL:-0}" = 1 ] && exit 1
                        echo '{"result":{"workspace":{"workspace_id":"w9"},"root_pane":{"pane_id":"w9:p1"}}}' ;;
   "pane get")          case " ${FAKE_DEAD_PANES:-} " in *" ${3:-} "*) printf '{"error":{"code":"pane_not_found","message":"pane %s not found"},"id":"cli:pane:get"}\n' "${3:-}" >&2; exit 1 ;; esac
