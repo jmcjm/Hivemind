@@ -29,9 +29,10 @@ func Reserved(name string) bool { return name == "coord" || name == "all" || nam
 
 // Tmp is the drone's temp directory, outside its front: spawn creates it and records it in
 // meta.json, so it belongs to the drone, not to its name (rename and move carry it along). ok is
-// false for a name hive would not spawn, and for a recorded path that is not exactly one directory
-// under HIVE_DIR/tmp/: whatever a caller removes with it can never be another drone's directory
-// or the whole tmp/.
+// false for a name hive would not spawn, for a recorded path that is not exactly one directory
+// under HIVE_DIR/tmp/, for an entry there that is not a directory, and for a path another drone
+// records too: whatever a caller removes with it can never be another drone's directory or the
+// whole tmp/.
 func Tmp(m paths.Machine, f paths.Front, name string) (string, bool) {
 	if !ValidName(name) {
 		return "", false
@@ -46,7 +47,35 @@ func Tmp(m paths.Machine, f paths.Front, name string) (string, bool) {
 	if !ok || rest == "" || strings.Contains(t, "..") || strings.Contains(rest, "/") {
 		return "", false
 	}
+	// Missing is fine (spawn creates it again); anything but a directory of its own is not the
+	// drone's temp directory.
+	if fi, err := os.Lstat(t); err == nil && !fi.IsDir() {
+		return "", false
+	}
+	// A drone directory copied or restored from another carries that drone's temp path: then it
+	// belongs to neither alone, and removing it for one would take the other's live files.
+	if tmpShared(m, f, name, t) {
+		return "", false
+	}
 	return t, true
+}
+
+// tmpShared reports whether a drone other than name of front f, in any front, records t as its
+// temp directory.
+func tmpShared(m paths.Machine, f paths.Front, name, t string) bool {
+	self := f.DroneDir(name)
+	for _, fn := range m.FrontNames() {
+		of := m.Front(fn)
+		for _, n := range Names(of) {
+			if of.DroneDir(n) == self {
+				continue
+			}
+			if o, err := Load(of, n); err == nil && o.Get("tmp") == t {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // oneComponent reports whether name is a single path component: not empty, not . or .., no
