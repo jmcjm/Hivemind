@@ -11,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,8 +44,26 @@ var MinVersion = [3]int{2, 5, 0}
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// Check needs opencode on PATH in a version that has the flags the launch uses.
+// Check needs opencode on PATH in a version that has the flags the launch uses, and the hive-drone
+// plugin installed in the version this hive ships: without the plugin a drone runs but never
+// mails the coordinator.
 func (Engine) Check(ctx context.Context) error {
+	if err := checkVersion(ctx); err != nil {
+		return err
+	}
+	return checkPlugin(hiveDir())
+}
+
+// hiveDir is HIVE_DIR as the hive config reads it: the environment's value, or $HOME/.herdr-hive.
+func hiveDir() string {
+	if d := os.Getenv("HIVE_DIR"); d != "" {
+		return d
+	}
+	home, _ := os.UserHomeDir()
+	return filepath.Join(home, ".herdr-hive")
+}
+
+func checkVersion(ctx context.Context) error {
 	bin, err := exec.LookPath("opencode")
 	if err != nil {
 		return errors.New("opencode is not on PATH — an opencode drone cannot start")
@@ -116,12 +136,23 @@ func (Engine) ValidateMeta(m *drone.Meta) error {
 }
 
 // ParseEvent reads the payload the hive-drone plugin sends with each signal:
-// {"message":…, "session_id":…, "subagent":bool}. A subagent's event is not the drone's own.
+// {"message":…, "session_id":…, "subagent":bool, "tokens":{input, output, reasoning,
+// cache:{read, write}}}. The tokens are the usage of the session's last model step; the context
+// they stand for is input + cache.read + cache.write, the claude guard's formula. A subagent's
+// turn end or failure is not the drone's own and is ignored; a decision is forwarded whoever
+// raised it, since a real one must never be silenced.
 func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent, bool, error) {
 	var p struct {
 		Message   string `json:"message"`
 		SessionID string `json:"session_id"`
 		Subagent  bool   `json:"subagent"`
+		Tokens    struct {
+			Input int `json:"input"`
+			Cache struct {
+				Read  int `json:"read"`
+				Write int `json:"write"`
+			} `json:"cache"`
+		} `json:"tokens"`
 	}
 	data, err := io.ReadAll(stdin)
 	if err != nil {
@@ -132,12 +163,14 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 			return engine.DroneEvent{}, false, err
 		}
 	}
-	ev := engine.DroneEvent{Message: p.Message, SessionID: p.SessionID, Subagent: p.Subagent}
+	ev := engine.DroneEvent{Message: p.Message, SessionID: p.SessionID, Subagent: p.Subagent,
+		Tokens: p.Tokens.Input + p.Tokens.Cache.Read + p.Tokens.Cache.Write}
 	switch k {
 	case engine.HookTurn:
 		ev.Kind = engine.TurnEnded
 	case engine.HookDecision:
 		ev.Kind = engine.Decision
+		return ev, true, nil
 	case engine.HookFailed:
 		ev.Kind = engine.TurnFailed
 	case engine.HookSessionStart:

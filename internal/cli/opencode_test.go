@@ -17,9 +17,9 @@ import (
 // opencode drones through the hive commands, with the stand-in herdr and a stand-in opencode
 // (tests/fakes/opencode) on PATH.
 
-// fakeOpencode builds the stand-in opencode and puts it first on PATH. Without it PATH is cut
-// down to the stand-in herdr and the system directories, so the opencode of the machine running
-// the tests is never found.
+// fakeOpencode builds the stand-in opencode, puts it first on PATH and installs the hive-drone
+// plugin into HIVE_DIR, as hive install does. Without it PATH is cut down to the stand-in herdr
+// and the system directories, so the opencode of the machine running the tests is never found.
 func fakeOpencode(t *testing.T, install bool) {
 	t.Helper()
 	fakeHerdr, _ := filepath.Abs("../../tests/fake-herdr")
@@ -31,6 +31,9 @@ func fakeOpencode(t *testing.T, install bool) {
 			t.Fatalf("building the stand-in opencode: %s\n%s", err, out)
 		}
 		path = bin + ":" + path
+		if _, err := opencode.InstallPlugin(os.Getenv("HIVE_DIR")); err != nil {
+			t.Fatal(err)
+		}
 	}
 	t.Setenv("PATH", path)
 }
@@ -124,7 +127,7 @@ func TestOpencodeSpawn(t *testing.T) {
 	}
 	env := envOf(creates[0])
 	protocol := filepath.Join(d, "drones/gamma", opencode.ProtocolFile)
-	wantCfg := `{"instructions":["` + protocol + `","` + filepath.Join(home, ".claude/CLAUDE.md") + `","` + filepath.Join(cwd, "CLAUDE.md") + `"],` +
+	wantCfg := `{"plugins":["` + filepath.Join(d, opencode.PluginDir) + `"],"instructions":["` + protocol + `","` + filepath.Join(home, ".claude/CLAUDE.md") + `","` + filepath.Join(cwd, "CLAUDE.md") + `"],` +
 		`"model":"groq/openai/gpt-oss-20b",` +
 		`"permission":{"bash":{"*":"allow","git push*":"deny","gh pr *":"deny","gh api*":"deny","git reset --hard*":"deny","git clean -f*":"deny","git checkout --*":"deny"},"question":"deny"},` +
 		`"compaction":{"auto":false},"autoupdate":false}`
@@ -148,7 +151,6 @@ func TestOpencodeSpawn(t *testing.T) {
 func TestOpencodeSpawnTakesTheMachineKnobs(t *testing.T) {
 	d := swarm(t)
 	fakeOpencode(t, true)
-	os.MkdirAll(filepath.Join(d, opencode.PluginDir), 0o755)
 	rules := filepath.Join(t.TempDir(), "rules.md")
 	os.WriteFile(rules, []byte("rules\n"), 0o644)
 	os.WriteFile(filepath.Join(d, "hive.conf"), []byte("HIVE_ENGINE=opencode\nHIVE_OPENCODE_MODEL=anthropic/claude-x\n"+
@@ -174,21 +176,30 @@ func TestOpencodeSpawnRefusals(t *testing.T) {
 	cases := []struct {
 		name    string
 		install bool
+		plugin  string // "missing": no plugin installed; "stale": another version's
 		env     map[string]string
 		args    []string
 		stderr  string
 	}{
-		{"opencode not on PATH", false, nil, []string{"--engine", "opencode", "--model", "a/b"}, "opencode is not on PATH"},
-		{"opencode too old", true, map[string]string{"FAKE_OPENCODE_VERSION": "2.1.0"}, []string{"--engine", "opencode", "--model", "a/b"}, "opencode 2.1.0 is too old for a drone — 2.5.0 or newer is needed"},
-		{"no model", true, nil, []string{"--engine", "opencode"}, "an opencode drone needs --model <provider>/<model> (or HIVE_OPENCODE_MODEL)"},
-		{"malformed model", true, nil, []string{"--engine", "opencode", "--model", "gpt-4"}, "has model 'gpt-4' — opencode takes <provider>/<model>"},
-		{"--model on claude", true, nil, []string{"--model", "a/b"}, "--model is for drones of other engines; claude drones run HIVE_MODEL (opus)"},
-		{"unknown engine", true, nil, []string{"--engine", "nope"}, "spawn: unknown engine 'nope' (known: "},
+		{"opencode not on PATH", false, "", nil, []string{"--engine", "opencode", "--model", "a/b"}, "opencode is not on PATH"},
+		{"opencode too old", true, "", map[string]string{"FAKE_OPENCODE_VERSION": "2.1.0"}, []string{"--engine", "opencode", "--model", "a/b"}, "opencode 2.1.0 is too old for a drone — 2.5.0 or newer is needed"},
+		{"no model", true, "", nil, []string{"--engine", "opencode"}, "an opencode drone needs --model <provider>/<model> (or HIVE_OPENCODE_MODEL)"},
+		{"malformed model", true, "", nil, []string{"--engine", "opencode", "--model", "gpt-4"}, "has model 'gpt-4' — opencode takes <provider>/<model>"},
+		{"--model on claude", true, "", nil, []string{"--model", "a/b"}, "--model is for drones of other engines; claude drones run HIVE_MODEL (opus)"},
+		{"unknown engine", true, "", nil, []string{"--engine", "nope"}, "spawn: unknown engine 'nope' (known: "},
+		{"plugin not installed", true, "missing", nil, []string{"--engine", "opencode", "--model", "a/b"}, "the hive-drone plugin is not installed in "},
+		{"plugin of another version", true, "stale", nil, []string{"--engine", "opencode", "--model", "a/b"}, "is version 0123456789abcdef, this hive ships " + opencode.PluginVersion() + " — run 'hive install'"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			d := swarm(t)
 			fakeOpencode(t, c.install)
+			switch dir := filepath.Join(d, opencode.PluginDir); c.plugin {
+			case "missing":
+				os.RemoveAll(dir)
+			case "stale":
+				os.WriteFile(filepath.Join(dir, opencode.StampFile), []byte("0123456789abcdef\n"), 0o644)
+			}
 			for k, v := range c.env {
 				t.Setenv(k, v)
 			}
@@ -263,6 +274,21 @@ func TestOpencodeReviveAndMove(t *testing.T) {
 	code, _, errs = run(t, "--front", "web", "revive", "gamma")
 	if code != 1 || !strings.Contains(errs, "opencode takes only ids starting with 'ses' — nothing closed") {
 		t.Errorf("revive of a bad meta: exit %d %s", code, errs)
+	}
+	for _, c := range herdrCalls(t)[before:] {
+		if c[1] == "close" {
+			t.Errorf("closed before refusing: %q", c)
+		}
+	}
+
+	// A hive upgraded without `hive install`: the drone keeps its pane, it is not closed for a
+	// start that cannot happen.
+	os.WriteFile(filepath.Join(d, "fronts/web/drones/gamma/meta.json"), []byte(`{"name":"gamma","pane_id":"w1:p9","session_id":"`+sid+`","cwd":"`+cwd+`","engine":"opencode","model":"a/b"}`), 0o644)
+	os.WriteFile(filepath.Join(d, opencode.PluginDir, opencode.StampFile), []byte("0123456789abcdef\n"), 0o644)
+	before = len(herdrCalls(t))
+	code, _, errs = run(t, "--front", "web", "revive", "gamma")
+	if code != 1 || !strings.Contains(errs, "run 'hive install'") {
+		t.Errorf("revive on a stale plugin: exit %d %s", code, errs)
 	}
 	for _, c := range herdrCalls(t)[before:] {
 		if c[1] == "close" {

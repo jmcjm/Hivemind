@@ -2,6 +2,8 @@
 //
 //	opencode --version     prints "opencode v<FAKE_OPENCODE_VERSION>" (default 2.5.1); exits with
 //	                       FAKE_OPENCODE_VERSION_RC when set
+//	opencode session export <id> …
+//	                       prints the file $FAKE_OPENCODE_EXPORT; fails when it is unset
 //	opencode <args>        appends one JSON line {"argv":[…],"env":{…}} to $FAKE_OPENCODE_LOG (the
 //	                       OPENCODE_*, HIVE_* and TMPDIR variables) and refuses a --session that does
 //	                       not start with "ses", the way opencode 2.5.1 does
@@ -26,6 +28,15 @@ func main() {
 		if rc, err := strconv.Atoi(os.Getenv("FAKE_OPENCODE_VERSION_RC")); err == nil {
 			os.Exit(rc)
 		}
+		return
+	}
+	if len(args) >= 3 && args[0] == "session" && args[1] == "export" {
+		b, err := os.ReadFile(os.Getenv("FAKE_OPENCODE_EXPORT"))
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Session not found: %s\n", args[2])
+			os.Exit(1)
+		}
+		os.Stdout.Write(b)
 		return
 	}
 	if log := os.Getenv("FAKE_OPENCODE_LOG"); log != "" {
