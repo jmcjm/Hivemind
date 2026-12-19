@@ -326,7 +326,7 @@ func TestOpencodeAdoptAndUnblockRefuse(t *testing.T) {
 	d := swarm(t)
 	t.Setenv("FAKE_PANE_AGENT", "opencode")
 	code, _, errs := run(t, "adopt", "stray", "w4:p2")
-	if code != 1 || !strings.Contains(errs, "pane w4:p2 hosts an agent of engine opencode — hive adopts only claude agents") {
+	if code != 1 || !strings.Contains(errs, "pane w4:p2 hosts an agent of engine opencode — hive cannot adopt it") {
 		t.Errorf("adopt: exit %d %s", code, errs)
 	}
 	if calls := callsOf(t, "agent", "rename"); len(calls) != 0 {

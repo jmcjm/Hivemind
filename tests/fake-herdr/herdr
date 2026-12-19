@@ -15,6 +15,7 @@
 #   FAKE_DEAD_PANES="<pane> ..."  'pane get' fails for these panes, as for a pane that is gone
 #   FAKE_PANE_TABS="<pane>=<tab> ..."  the tab 'pane get' reports for these panes
 #   FAKE_PANE_AGENT=<kind>  the agent kind 'pane get' reports (default claude)
+#   FAKE_PANE_CWD=<dir>    the foreground_cwd 'pane get' reports (default none)
 #   FAKE_AGENT_RENAME_FAIL=1  'agent rename' fails, as for a name another live agent holds
 #   FAKE_PANE_READ_FAIL=1  'pane read' fails, as for a read herdr cannot answer
 # 'pane get <ws>:p<n>' reports workspace <ws> and tab <ws>:t<n> (a pane alone in its tab) unless
@@ -61,8 +62,9 @@ case "$1 ${2:-}" in
                        fi
                        tab="${3%%:*}:t${3##*:p}"
                        for m in ${FAKE_PANE_TABS:-}; do [ "${m%%=*}" = "${3:-}" ] && tab="${m#*=}"; done
-                       printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"%s","tab_id":"%s","agent":"%s","agent_status":"%s","agent_session":{"kind":"id","value":"%s"}}}}\n' \
-                         "${3:-}" "${3%%:*}" "$tab" "${FAKE_PANE_AGENT:-claude}" "${FAKE_AGENT_STATUS:-idle}" "${FAKE_SESSION_ID:-}" ;;
+                       cwd=""; [ -n "${FAKE_PANE_CWD:-}" ] && cwd=",\"foreground_cwd\":\"$FAKE_PANE_CWD\""
+                       printf '{"result":{"pane":{"pane_id":"%s","workspace_id":"%s","tab_id":"%s","agent":"%s","agent_status":"%s","agent_session":{"kind":"id","value":"%s"}%s}}}\n' \
+                         "${3:-}" "${3%%:*}" "$tab" "${FAKE_PANE_AGENT:-claude}" "${FAKE_AGENT_STATUS:-idle}" "${FAKE_SESSION_ID:-}" "$cwd" ;;
   "tab create")        [ "${FAKE_TAB_CREATE_FAIL:-0}" = 1 ] && exit 1
                        ws=""; prev=""
                        for a in "$@"; do [ "$prev" = --workspace ] && ws="$a"; prev="$a"; done
