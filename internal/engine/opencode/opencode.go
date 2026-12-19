@@ -38,9 +38,16 @@ func (Engine) Caps() engine.Caps {
 	return engine.Caps{Accounts: false, NativeHooks: false, ModelSyntax: "provider/model"}
 }
 
-// MinVersion is the oldest opencode the engine was verified on: --standalone, --auto and
-// --session that creates a missing session under the given id.
-var MinVersion = [3]int{2, 5, 0}
+// MinVersion is the oldest opencode a drone runs on: the version the engine, its plugin and its
+// screen reader were verified live on. --standalone, --auto and a --session that creates a
+// missing session under the given id are older; the plugin's event shapes (session.step.ended
+// tokens, form.created, permission.asked) are 2.5.1's.
+var MinVersion = [3]int{2, 5, 1}
+
+// LatestVerified is the newest minor line verified live. A newer opencode still runs a drone,
+// with a warning: its events or its input box may have changed under the plugin and the typing
+// guard.
+var LatestVerified = [2]int{2, 5}
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
@@ -48,8 +55,12 @@ var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 // plugin installed in the version this hive ships: without the plugin a drone runs but never
 // mails the coordinator.
 func (Engine) Check(ctx context.Context) error {
-	if err := checkVersion(ctx); err != nil {
+	v, text, err := version(ctx)
+	if err != nil {
 		return err
+	}
+	if cmp(v, MinVersion) < 0 {
+		return fmt.Errorf("opencode %s is too old for a drone — %d.%d.%d or newer is needed", text, MinVersion[0], MinVersion[1], MinVersion[2])
 	}
 	return checkPlugin(hiveDir())
 }
@@ -63,32 +74,47 @@ func hiveDir() string {
 	return filepath.Join(home, ".herdr-hive")
 }
 
-func checkVersion(ctx context.Context) error {
+// version is `opencode --version` as numbers and as printed.
+func version(ctx context.Context) (v [3]int, text string, err error) {
 	bin, err := exec.LookPath("opencode")
 	if err != nil {
-		return errors.New("opencode is not on PATH — an opencode drone cannot start")
+		return v, "", errors.New("opencode is not on PATH — an opencode drone cannot start")
 	}
 	out, err := exec.CommandContext(ctx, bin, "--version").Output()
 	if err != nil {
-		return fmt.Errorf("opencode --version failed (%s) — cannot tell whether it can run a drone", err)
+		return v, "", fmt.Errorf("opencode --version failed (%s) — cannot tell whether it can run a drone", err)
 	}
 	m := versionRE.FindStringSubmatch(string(out))
 	if m == nil {
-		return fmt.Errorf("opencode --version printed no version: %q", strings.TrimSpace(string(out)))
+		return v, "", fmt.Errorf("opencode --version printed no version: %q", strings.TrimSpace(string(out)))
 	}
-	var v [3]int
 	for i := range v {
 		v[i], _ = strconv.Atoi(m[i+1])
 	}
-	for i := range v {
-		if v[i] != MinVersion[i] {
-			if v[i] < MinVersion[i] {
-				return fmt.Errorf("opencode %s is too old for a drone — %d.%d.%d or newer is needed", m[0], MinVersion[0], MinVersion[1], MinVersion[2])
+	return v, m[0], nil
+}
+
+// cmp orders two versions like strings.Compare.
+func cmp(a, b [3]int) int {
+	for i := range a {
+		if a[i] != b[i] {
+			if a[i] < b[i] {
+				return -1
 			}
-			break
+			return 1
 		}
 	}
-	return nil
+	return 0
+}
+
+// newerWarning is the warning for an opencode past LatestVerified; "" when it is not, or when its
+// version cannot be read (Check has refused that already).
+func newerWarning(ctx context.Context) string {
+	v, text, err := version(ctx)
+	if err != nil || cmp(v, [3]int{LatestVerified[0], LatestVerified[1], 1 << 30}) <= 0 {
+		return ""
+	}
+	return fmt.Sprintf("opencode %s is newer than the %d.%d line hive was verified on — if the drone sends no letters or hive says it to a half-typed prompt, its events or input box changed", text, LatestVerified[0], LatestVerified[1])
 }
 
 // NewSessionID is ses_ and 32 lowercase hex digits. opencode refuses a session id that does not
