@@ -13,7 +13,8 @@ import (
 //	[-m <model>] [resume <thread id>]
 //
 // YOLO mode is the counterpart of claude's --dangerously-skip-permissions. CODEX_HOME is set for a
-// named account only; the default account is codex's own ~/.codex.
+// named account only; the default account is codex's own ~/.codex. HIVE_CODEX_DENY, when set at
+// spawn (environment or hive.conf), is passed on for the deny hook.
 func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
 	if claudeModel(s.Model) {
 		return engine.Launch{}, fmt.Errorf("model '%s' rejected: a Claude model — codex takes a codex model slug (--model or HIVE_CODEX_MODEL; unset = the account's config.toml)", s.Model)
@@ -41,6 +42,11 @@ func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
 	}
 	if s.TmpDir != "" {
 		env["TMPDIR"] = s.TmpDir
+	}
+	// The deny hook runs in the pane, whose environment is the herdr server's: the extra deny
+	// list in force at spawn travels with it, as opencode's is written into its config.
+	if v, ok := s.Setting("HIVE_CODEX_DENY"); ok && v != "" {
+		env["HIVE_CODEX_DENY"] = v
 	}
 	return engine.Launch{Argv: argv, Env: env}, nil
 }

@@ -69,6 +69,7 @@ func TestCodexSpawn(t *testing.T) {
 	cwd := t.TempDir()
 	t.Setenv("HIVE_ACCOUNT", "work") // a Claude Code account: not for codex
 	t.Setenv("HIVE_CODEX_EFFORT", "high")
+	t.Setenv("HIVE_CODEX_DENY", "npm publish*") // the herdr server's environment lacks it
 
 	code, out, errs := run(t, "spawn", "kappa", "--engine", "codex", "--model", "gpt-6.3-astra", "--cwd", cwd)
 	if code != 0 {
@@ -86,7 +87,7 @@ func TestCodexSpawn(t *testing.T) {
 		t.Errorf("meta: %s", meta.JQ())
 	}
 	env := envOf(callsOf(t, "tab", "create")[0])
-	for k, v := range map[string]string{"HIVE_DRONE": "kappa", "HIVE_DIR": d, "HIVE_FRONT": "default", "TMPDIR": meta.Get("tmp")} {
+	for k, v := range map[string]string{"HIVE_DRONE": "kappa", "HIVE_DIR": d, "HIVE_FRONT": "default", "TMPDIR": meta.Get("tmp"), "HIVE_CODEX_DENY": "npm publish*"} {
 		if env[k] != v {
 			t.Errorf("env %s=%q, want %q", k, env[k], v)
 		}
@@ -223,8 +224,13 @@ func TestCodexHooks(t *testing.T) {
 	if code != 2 || out != "" || !strings.Contains(errs, "'git push*' is denied to drones") {
 		t.Errorf("git push: exit %d, stdout %q, stderr %q", code, out, errs)
 	}
-	t.Setenv("HIVE_CODEX_DENY", "npm publish*")
+	// The extra deny list of hive.conf applies, and the environment's wins over it.
+	os.WriteFile(filepath.Join(d, "hive.conf"), []byte("HIVE_CODEX_DENY=npm publish*\n"), 0o644)
 	if code, _, _ := runIn(t, pre("npm publish --tag x"), "hook", "drone-deny", "--engine", "codex"); code != 2 {
+		t.Errorf("HIVE_CODEX_DENY in hive.conf: exit %d", code)
+	}
+	t.Setenv("HIVE_CODEX_DENY", "cargo publish*")
+	if code, _, _ := runIn(t, pre("cargo publish"), "hook", "drone-deny", "--engine", "codex"); code != 2 {
 		t.Errorf("HIVE_CODEX_DENY: exit %d", code)
 	}
 	if code, out, errs := runIn(t, pre("git status"), "hook", "drone-deny", "--engine", "codex"); code != 0 || out != "" || errs != "" {
