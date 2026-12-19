@@ -23,7 +23,7 @@ integration, appends a section to `~/.claude/CLAUDE.md`, verifies syntax.
 **Requirements:** `herdr` **≥ 0.8** (tested on 0.8.2 and 0.9.1 — 0.7.5 removed `agent send` and the
 top-level `wait` that the old version rode on; for herdr 0.7.x use commit `604848c`), `claude`
 (Claude Code CLI), `python3`, `flock`. The herdr server must be running — check `herdr status`.
-`tmux` is optional: only reading an account's limits needs it (`hive usage`, `hive accounts` and the
+`tmux` is optional: only reading an account's limits needs it (`hive accounts --refresh` and the
 automatic account selection — "Several Claude Code accounts" below).
 
 **After updating herdr, restart its server.** The update replaces only the client; the old server
@@ -103,7 +103,7 @@ If no notification arrived — see "Diagnostics" below.
 | `~/.herdr-hive/.context-guard` | the context guard's state: which session was warned in this epoch |
 | `~/.herdr-hive/.watch-coord`, `.watch-coord.pid`, `.watch-coord.last`, `.watch-coord.for`, `.watch-coord.told` | the mail watcher's heartbeat, owner, the moment the last one stopped, the Claude Code process it listens for, and the letters already announced |
 | `~/.herdr-hive/accounts.conf` | optional, written by you: the accounts drones may take, their order and thresholds |
-| `~/.herdr-hive/usage-cache.json` | the last `/usage` measurement of each listed account |
+| `~/.herdr-hive/usage-cache.json` | the last measurement of each listed account; `model_weeks` holds the per-model weekly limits, a field older hives ignore |
 | `~/.herdr-hive/usage-cwd/` | the empty directory `/usage` is measured in — the only one a measurement pre-trusts |
 | herdr config (`$HERDR_CONFIG_PATH`, default `~/.config/herdr/config.toml`) | read, never written: `install.sh` warns when herdr toasts or sounds would announce every drone turn |
 
@@ -431,7 +431,7 @@ instructions, hooks, skills and plugins and sees the same session transcripts:
 mkdir -m 700 ~/.claude-alt
 for f in CLAUDE.md settings.json skills plugins projects; do ln -s ~/.claude/$f ~/.claude-alt/$f; done
 CLAUDE_CONFIG_DIR=~/.claude-alt claude      # once, interactively: onboarding + /login
-hive usage --account alt                    # the account answers: its weekly limit
+hive accounts --refresh alt                 # the account answers: its weekly limit (no accounts.conf needed)
 ```
 
 **2. Use it by hand** — no config needed: `hive spawn <name> --account alt`, or `HIVE_ACCOUNT=alt`
@@ -443,8 +443,18 @@ weekly limit it may be used up to:
 ```bash
 cp ~/.claude/skills/hivemind/accounts.conf.example ~/.herdr-hive/accounts.conf   # then edit
 hive accounts --refresh         # measure every listed account and show the table
+hive accounts --refresh alt     # measure only that account now, then show the table
 hive accounts --pick            # the account a spawn would take right now, and why
 ```
+
+The table has a column for each per-model weekly limit the `/usage` panel prints (today
+`Current week (Fable)`), named as the panel names it, and only while some account has one; for a
+codex account, the per-model limits its app-server reports. Those columns are information only: the
+pick, the thresholds and `STATUS` go by the all-models week. (`hive usage` is gone from the Go hive:
+the table shows the same numbers, and `hive accounts --refresh <account>` measures one account on
+demand, also one that `accounts.conf` does not list or lists `disabled`, and without the file; such
+an account gets a line of its own under the table and is never picked. The bash hive keeps
+`hive usage`.)
 
 ```
 max_age = 10                                        # minutes a /usage measurement stays good for a spawn
@@ -479,7 +489,7 @@ drone lands on" in `skill/SKILL.md`.
 | `dead` drones pile up in `status` | directories outlive the sessions | `hive prune --dry-run`, then `hive prune` |
 | `hive revive` loses history | herdr integration missing | `herdr integration status` → must say `claude: current` |
 | drones bypass the mailbox | old spawn without the system prompt | kill and spawn anew |
-| `hive accounts` shows `no data — measurement failed: …` | tmux missing, Claude Code slower than `HIVE_USAGE_TIMEOUT`, or a `/usage` panel the parser does not know | the status names the cause; an unknown panel is kept in `~/.herdr-hive/usage-panel-<account>.txt` |
+| `hive accounts` shows `no data — measurement failed: …` | tmux missing, Claude Code slower than `HIVE_USAGE_TIMEOUT`, or a `/usage` panel the parser does not know | the status names the cause; an unknown panel is kept in `~/.herdr-hive/usage-panel-<account>.txt`, and the status gives that path. `hive accounts --refresh <account>` tries that account again |
 | spawn refuses: `no account is selectable` | every listed account is full, over a `hard` threshold or `disabled` | wait for the reset the message names (`hive accounts`) |
 | spawn refuses: `account NAME has no room` | the account named with `--account` or `HIVE_ACCOUNT` is full, over its threshold or `disabled`; a drone started there would take its brief and sit on the usage-limit screen | wait for its reset, pick another account, or pass `--force` |
 
@@ -490,7 +500,7 @@ drone lands on" in `skill/SKILL.md`.
   (`HIVE_ACCOUNT=alt` for every new drone); `~/.herdr-hive/accounts.conf` lets `hive` pick the account
   with room. Setup: "Several Claude Code accounts" above.
 - Limit measurement: `HIVE_USAGE_TIMEOUT=<seconds>` bounds each step of a `/usage` measurement,
-  for `hive usage` and `hive accounts` alike (default 45).
+  for `hive accounts --refresh` and the measurement before a spawn alike (default 45).
 - Swarm directory: `HIVE_DIR=/other/path` (consistently for all invocations).
 - Mail watcher: `HIVE_WATCH_ALL=1` makes quiet letters loud again; `HIVE_WATCH_COALESCE` (3 s of quiet)
   and `HIVE_WATCH_COALESCE_MAX` (15 s) bound how long a burst is gathered into one line.

@@ -196,7 +196,7 @@ func (r *run) requirements() error {
 		r.warn("tested on herdr 0.8.x and 0.9.x — on another version check the 'herdr technicalities' section in SKILL.md")
 	}
 	if _, err := exec.LookPath("tmux"); err != nil {
-		r.warn("tmux missing — optional, needed only to read account limits ('hive usage', 'hive accounts')")
+		r.warn("tmux missing — optional, needed only to read account limits ('hive accounts --refresh' and the account pick)")
 	}
 	// A newer client refuses an older running server (protocol_mismatch) until it restarts.
 	status, _ := exec.CommandContext(r.ctx, herdr, "status", "server").Output()

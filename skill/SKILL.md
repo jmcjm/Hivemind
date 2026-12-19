@@ -330,12 +330,13 @@ CLAUDE_CONFIG_DIR=~/.claude-alt claude      # once, interactively: onboarding + 
 ```
 
 - `hive spawn <name> --account alt` — a drone on that account. `HIVE_ACCOUNT=alt` makes it the default
-  for new drones and for `hive usage`; `--account ""` (or `default`) is the `~/.claude` account.
+  for new drones; `--account ""` (or `default`) is the `~/.claude` account.
 - The account is recorded in `meta.json`: `hive revive` resumes the drone where it ran, whatever
   `HIVE_ACCOUNT` says. `hive revive <name> --account other` moves a drone, history included, off an
   account that hit its limit — possible only because `projects/` is shared. When the target account
   cannot see the transcript, revive refuses before closing anything.
-- `hive usage --account alt` measures that account's limits; `hive status` shows each drone's account.
+- `hive accounts --refresh alt` measures that account's limits, listed in `accounts.conf` or not
+  (next section; the bash hive: `hive usage --account alt`); `hive status` shows each drone's account.
 - `hive adopt <name> <pane> --account alt` for an agent started on that account by hand. Adopt cannot
   tell the account on its own — without the flag the agent is recorded on the default one.
 
@@ -392,6 +393,14 @@ spare    claude  3     week 90%       s@example.com    -     -             disab
 The `SESSION` and `SESSION RESET` columns appear only while some account's last measurement still has a
 session limit; an account without one shows `-` there.
 
+A `WEEK (<model>)` column appears for each per-model weekly limit the panel prints (today
+`Current week (Fable)`), named as the panel names it, and only while some enabled account has one;
+for a codex account it is a per-model limit its app-server reports. It shows the percentage, and the
+reset only when that is not the all-models week's. **These columns are information only**: the pick,
+the thresholds and STATUS go by the all-models week, so a model at 100% does not make an account
+`UNAVAILABLE`. They live in `usage-cache.json` as `model_weeks`, a field the bash hive and older Go
+hives ignore.
+
 EMAIL is the login each account's own `.claude.json` records — it tells two config dirs apart.
 ENGINE is the agent an account runs; hive drives only Claude Code, so every row says `claude`.
 
@@ -417,12 +426,18 @@ ENGINE is the agent an account runs; hive drives only Claude Code, so every row 
   `hive spawn <name> --resume` by hand stays put.
 - `hive accounts` only reads the cache (`~/.herdr-hive/usage-cache.json`); the header gives its age.
   `--refresh` measures every enabled account in parallel — one throwaway tmux session each, a few
-  seconds in total. `--pick` prints what a spawn would take right now and why, measuring first if it
+  seconds in total; `--refresh <account>...` measures only those, also an account `accounts.conf`
+  does not list or lists `disabled` (and without the file): such an account gets a line of its own
+  under the table and is never picked. When a measurement fails, the
+  refresh says why on stderr and STATUS keeps the reason, with the path of the saved panel when the
+  parser did not understand it. (`hive usage` is gone from the Go hive: the table shows the same
+  numbers. The bash hive keeps it.)
+  `--pick` prints what a spawn would take right now and why, measuring first if it
   has to.
 - **A spawn never picks on old numbers.** A measurement older than `max_age` minutes is re-measured
   before the pick, under a lock, so a burst of spawns measures once. It cannot hang, but the bound is
   not seconds: each step (Claude Code starting, the panel loading) is limited by `HIVE_USAGE_TIMEOUT`
-  (default 45 s, whole seconds; `hive usage` obeys it too), so one hanging account costs a spawn
+  (default 45 s, whole seconds; `--refresh` obeys it too), so one hanging account costs a spawn
   up to ~95 s once per `max_age`, and a second spawn waits for the first one's measurement (up to
   twice the timeout plus 60 s — 150 s by default) instead of measuring again.
 - **A broken `accounts.conf` refuses spawn and revive** without `--account` — loudly, with the line
@@ -440,8 +455,9 @@ Traps:
   now, not as it was measured. Inside a window usage only grows, so an old `UNAVAILABLE` stays
   `UNAVAILABLE` until its reset, while an old `available` is not trusted (re-measured, or blind).
 - **The parser reads the `Current week (all models)` section of the `/usage` panel, and
-  `Current session` when the panel still has one.** Per-model sections are ignored, including a
-  per-model breakdown that is `rate limited until …`. No session section means no session limit. A
+  `Current session` when the panel still has one.** Per-model sections (`Current week (<model>)`)
+  only feed the information columns; one without a percentage (a per-model breakdown that is
+  `rate limited until …`) is left out, and never fails the measurement. No session section means no session limit. A
   panel without the weekly section, or a section without its percentage, is refused, not guessed, and saved to `~/.herdr-hive/usage-panel-<account>.txt` — that
   is what a Claude Code update that renames them looks like, and the saved panel is the fixture for
   teaching the parser. Tests with captured panels live in the repository:
@@ -454,8 +470,7 @@ Traps:
   project hooks, MCP servers or `CLAUDE.md` load there. hive pre-trusts that directory, and no
   other, in the measured account's `.claude.json`, so no trust dialog stands between it and the
   panel. Never `$HOME`: Claude Code looks for trust in the parent directories too, so a trusted
-  home would cover every directory under it that is not inside a git repository. `hive usage
-  --cwd DIR` measures elsewhere, and then only in a directory the account trusts already.
+  home would cover every directory under it that is not inside a git repository.
 - **A burst lands on one account.** The pick is by priority, not by load: five spawns in a minute all
   take the same account, and its numbers move only at the next measurement.
 - **Measurement sessions are `hive-usage-<pid>-<account>` in tmux.** A hive that exits, or is killed by
@@ -541,8 +556,8 @@ that the command ran. Check the effect, not the report.
 
 **What does not carry over:**
 - **No accounts.** `--account` and `HIVE_ACCOUNT` are ignored with a note. The ACCOUNT column of
-  `hive status` and the spawn line show `opencode`. `hive accounts` and `hive usage` are for Claude
-  Code only.
+  `hive status` and the spawn line show `opencode`. `hive accounts` is for Claude
+  Code and codex accounts only.
 - `hive adopt` refuses an opencode agent. `hive unblock` has nothing to answer and exits 1. The
   sweep's background-shell scan reports `n/a` for these drones.
 - **No context guard yet.** Auto-compaction is off, as for Claude Code drones, but no soft limit

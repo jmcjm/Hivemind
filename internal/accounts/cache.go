@@ -71,12 +71,24 @@ type Entry struct {
 	WeekPct      *Num
 	WeekReset    *Num
 	WeekText     *string
+	// Models are the weekly limits of single models (the panel's "Current week (Fable)"), in the
+	// panel's order. Information only: the ranking, the thresholds and the status never read
+	// them. Stored as "model_weeks", a field the bash hive and older Go hives ignore.
+	Models []ModelWeek
 
 	Error    *string // the last measurement failed, and why
 	ErrorAt  Num
 	Unusable bool // the account cannot run Claude Code at all
 
 	fresh bool // straight from the parser: written in the parser's field order
+}
+
+// ModelWeek is the weekly limit of one model, under the name the panel (or the engine) gives it.
+type ModelWeek struct {
+	Name  string
+	Pct   Num
+	Reset *Num
+	Text  *string
 }
 
 // Cache is usage-cache.json: the entries in file order.
@@ -149,6 +161,7 @@ func clean(v *value) Entry {
 		e.SessionPct = num("session_pct")
 		e.SessionReset, e.SessionText = num("session_reset"), text("session_reset_text")
 		e.WeekReset, e.WeekText = num("week_reset"), text("week_reset_text")
+		e.Models = modelWeeks(v)
 	}
 	if msg := text("error"); msg != nil {
 		e.Error = msg
@@ -160,6 +173,37 @@ func clean(v *value) Entry {
 		}
 	}
 	return e
+}
+
+// modelWeeks reads the "model_weeks" of an entry: a list of {name, pct, reset, reset_text}. An
+// item without a name or a numeric pct is dropped, a missing or malformed list is none.
+func modelWeeks(v *value) []ModelWeek {
+	list, ok := v.get("model_weeks")
+	if !ok || list.kind != kArray {
+		return nil
+	}
+	var out []ModelWeek
+	for _, it := range list.arr {
+		if it.kind != kObject {
+			continue
+		}
+		name, ok1 := it.get("name")
+		pct, ok2 := it.get("pct")
+		if !ok1 || !ok2 || name.kind != kString || name.str == "" || pct.kind != kNumber {
+			continue
+		}
+		m := ModelWeek{Name: name.str, Pct: pct.num}
+		if r, ok := it.get("reset"); ok && r.kind == kNumber {
+			n := r.num
+			m.Reset = &n
+		}
+		if t, ok := it.get("reset_text"); ok && t.kind == kString {
+			s := t.str
+			m.Text = &s
+		}
+		out = append(out, m)
+	}
+	return out
 }
 
 // Save writes the cache to path atomically, in the layout of Python's json.dump(indent=1,
@@ -264,6 +308,10 @@ func (e Entry) write(w *writer) {
 		if e.fresh {
 			w.field("measured_at", numLit(&at))
 		}
+		if len(e.Models) > 0 {
+			w.tok(jsontext.String("model_weeks"))
+			writeModels(w, e.Models, false)
+		}
 	}
 	if e.Error != nil {
 		at := e.ErrorAt
@@ -274,6 +322,27 @@ func (e Entry) write(w *writer) {
 		}
 	}
 	w.tok(jsontext.EndObject)
+}
+
+// writeModels writes the model_weeks list; ascii escapes every non-ASCII character.
+func writeModels(w *writer, ms []ModelWeek, ascii bool) {
+	str := func(s *string) string {
+		if s == nil {
+			return "null"
+		}
+		return jsonString(*s, ascii)
+	}
+	w.tok(jsontext.BeginArray)
+	for _, m := range ms {
+		pct := m.Pct
+		w.tok(jsontext.BeginObject)
+		w.field("name", str(&m.Name))
+		w.field("pct", numLit(&pct))
+		w.field("reset", numLit(m.Reset))
+		w.field("reset_text", str(m.Text))
+		w.tok(jsontext.EndObject)
+	}
+	w.tok(jsontext.EndArray)
 }
 
 // jsonString is a JSON string literal as Python's json module writes it: \" \\ \b \f \n \r \t,

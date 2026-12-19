@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -54,13 +55,42 @@ type rateWindow struct {
 }
 
 type rateLimitsReply struct {
-	OrdinaryUsageAllowed *bool `json:"ordinaryUsageAllowed"`
-	RateLimits           *struct {
-		Primary              *rateWindow `json:"primary"`
-		Secondary            *rateWindow `json:"secondary"`
-		PlanType             string      `json:"planType"`
-		RateLimitReachedType *string     `json:"rateLimitReachedType"`
-	} `json:"rateLimits"`
+	OrdinaryUsageAllowed *bool         `json:"ordinaryUsageAllowed"`
+	RateLimits           *rateSnapshot `json:"rateLimits"`
+	// RateLimitsByLimitId is every metered bucket by its limit id: the account-wide one (the
+	// bucket RateLimits mirrors, "codex") and one per model that has limits of its own.
+	RateLimitsByLimitId map[string]*rateSnapshot `json:"rateLimitsByLimitId"`
+}
+
+type rateSnapshot struct {
+	LimitID              *string     `json:"limitId"`
+	LimitName            *string     `json:"limitName"`
+	NormalModelSlug      *string     `json:"normalModelSlug"`
+	Primary              *rateWindow `json:"primary"`
+	Secondary            *rateWindow `json:"secondary"`
+	PlanType             string      `json:"planType"`
+	RateLimitReachedType *string     `json:"rateLimitReachedType"`
+}
+
+// windows are the windows of a bucket, primary first.
+func (s *rateSnapshot) windows() []engine.LimitWindow {
+	var out []engine.LimitWindow
+	for _, w := range []*rateWindow{s.Primary, s.Secondary} {
+		if w != nil {
+			out = append(out, engine.LimitWindow{UsedPct: w.UsedPercent, Minutes: w.WindowDurationMins, ResetsAt: w.ResetsAt})
+		}
+	}
+	return out
+}
+
+// name is what the bucket is called: its limitName, else its model, else its limit id.
+func (s *rateSnapshot) name(id string) string {
+	for _, p := range []*string{s.LimitName, s.NormalModelSlug} {
+		if p != nil && strings.TrimSpace(*p) != "" {
+			return strings.TrimSpace(*p)
+		}
+	}
+	return id
 }
 
 type accountReply struct {
@@ -158,10 +188,24 @@ func limitsFrom(acc, rl rpcReply) (engine.Limits, error) {
 		}
 		return engine.Limits{}, fmt.Errorf("codex app-server: account/rateLimits/read not understood: %s", why)
 	}
-	l := engine.Limits{Plan: r.RateLimits.PlanType}
-	for _, w := range []*rateWindow{r.RateLimits.Primary, r.RateLimits.Secondary} {
-		if w != nil {
-			l.Windows = append(l.Windows, engine.LimitWindow{UsedPct: w.UsedPercent, Minutes: w.WindowDurationMins, ResetsAt: w.ResetsAt})
+	l := engine.Limits{Plan: r.RateLimits.PlanType, Windows: r.RateLimits.windows()}
+	// The other buckets are the models with limits of their own, sorted by limit id: the map has
+	// no order of its own.
+	main := "codex"
+	if r.RateLimits.LimitID != nil && *r.RateLimits.LimitID != "" {
+		main = *r.RateLimits.LimitID
+	}
+	ids := make([]string, 0, len(r.RateLimitsByLimitId))
+	for id, b := range r.RateLimitsByLimitId {
+		if id != main && b != nil {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	for _, id := range ids {
+		b := r.RateLimitsByLimitId[id]
+		if w := b.windows(); len(w) > 0 {
+			l.Models = append(l.Models, engine.ModelLimit{Name: b.name(id), Windows: w})
 		}
 	}
 	l.Reached = r.RateLimits.RateLimitReachedType != nil && *r.RateLimits.RateLimitReachedType != "" ||

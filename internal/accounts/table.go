@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -76,6 +77,19 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 			withSession = true
 		}
 	}
+	// A column for each per-model weekly limit some enabled account has, by the name the panel
+	// gives it, in the order they first appear. Information only: STATUS and the pick stay on the
+	// all-models week.
+	var models []string
+	for _, a := range c.Accounts {
+		if e := cache.Get(a.Name); !a.Disabled && e.Measured {
+			for _, m := range e.Models {
+				if !slices.Contains(models, m.Name) {
+					models = append(models, m.Name)
+				}
+			}
+		}
+	}
 	var rows [][]cell
 	var measured []float64
 	for _, a := range c.Accounts {
@@ -132,7 +146,11 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 		if withSession {
 			row = append(row, pct("session"), reset("session", true))
 		}
-		row = append(row, pct("week"), reset("week", false), cell{color, text})
+		row = append(row, pct("week"), reset("week", false))
+		for _, name := range models {
+			row = append(row, modelCell(a, e, name, now))
+		}
+		row = append(row, cell{color, text})
 		rows = append(rows, row)
 	}
 	if len(measured) == 0 {
@@ -150,7 +168,11 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 	if withSession {
 		head = append(head, "SESSION", "SESSION RESET")
 	}
-	head = append(head, "WEEK", "WEEK RESET", "STATUS")
+	head = append(head, "WEEK", "WEEK RESET")
+	for _, name := range models {
+		head = append(head, "WEEK ("+name+")")
+	}
+	head = append(head, "STATUS")
 	widths := make([]int, len(head))
 	for i, h := range head {
 		widths[i] = pyLen(h)
@@ -182,6 +204,67 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 	if withCodex && len(codexRanked) == 0 {
 		fmt.Fprintln(w, "no codex account is selectable: a codex spawn without --account is refused until a limit resets")
 	}
+}
+
+// modelCell is the per-model weekly limit of an account: its percentage, with its reset when that
+// is not the reset of the all-models week. A limit whose reset has passed is 0%, as the week is.
+func modelCell(a Account, e Entry, name string, now int64) cell {
+	if a.Disabled || !e.Measured {
+		return cell{"", "-"}
+	}
+	for _, m := range e.Models {
+		if m.Name != name {
+			continue
+		}
+		if m.Reset != nil && m.Reset.Truthy() && m.Reset.Float64() <= float64(now) {
+			return cell{"", "0%"}
+		}
+		s := m.Pct.String() + "%"
+		if m.Reset != nil && m.Reset.Truthy() && (e.WeekReset == nil || e.WeekReset.Float64() != m.Reset.Float64()) {
+			s += ", resets " + clockAt(m.Reset.Float64())
+		}
+		return cell{"", s}
+	}
+	return cell{"", "-"}
+}
+
+// Describe is one account's last measurement on a line, for an account the table does not show
+// (not in accounts.conf, or disabled there): its limits as the table would show them, per-model
+// weeks included, or why it could not be measured.
+func Describe(e Entry, now int64) string {
+	if !e.Measured {
+		switch {
+		case e.Error != nil && e.Unusable:
+			return "UNAVAILABLE: " + *e.Error
+		case e.Error != nil:
+			return "no data — measurement failed: " + *e.Error
+		}
+		return "never measured"
+	}
+	v := viewOf(e, now)
+	part := func(label string, w window) string {
+		s := label + " " + w.pct.String() + "%"
+		switch {
+		case w.reset != nil && w.reset.Truthy():
+			s += ", resets " + clockAt(w.reset.Float64())
+		case w.text != nil && *w.text != "":
+			s += ", resets " + *w.text
+		}
+		return s
+	}
+	var parts []string
+	if v.session.pct != nil {
+		parts = append(parts, part("session", v.session))
+	}
+	parts = append(parts, part("week", v.week))
+	for _, m := range e.Models {
+		parts = append(parts, "WEEK ("+m.Name+") "+modelCell(Account{}, e, m.Name, now).text)
+	}
+	s := strings.Join(parts, "; ")
+	if e.Error != nil && *e.Error != "" {
+		s += " — last measurement FAILED: " + *e.Error
+	}
+	return s
 }
 
 func minOf(xs []float64) float64 {

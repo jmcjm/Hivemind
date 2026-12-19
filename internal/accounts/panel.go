@@ -25,6 +25,10 @@ var sections = []struct {
 	{"week", []string{"Current week (all models)", "Current week"}, false},
 }
 
+// modelRE is the label of a per-model weekly section, "Current week (Fable)": any name in the
+// parentheses but "all models", which is the account-wide week.
+var modelRE = regexp.MustCompile(`^Current week \((.+)\)$`)
+
 // pctRE is "N% used" without the guard against a preceding digit, dot or comma, which pctAt
 // checks: "35.5% used" is 35, never 5.
 var pctRE = regexp.MustCompile(`^([0-9]{1,3})(?:[.,][0-9]+)?%[` + pySpaceClass + `]*used`)
@@ -167,7 +171,10 @@ type Panel struct {
 	WeekPct      int
 	WeekReset    *int64
 	WeekText     *string
-	MeasuredAt   int64
+	// Models are the per-model weekly sections, in the panel's order. A section without a
+	// percentage (a per-model breakdown that is rate limited itself) is left out.
+	Models     []ModelWeek
+	MeasuredAt int64
 }
 
 // ParsePanel reads a captured /usage panel, measured at the epoch at. why is set, and the panel
@@ -198,31 +205,10 @@ func ParsePanel(text string, at int64) (*Panel, string) {
 			}
 			continue
 		}
-		var body []string
-		for _, l := range lines[idx+1:] {
-			if l != "" {
-				body = append(body, l)
-				if len(body) == 2 {
-					break
-				}
-			}
-		}
-		pct, ok := 0, false
-		if len(body) > 0 {
-			pct, ok = percent(body[0])
-		}
+		pct, reset, text, ok := readSection(lines, idx, at)
 		if !ok {
 			missing = append(missing, `no percentage under "`+lines[idx]+`"`)
 			continue
-		}
-		var reset *int64
-		var text *string
-		if len(body) > 1 && strings.HasPrefix(strings.ToLower(body[1]), "resets") {
-			if e, ok := resetEpoch(body[1], at); ok {
-				reset = &e
-			}
-			t := pyStrip(string([]rune(body[1])[len("Resets"):]))
-			text = &t
 		}
 		if sec.key == "session" {
 			p.SessionPct, p.SessionReset, p.SessionText = &pct, reset, text
@@ -233,7 +219,54 @@ func ParsePanel(text string, at int64) (*Panel, string) {
 	if len(missing) > 0 {
 		return nil, "the /usage panel was not understood: " + strings.Join(missing, ", ")
 	}
+	seen := map[string]bool{}
+	for i, l := range lines {
+		m := modelRE.FindStringSubmatch(l)
+		if m == nil || strings.EqualFold(m[1], "all models") || seen[m[1]] {
+			continue
+		}
+		pct, reset, text, ok := readSection(lines, i, at)
+		if !ok {
+			continue
+		}
+		seen[m[1]] = true
+		mw := ModelWeek{Name: m[1], Pct: Int(int64(pct)), Text: text}
+		if reset != nil {
+			n := Int(*reset)
+			mw.Reset = &n
+		}
+		p.Models = append(p.Models, mw)
+	}
 	return p, ""
+}
+
+// readSection reads the limit section whose label is lines[idx]: the percentage on the first
+// non-empty line under it, and the reset on the second when that line starts with "Resets". ok
+// is false when there is no percentage.
+func readSection(lines []string, idx int, at int64) (pct int, reset *int64, text *string, ok bool) {
+	var body []string
+	for _, l := range lines[idx+1:] {
+		if l != "" {
+			body = append(body, l)
+			if len(body) == 2 {
+				break
+			}
+		}
+	}
+	if len(body) > 0 {
+		pct, ok = percent(body[0])
+	}
+	if !ok {
+		return 0, nil, nil, false
+	}
+	if len(body) > 1 && strings.HasPrefix(strings.ToLower(body[1]), "resets") {
+		if e, ok := resetEpoch(body[1], at); ok {
+			reset = &e
+		}
+		t := pyStrip(string([]rune(body[1])[len("Resets"):]))
+		text = &t
+	}
+	return pct, reset, text, true
 }
 
 // Entry is the cache entry of a fresh measurement.
@@ -254,7 +287,7 @@ func (p *Panel) Entry() Entry {
 	}
 	return Entry{Measured: true, MeasuredAt: Int(p.MeasuredAt), fresh: true,
 		SessionPct: ip(p.SessionPct), SessionReset: ep(p.SessionReset), SessionText: p.SessionText,
-		WeekPct: ip(&p.WeekPct), WeekReset: ep(p.WeekReset), WeekText: p.WeekText}
+		WeekPct: ip(&p.WeekPct), WeekReset: ep(p.WeekReset), WeekText: p.WeekText, Models: p.Models}
 }
 
 // JSON is the panel as `hive _usage-parse` prints it: Python's json.dumps(indent=1), field order
@@ -278,6 +311,10 @@ func (p *Panel) JSON() []byte {
 	w.field("week_reset", numLit(e.WeekReset))
 	w.field("week_reset_text", str(e.WeekText))
 	w.field("measured_at", strconv.FormatInt(p.MeasuredAt, 10))
+	if len(p.Models) > 0 { // after the fields the bash parser prints, and only when there are any
+		w.tok(jsontext.String("model_weeks"))
+		writeModels(w, p.Models, true)
+	}
 	w.tok(jsontext.EndObject)
 	return b.Bytes()
 }

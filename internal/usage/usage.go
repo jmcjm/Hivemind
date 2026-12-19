@@ -152,7 +152,7 @@ func Capture(sessions *Sessions, t Target, timeout int, cwd string, o Options) R
 		out := capture(target)
 		switch {
 		case strings.Contains(out, "Yes, I trust this folder"):
-			return failf(1, "hive: usage: %s is not a trusted folder for account '%s' — leave --cwd out to measure in hive's own directory", cwd, t.Label)
+			return failf(1, "hive: usage: %s is not a trusted folder for account '%s'", cwd, t.Label)
 		case strings.Contains(out, "Select login method"):
 			// A credentials file with a dead token: Claude Code opens on the login selector, whose
 			// cursor is the same ❯ as the prompt. Typing /usage into it would start a login.
@@ -225,7 +225,7 @@ var sweepRE = regexp.MustCompile(`^hive-usage-([0-9]+)(-[a-z0-9_-]+)?$`)
 // Sweep kills the measurement sessions of hive processes that no longer exist. A hive killed by
 // SIGKILL runs no clean-up, and its throwaway Claude Code sessions would sit in tmux for good. The
 // pid in the session name says whose it is; the session of a live process is a measurement in
-// progress. A name without an account is what `hive usage` named its session before accounts
+// progress. A name without an account is how hive named its session before accounts
 // existed.
 func Sweep() {
 	out, err := exec.Command("tmux", "list-sessions", "-F", "#{session_name}").Output()
@@ -242,29 +242,6 @@ func Sweep() {
 		}
 		kill(ses)
 	}
-}
-
-var barRE = regexp.MustCompile(`[█▌▏▎▍▋▊▉ ]{3,}`)
-var keepRE = regexp.MustCompile(`Current session|Current week|% used|Resets|promo`)
-
-// Compact is the panel as `hive usage` prints it: the section labels, their percentages and reset
-// times, bars squeezed out, adjacent repeats dropped.
-func Compact(panel string) string {
-	var b strings.Builder
-	prev, first := "", true
-	for _, l := range strings.Split(strings.TrimSuffix(panel, "\n"), "\n") {
-		l = barRE.ReplaceAllString(l, " ")
-		if !keepRE.MatchString(l) {
-			continue
-		}
-		l = strings.TrimLeft(l, " ")
-		if !first && l == prev {
-			continue
-		}
-		b.WriteString(l + "\n")
-		prev, first = l, false
-	}
-	return b.String()
 }
 
 // shellQuote quotes s for the sh -c that tmux runs the session command in.

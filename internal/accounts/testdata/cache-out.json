@@ -7,7 +7,15 @@
    "session_reset_text": "4:10pm (Europe/Berlin)",
    "week_pct": 10,
    "week_reset": 1760500000,
-   "week_reset_text": "Oct 15, 9am (Europe/Berlin)"
+   "week_reset_text": "Oct 15, 9am (Europe/Berlin)",
+   "model_weeks": [
+    {
+     "name": "Fable",
+     "pct": 3,
+     "reset": 1760500000,
+     "reset_text": null
+    }
+   ]
   },
   "beta": {
    "measured_at": 1760000000.5,
@@ -53,7 +61,15 @@
    "week_pct": 10,
    "week_reset": 1760511600,
    "week_reset_text": "Oct 15, 9am (Europe/Berlin)",
-   "measured_at": 1760000000
+   "measured_at": 1760000000,
+   "model_weeks": [
+    {
+     "name": "Fable",
+     "pct": 0,
+     "reset": 1760511600,
+     "reset_text": "Oct 15, 9am (Europe/Berlin)"
+    }
+   ]
   }
  }
 }

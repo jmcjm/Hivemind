@@ -151,26 +151,19 @@ func LimitsEntry(l engine.Limits, now int64) Entry {
 		week = &engine.LimitWindow{}
 	}
 	en.WeekPct, en.WeekReset = pct(week), reset(week)
-	return en
-}
-
-// CodexUsage is `hive usage` for a codex account: its limits in the compact form of a /usage
-// panel. code is 0 measured, 1 failed, 3 the account cannot run codex; why says why.
-func (e *Engine) CodexUsage(a Account, timeout int) (text string, code int, why string) {
-	o := e.measureCodex(a, timeout)
-	if o.fresh == nil {
-		return "", o.code, o.why
-	}
-	en := *o.fresh
-	line := func(label string, p, r *Num) string {
-		s := label + ": " + p.String() + "% used"
-		if r != nil && r.Truthy() {
-			s += ", resets " + clockAt(r.Float64())
+	// A model's own weekly window (the fullest of a week or longer) is information for the table.
+	// A model with shorter windows only has no weekly limit to show.
+	for _, m := range l.Models {
+		var mw *engine.LimitWindow
+		for i := range m.Windows {
+			w := &m.Windows[i]
+			if (w.Minutes >= weekMinutes || w.Minutes <= 0) && (mw == nil || w.UsedPct > mw.UsedPct) {
+				mw = w
+			}
 		}
-		return s + "\n"
+		if mw != nil && m.Name != "" {
+			en.Models = append(en.Models, ModelWeek{Name: m.Name, Pct: *pct(mw), Reset: reset(mw)})
+		}
 	}
-	if en.SessionPct != nil {
-		text += line("Current session", en.SessionPct, en.SessionReset)
-	}
-	return text + line("Current week", en.WeekPct, en.WeekReset), 0, ""
+	return en
 }

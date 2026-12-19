@@ -9,7 +9,9 @@ import (
 // TestCacheBytesMatchPython: a cache written by bash, hand-edited with wrong types, repeated keys,
 // floats and escapes, read and written back with two fresh measurements added, comes out byte for
 // byte as the Python engine of the bash hive wrote it (testdata/cache-out.json was produced by that
-// engine from testdata/cache-in.json and the same two panels).
+// engine from testdata/cache-in.json and the same two panels), plus the "model_weeks" lists that
+// engine does not know: the per-model weeks of a fresh panel, and a hand-written list read back
+// without its malformed items.
 func TestCacheBytesMatchPython(t *testing.T) {
 	dir := t.TempDir()
 	in, err := os.ReadFile("testdata/cache-in.json")
