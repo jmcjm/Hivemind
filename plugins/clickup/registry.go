@@ -131,6 +131,61 @@ func (r *Registry) write(rows []Row, began time.Time) error {
 	return err
 }
 
+// noteWrite brings a task's row up to date with a write hive just made, so that 'ct find' does not
+// show the old value until the cache is next refreshed. The cache keeps its time: the next catch-up
+// still asks ClickUp for everything changed since. The rows and the time come from one opening, as
+// in Catchup. A dry run wrote nothing; without a cache, or without the task in it, there is nothing
+// to note, and a failure only leaves the row as it was.
+func (c *Client) noteWrite(id string, change func(*Row)) {
+	if c.DryRun != nil {
+		return
+	}
+	r := c.Registry()
+	f, err := os.Open(r.Path)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return
+	}
+	b, err := io.ReadAll(f)
+	if err != nil {
+		return
+	}
+	rows := rowsOf(string(b))
+	for i := range rows {
+		if rows[i].ID == id {
+			old := rows[i]
+			if change(&rows[i]); rows[i] != old {
+				r.write(rows, fi.ModTime())
+			}
+			return
+		}
+	}
+}
+
+// noteTag puts a tag added to a task, or removed from it, into its row.
+func (c *Client) noteTag(row *Row, tag string, added bool) {
+	kind := c.Cfg.KindOf(tag)
+	field := map[string]*string{"front": &row.Front, "module": &row.Modules, "area": &row.Area}[kind]
+	if field == nil {
+		return
+	}
+	short := c.Cfg.Short(kind, tag)
+	var list []string
+	for _, x := range strings.Split(*field, ",") {
+		if x != "" && x != short {
+			list = append(list, x)
+		}
+	}
+	if added {
+		list = append(list, short)
+	}
+	*field = strings.Join(list, ",")
+}
+
 func rowsOfTasks(c *Config, tasks []*Task) []Row {
 	out := make([]Row, len(tasks))
 	for i, t := range tasks {

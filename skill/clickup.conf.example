@@ -81,7 +81,8 @@ prefix_area = area-
 prefix_type = type-
 
 # Extra names for the brief's lines, e.g. in your own language: 'Modules:', 'Impact:', 'none' and
-# 'Collision checked:' always work.
+# 'Collision checked:' always work, and so do the Polish 'Moduły:', 'Wpływ:', 'brak' and
+# 'Kolizja sprawdzona:'.
 # alias_modules = Modul
 # alias_impact = Wirkung
 # alias_none = keine

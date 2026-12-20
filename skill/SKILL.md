@@ -817,7 +817,7 @@ never becomes a tag. On the command line and in a brief a tag may be named witho
 
 | Command | Does |
 |---|---|
-| `hive ct find <words> [--module M] [--area A] [--front F] [--closed]` | searches the cache (open tasks and those closed in 30 days, refreshed when older than 10 min); filters by tag on the hive side |
+| `hive ct find <words> [--module M] [--area A] [--front F] [--closed]` | searches the cache (open tasks and those closed in 30 days, refreshed when older than 10 min; hive's own writes show at once); filters by tag on the hive side |
 | `hive ct new --area A --module M[,M] --name "…" --desc FILE\|--desc-text T [--type T] [--parent ID] [--status S] [--not-dup ID,…]` | creates in the caller's front; first refuses while tasks in the same area or modules look alike. `--not-dup` = "checked, not these" and lands as a comment. Refuses a task without a description (blank counts as none): it is written in the sections `## Problem`, `## Findings`, `## Next step`, `## Report` (`CU_DESC_TEMPLATE`), so the task reads without its comments |
 | `hive ct show <id>` | status, tags by kind, parent, subtasks, PRs from report comments, description, latest comments — a drone's first command |
 | `hive ct set <id> [--status S] [--comment T\|@F] [--desc FILE\|--desc-text T] [--area A] [--module +M,-M] [--type T\|none] [--parent ID] [--front F]` | `--desc` replaces the description (a blank one is refused); `--front` hands the task to another front, with a comment |
@@ -859,8 +859,8 @@ take in time, all of them while it is down, wait in a queue (`~/.herdr-hive/clic
 `clickup-sync.sh` replays them before the reports; a record is queued only once `hive task` is done
 with it, or as a `hive task` stopped by a signal exits (one killed outright leaves it for the sync to
 take up a minute later), and the marker keeps a replay from doubling the start comment.
-`HIVE_NO_CLICKUP=1` lets a brief without a task through on purpose. The config's `alias_*` keys add
-names for these lines, e.g. in your own language.
+`HIVE_NO_CLICKUP=1` lets a brief without a task through on purpose. The Polish `Moduły:`, `Wpływ:`,
+`brak` and `Kolizja sprawdzona:` work as well; the config's `alias_*` keys add names in other languages.
 
 **Collisions.** The modules checked are those of `Modules:` and `Impact:`. Another task collides when it
 is in an active status (`status_active`), shares a module, is not the task itself, an ancestor or a
