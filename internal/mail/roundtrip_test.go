@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// The fixtures in testdata/bash were written by the bash hive (tests/go-fixtures/gen.sh): letters
+// The fixtures in testdata/bash were written by the bash hive, before it left this repository: letters
 // from its `hive send`, hand-broken letters, and what its inbox and its watcher's classification
 // made of them. Go must read them the same way and write the same bytes for the same letter, so a
 // letter crosses between the two implementations unchanged.

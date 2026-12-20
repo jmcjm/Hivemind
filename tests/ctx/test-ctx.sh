@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# tests/ctx/test-ctx.sh [skill-dir]  (default: $HIVE_SKILL_DIR, else skill/) — what keeps the coordinator's context small:
+# tests/ctx/test-ctx.sh [skill-dir]  (default: $HIVE_SKILL_DIR) — what keeps the coordinator's context small:
 # the watcher's quiet filter and burst coalescing, the sweep's per-state deduplication and its
 # background-shell check, 'Rules:' expansion and the refusal without boundaries, coord-start,
 # the Stop backstop counting only loud mail, the context guard and coord-settings.json.
 # Nothing real runs: herdr and notify-send are the stand-ins in fake-bin/, HOME and HIVE_DIR are
-# throwaway directories. The scripts under test (default: the repo's skill/) are COPIED into a
-# throwaway skill directory, so every script finds its siblings (hive) next to itself.
+# throwaway directories. The files under test (a stage of 'hive install --stage') are COPIED into a
+# throwaway skill directory, so every hook shim finds hive next to itself.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -20,15 +20,10 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# hive, the hooks run here and the settings file asserted on are required. coord-scope.sh,
-# ctx_size.py and drone-context-guard.sh are the bash hooks' helpers (drone-ping.sh runs the guard
-# itself): copied when the stage has them, which a compiled hive's stage does not.
+# hive, the hooks run here and the settings file asserted on are required.
 SK="$T/skill"; mkdir -p "$SK"
 for f in hive coord-mail-check.sh coord-context-guard.sh coord-settings.json drone-ping.sh; do
   cp -p "$SRC/$f" "$SK/$f" || { echo "missing: $SRC/$f" >&2; exit 2; }
-done
-for f in coord-scope.sh ctx_size.py drone-context-guard.sh; do
-  [ -e "$SRC/$f" ] && cp -p "$SRC/$f" "$SK/"
 done
 HIVE="$SK/hive"
 SKILL="$SK"   # run_hook runs the hooks of the copy

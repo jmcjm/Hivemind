@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// The fixtures in testdata were written by the bash hive (tests/go-fixtures/gen.sh): meta.json as
+// The fixtures in testdata were written by the bash hive, before it left this repository: meta.json as
 // its spawn wrote it (Python, indent=1, ASCII), and the same files after its meta_set (jq).
 
 func read(t *testing.T, name string) []byte {

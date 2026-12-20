@@ -20,7 +20,7 @@ import (
 )
 
 // WatchArm is what a coordinator without a listener is told: nothing to arm by hand.
-const WatchArm = "it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json"
+const WatchArm = "it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun hive install, or the hooks are missing from settings.json"
 
 func statusCmd(app *App) *cobra.Command {
 	var all bool

@@ -1,25 +1,18 @@
 #!/usr/bin/env bash
-# tests/clickup/test-clickup.sh [skill-dir]  (default: $HIVE_SKILL_DIR, else skill/) — ClickUp task tracking: off without a config, the
+# tests/clickup/test-clickup.sh [skill-dir]  (default: $HIVE_SKILL_DIR) — ClickUp task tracking: off without a config, the
 # taxonomy, 'hive ct' (find, new, show, set, check, apply, stale, todo, sync, ack, decision), the 'hive task'
 # gate with its collisions, clickup-sync applying reports, drone-ping's subject, 'hive move', and the
 # API token never reaching argv, a letter or a log.
 # Nothing real runs: herdr and notify-send are the tests/ctx stand-ins. HOME, HIVE_DIR and TMPDIR are
-# throwaway directories. The scripts under test (default: the repo's skill/) are COPIED into a
-# throwaway skill directory.
+# throwaway directories. The skill directory under test, a test stage written by
+# 'hive install --stage DIR', is COPIED into a throwaway skill directory.
 #
-# Two modes, chosen by the skill directory under test:
-# - bash mode: the directory holds clickup.sh (the repo's skill/). ClickUp is fake-bin/curl, a small
-#   ClickUp API over files in $FAKE_CU; the sync is 'bash clickup-sync.sh'.
-# - Go mode: the directory holds no clickup.sh — a Go test stage written by '<hive> install --stage
-#   DIR' (see run-go.sh). ClickUp tracking is the external plugin hive-clickup, enabled by
-#   HIVE_PLUGINS=clickup in $HIVE_DIR/hive.conf and installed in $HIVE_DIR/plugins/bin. ClickUp is
-#   fakecu (internal/clickupfake over the same $FAKE_CU files), reached through HIVE_CLICKUP_API;
-#   the sync is 'hive plugin run clickup sync'. Both binaries are built from this checkout with
-#   CGO_ENABLED=0 go build, unless HIVE_CLICKUP_BIN / HIVE_CLICKUP_FAKE_BIN name prebuilt ones.
-#   Library calls the bash mode makes by sourcing clickup.sh run as Go tests instead
-#   (plugins/clickup/parity_*_test.go); what Go cannot show is printed as '  skip  <name> — <why>'.
-# An assertion keeps its name in both modes wherever the behaviour is the same, so the two runs can
-# be compared by name.
+# ClickUp tracking is the external plugin hive-clickup, enabled by HIVE_PLUGINS=clickup in
+# $HIVE_DIR/hive.conf and installed in $HIVE_DIR/plugins/bin. ClickUp is fakecu
+# (internal/clickupfake over files in $FAKE_CU), reached through HIVE_CLICKUP_API; the sync is
+# 'hive plugin run clickup sync'. Both binaries are built from this checkout with CGO_ENABLED=0 go
+# build, unless HIVE_CLICKUP_BIN / HIVE_CLICKUP_FAKE_BIN name prebuilt ones. What needs a library
+# call rather than the binary runs as Go tests (plugins/clickup/parity_*_test.go).
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -41,77 +34,58 @@ cleanup() {
 trap cleanup EXIT
 
 SK="$T/skill"; mkdir -p "$SK"
-if [ -e "$SRC/clickup.sh" ]; then
-  GO=0
-  for f in hive clickup.sh clickup-sync.sh drone-ping.sh; do
-    cp "$SRC/$f" "$SK/$f" || { echo "missing: $SRC/$f" >&2; exit 2; }
-  done
-  [ -e "$SRC/coord-scope.sh" ] && cp "$SRC/coord-scope.sh" "$SK/"   # the bash hooks' library, when staged
-  chmod +x "$SK"/hive "$SK"/*.sh
-else
-  GO=1
-  cp -a "$SRC"/. "$SK"/ || exit 2   # the whole stage: the binary, its data files and the hook shims
-  [ -x "$SK/drone-ping.sh" ] || { echo "missing: $SRC/drone-ping.sh (the hook shim)" >&2; exit 2; }
-  # Built before HOME moves to the throwaway one: go keeps its caches under the real HOME.
-  mkdir -p "$T/bin"
-  CU_BIN="${CU_BIN_IN:-$T/bin/hive-clickup}" CU_FAKE="${CU_FAKE_IN:-$T/bin/fakecu}"
-  if [ -z "$CU_BIN_IN" ]; then
-    (cd "$ROOT" && CGO_ENABLED=0 go build -o "$CU_BIN" ./cmd/hive-clickup) || { echo "cannot build hive-clickup" >&2; exit 2; }
-  fi
-  if [ -z "$CU_FAKE_IN" ]; then
-    (cd "$ROOT" && CGO_ENABLED=0 go build -o "$CU_FAKE" ./tests/clickup/fakecu) || { echo "cannot build fakecu" >&2; exit 2; }
-  fi
-  [ -x "$CU_BIN" ] && [ -x "$CU_FAKE" ] || { echo "not executable: $CU_BIN or $CU_FAKE" >&2; exit 2; }
+cp -a "$SRC"/. "$SK"/ || exit 2   # the whole stage: the binary, its data files and the hook shims
+[ -x "$SK/drone-ping.sh" ] || { echo "missing: $SRC/drone-ping.sh (the hook shim)" >&2; exit 2; }
+# Built before HOME moves to the throwaway one: go keeps its caches under the real HOME.
+mkdir -p "$T/bin"
+CU_BIN="${CU_BIN_IN:-$T/bin/hive-clickup}" CU_FAKE="${CU_FAKE_IN:-$T/bin/fakecu}"
+if [ -z "$CU_BIN_IN" ]; then
+  (cd "$ROOT" && CGO_ENABLED=0 go build -o "$CU_BIN" ./cmd/hive-clickup) || { echo "cannot build hive-clickup" >&2; exit 2; }
 fi
+if [ -z "$CU_FAKE_IN" ]; then
+  (cd "$ROOT" && CGO_ENABLED=0 go build -o "$CU_FAKE" ./tests/clickup/fakecu) || { echo "cannot build fakecu" >&2; exit 2; }
+fi
+[ -x "$CU_BIN" ] && [ -x "$CU_FAKE" ] || { echo "not executable: $CU_BIN or $CU_FAKE" >&2; exit 2; }
 HIVE="$SK/hive"
-if [ "$GO" = 1 ]; then
-  # The Go hive refuses a second task for a drone that reads as working while its first one waits
-  # in its queue (.task-queued). These tests re-task drones whose stand-in pane says working; the
-  # previous turn ended long ago in their story, so the marker goes before every task.
-  cat > "$T/hive-task" <<EOF
+# hive refuses a second task for a drone that reads as working while its first one waits
+# in its queue (.task-queued). These tests re-task drones whose stand-in pane says working; the
+# previous turn ended long ago in their story, so the marker goes before every task.
+cat > "$T/hive-task" <<EOF
 #!/bin/sh
 if [ "\$1" = task ] && [ -n "\${2:-}" ]; then
   rm -f "\$HIVE_DIR"/drones/"\$2"/.task-queued "\$HIVE_DIR"/fronts/*/drones/"\$2"/.task-queued
 fi
 exec "$SK/hive" "\$@"
 EOF
-  chmod +x "$T/hive-task"
-  HIVE="$T/hive-task"
-fi
-echo "testing: $SRC ($([ "$GO" = 1 ] && echo "Go mode, plugin $CU_BIN" || echo "bash mode"))"
+chmod +x "$T/hive-task"
+HIVE="$T/hive-task"
+echo "testing: $SRC (plugin $CU_BIN)"
 
 export TZ=UTC
 export HOME="$T/home" HIVE_DIR="$T/hive" TMPDIR="$T/tmp" FAKE_CU="$T/cu" FAKE_PANES="$T/panes" FAKE_HERDR_LOG="$T/herdr.log"
 export HIVE_RULES_DIR="$T/rules" HIVE_COORD_DIR="$T/coord"
-if [ "$GO" = 1 ]; then
-  export PATH="$HERE/../ctx/fake-bin:$PATH"   # no fake curl: the plugin speaks HTTP to fakecu
-else
-  export PATH="$HERE/fake-bin:$HERE/../ctx/fake-bin:$PATH"
-fi
+export PATH="$HERE/../ctx/fake-bin:$PATH"   # no fake curl: the plugin speaks HTTP to fakecu
 unset HIVE_DRONE HIVE_FRONT HERDR_PANE_ID HIVE_ACCOUNT CLAUDE_CONFIG_DIR FAKE_CURRENT_PANE HIVE_NO_CLICKUP HIVE_NO_RULES HIVE_WATCH_ALL KIND
 mkdir -p "$HOME/.claude/skills" "$HIVE_DIR/fronts/web/drones" "$TMPDIR" "$FAKE_CU/tasks" "$FAKE_CU/comments" "$FAKE_PANES" "$HIVE_RULES_DIR"
 ln -s "$SK" "$HOME/.claude/skills/hivemind"   # drone-ping.sh calls hive at its installed path
 touch "$FAKE_CU/requests.log"
 CU="$HIVE_DIR/clickup"
-if [ "$GO" = 1 ]; then
-  # The plugin is enabled from the start: without clickup/config (the first section) it answers as
-  # tracking off, as the bash hive does without one.
-  PLUGIN="$HIVE_DIR/plugins/bin/hive-clickup"
-  mkdir -p "$HIVE_DIR/plugins/bin"; cp "$CU_BIN" "$PLUGIN"; chmod +x "$PLUGIN"
-  printf 'HIVE_PLUGINS=clickup\n' > "$HIVE_DIR/hive.conf"
-  # Started from a subshell, so it is no job of this shell: the bare 'wait's below wait for their
-  # own background commands, not for the fake that runs to the end.
-  ( "$CU_FAKE" -dir "$FAKE_CU" > "$T/fakecu.log" 2>&1 & echo $! > "$T/fakecu.pid" )
-  FAKE_PID=$(cat "$T/fakecu.pid")
-  for _ in $(seq 100); do [ -s "$FAKE_CU/url" ] && break; sleep 0.1; done
-  [ -s "$FAKE_CU/url" ] || { echo "fakecu did not start:" >&2; cat "$T/fakecu.log" >&2; exit 2; }
-  HIVE_CLICKUP_API="$(cat "$FAKE_CU/url")"; export HIVE_CLICKUP_API
-fi
+# The plugin is enabled from the start: without clickup/config (the first section) it answers as
+# tracking off.
+PLUGIN="$HIVE_DIR/plugins/bin/hive-clickup"
+mkdir -p "$HIVE_DIR/plugins/bin"; cp "$CU_BIN" "$PLUGIN"; chmod +x "$PLUGIN"
+printf 'HIVE_PLUGINS=clickup\n' > "$HIVE_DIR/hive.conf"
+# Started from a subshell, so it is no job of this shell: the bare 'wait's below wait for their
+# own background commands, not for the fake that runs to the end.
+( "$CU_FAKE" -dir "$FAKE_CU" > "$T/fakecu.log" 2>&1 & echo $! > "$T/fakecu.pid" )
+FAKE_PID=$(cat "$T/fakecu.pid")
+for _ in $(seq 100); do [ -s "$FAKE_CU/url" ] && break; sleep 0.1; done
+[ -s "$FAKE_CU/url" ] || { echo "fakecu did not start:" >&2; cat "$T/fakecu.log" >&2; exit 2; }
+HIVE_CLICKUP_API="$(cat "$FAKE_CU/url")"; export HIVE_CLICKUP_API
 
 # --- assertions -------------------------------------------------------------
-PASS=0; FAIL=0; SKIP=0
+PASS=0; FAIL=0
 ok()    { PASS=$((PASS+1)); printf '  ok    %s\n' "$1"; }
-skip()  { SKIP=$((SKIP+1)); printf '  skip  %s — %s\n' "$1" "$2"; }   # skip <name> <why it cannot be shown here>
 bad()   { FAIL=$((FAIL+1)); printf '  FAIL  %s\n' "$1"; shift; printf '        %s\n' "$@"; }
 eq()    { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "expected: $2" "actual:   $3"; fi; }
 has()   { case "$3" in *"$2"*) ok "$1" ;; *) bad "$1" "missing:  $2" "in:       $3" ;; esac; }
@@ -162,7 +136,7 @@ report() {  # report <drone> <lines...> — the drone's report, a second newer t
   touch -d "@$(( ${RSEQ:-$(date +%s)} ))" "$f"; RSEQ=$(( ${RSEQ:-$(date +%s)} + 1 ))
 }
 sync_now() {  # one run of the sync
-  if [ "$GO" = 1 ]; then "$HIVE" plugin run clickup sync; else bash "$SK/clickup-sync.sh"; fi
+  "$HIVE" plugin run clickup sync
 }
 wait_subject() {  # wait_subject <pattern> — up to 10 s for a coordinator letter whose subject matches
   # Go sends the turn letter from a detached 'hive hook _drone-turn', a moment after the hook returns.
@@ -605,16 +579,12 @@ run "$HIVE" task d1 "$T/b1x"
 eq "the same drone briefed again adds no note to the other task" "0 $n" "$RC $(ncomments tsrch01)"
 jq --arg d "$(( $(date +%s) * 1000 + 1000 ))" '[range(30) | {id: "fill\(.)", comment_text: "filler \(.) \("x" * 6000)", date: $d, user: {username: "tester"}}] + .' \
   "$FAKE_CU/comments/tsrch01.json" > "$T/c" && mv "$T/c" "$FAKE_CU/comments/tsrch01.json"
-n=$(ncomments tsrch01); : > "$FAKE_CU/curl.argv"; r0=$(nrequests)
+n=$(ncomments tsrch01); r0=$(nrequests)
 run "$HIVE" task d1 "$T/b1x"
 eq "30 newer comments later the note is still found, not doubled" "0 $n" "$RC $(ncomments tsrch01)"
-if [ "$GO" = 1 ]; then
-  # requests.log keeps no query string: a second read of the comments is the older page (25 a page).
-  eq "on an older page of comments" yes \
-    "$([ "$(tail -n +"$((r0 + 1))" "$FAKE_CU/requests.log" | grep -c '^GET /task/tsrch01/comment ')" -ge 2 ] && echo yes || echo no)"
-else
-  has "on an older page of comments" "/task/tsrch01/comment?start=" "$(cat "$FAKE_CU/curl.argv")"
-fi
+# requests.log keeps no query string: a second read of the comments is the older page (25 a page).
+eq "on an older page of comments" yes \
+  "$([ "$(tail -n +"$((r0 + 1))" "$FAKE_CU/requests.log" | grep -c '^GET /task/tsrch01/comment ')" -ge 2 ] && echo yes || echo no)"
 hasnt "a page of long comments (over the 128 KB of one argument) reads all the same" "Argument list too long" "$ERR"
 eq "and leaves nothing queued" 0 "$(nstarts)"
 eq "meta.json holds the task, modules and impact" "tref001 api -" "$(meta_of d1 clickup_task) $(meta_of d1 modules) $(meta_of d1 impact || true)-"
@@ -710,15 +680,9 @@ run "$HIVE" task d3 "$T/b3"
 eq "collisions are counted on the cache and the living drones" 1 "$RC"
 has "the living drone d1 holds api" "d1 (front default)" "$ERR"
 brief "$T/b3" "# Down" "ClickUp: thold01" "Modules: web" "Impact: none" "Collision checked: tsrch01 — ui only"
-[ "$GO" = 1 ] || n=$(grep -c '/team/' "$FAKE_CU/curl.argv")
 run "$HIVE" task d3 "$T/b3"
 eq "without a collision the brief passes" 0 "$RC"
 has "with a warning" "ClickUp unreachable" "$ERR"
-if [ "$GO" = 1 ]; then
-  skip "the cache is not refreshed while ClickUp is down" "fakecu drops a connection under 'down' before requests.log, so an attempted listing leaves no trace (curl.argv showed it)"
-else
-  eq "the cache is not refreshed while ClickUp is down" "$n" "$(grep -c '/team/' "$FAKE_CU/curl.argv")"
-fi
 eq "the drone holds its task all the same" "thold01" "$(meta_of d3 clickup_task)"
 eq "its start writes are queued" 1 "$(ls "$CU/starts" | wc -l)"
 cp "$CU"/starts/*.json "$T/start.json"
@@ -744,11 +708,7 @@ eq "the gate lets the brief through" 0 "$RC"
 eq "within its budget, not minutes" yes "$([ "$took" -le 15 ] && echo yes || echo "no (${took}s)")"
 has "with the warning" "ClickUp unreachable" "$ERR"
 rm -f "$FAKE_CU/hang" "$CU"/starts/*.json "$FAKE_PANES/p5.status"
-if [ "$GO" = 1 ]; then
-  skip "every call caps the connection, not only the whole call" "net/http has no argv: the dial timeout lives in the client's Transport (plugins/clickup/api.go NewClient), and fakecu's 'hang' accepts the connection"
-else
-  eq "every call caps the connection, not only the whole call" 0 "$(grep -vc -- '--connect-timeout' "$FAKE_CU/curl.argv")"
-fi
+# The connect timeout of every call lives in the client's Transport (plugins/clickup/api.go NewClient).
 section "hive task: the task answers, the writes hang"
 touch "$FAKE_CU/hangwrites"
 mkdrone q1 pq1 working
@@ -866,19 +826,14 @@ mktask tcu000 backlog "front-default,area-other" "Cache: the gate's own task"
 mkdrone e1 pe1 working
 brief "$T/be1" "# Cache" "ClickUp: tcu000" "Modules: cache" "Impact: none"
 mktask tcu001 "in progress" "front-default,area-other,mod-cache" "Cache: changed since the refresh"
-if [ "$GO" = 1 ]; then n=$(grep -c '^GET /team/' "$FAKE_CU/requests.log"); else n=$(grep -c '/team/' "$FAKE_CU/curl.argv"); fi
+n=$(grep -c '^GET /team/' "$FAKE_CU/requests.log")
 run "$HIVE" task e1 "$T/be1"
 eq "a task changed since the last refresh collides" 1 "$RC"
 has "by name" "tcu001" "$ERR"
-if [ "$GO" = 1 ]; then
-  # One listing, not the two of a full refresh. requests.log keeps no query string, so
-  # include_closed=true&date_updated_gt= is not shown here; the fake filters by both, and the next
-  # two assertions (a closed task brought, an old one not) depend on them.
-  eq "the gate lists only the tasks changed since, closed ones too" 1 "$(( $(grep -c '^GET /team/' "$FAKE_CU/requests.log") - n ))"
-else
-  eq "the gate lists only the tasks changed since, closed ones too" "1 1" \
-    "$(( $(grep -c '/team/' "$FAKE_CU/curl.argv") - n )) $(grep '/team/' "$FAKE_CU/curl.argv" | tail -1 | grep -c 'include_closed=true&date_updated_gt=')"
-fi
+# One listing, not the two of a full refresh. requests.log keeps no query string, so
+# include_closed=true&date_updated_gt= is not shown here; the fake filters by both, and the next
+# two assertions (a closed task brought, an old one not) depend on them.
+eq "the gate lists only the tasks changed since, closed ones too" 1 "$(( $(grep -c '^GET /team/' "$FAKE_CU/requests.log") - n ))"
 closed_now tcu001
 jq '.date_updated = "1000"' "$FAKE_CU/tasks/tcu001.json" > "$T/u" && mv "$T/u" "$FAKE_CU/tasks/tcu001.json"
 run "$HIVE" task e1 "$T/be1"
@@ -932,47 +887,26 @@ rm -f "$FAKE_CU/tasks/tcu007.json"; touch -d '-20 minutes' "$CU/registry.full"
 sync_now
 eq "clickup-sync refreshes the whole cache once its last full refresh is 10 minutes old" "0 yes" \
   "$(grep -c '^tcu007' "$CU/registry.tsv") $([ $(( $(date +%s) - $(stat -c %Y "$CU/registry.full") )) -lt 60 ] && echo yes || echo no)"
-section "hive task: a catch-up overlapping a slow full refresh of clickup-sync"
-# The catch-up's cache is 50 s old and has the task in progress; a full refresh began 200 s ago, when the
-# task was still in the backlog, and writes its cache, stamped then, while the catch-up lists the changes.
-RACE="$T/race/clickup"; mkdir -p "$RACE"; now=$(date +%s)
-racerows() { head -1 "$CU/registry.tsv"; printf 'tcu009\t%s\t\t\tcache\t\tCache: a race\t-\n' "$1"; }
-racerows "in progress" > "$RACE/registry.tsv"; touch -d "@$((now - 50))" "$RACE/registry.tsv"
-racerows backlog > "$RACE/sync.tsv"; touch -d "@$((now - 200))" "$RACE/sync.tsv" "$RACE/registry.full"
-if [ "$GO" = 1 ]; then
-  skip "the cache written meanwhile does not bring the task's old status back" "a library call (cu_registry_catchup with cu_space_rows overridden): Go test TestParityCatchupOverlappingSlowFullRefresh in plugins/clickup/parity_catchup_test.go"
-else
-  HIVE_DIR="$T/race" bash -c '. "$1"; cu_space_rows() { mv -f "$CU_DIR/sync.tsv" "$CU_REGISTRY"; }; cu_registry_catchup' _ "$SK/clickup.sh"
-  eq "the cache written meanwhile does not bring the task's old status back" "in progress" \
-    "$(awk -F'\t' '$1 == "tcu009" { print $2 }' "$RACE/registry.tsv")"
-fi
+# A catch-up overlapping a slow full refresh: Go test TestParityCatchupOverlappingSlowFullRefresh
+# (plugins/clickup/parity_catchup_test.go).
 section "hive task: stopped while making the start writes"
 for sig in HUP TERM INT; do
   mkdrone "k${sig,,}" "pk$sig" working
   touch "$FAKE_CU/hangwrites"
   # Job control on: a background job of a script otherwise ignores SIGINT, and no trap could catch it.
   set -m; "$HIVE" task "k${sig,,}" "$T/be1" >/dev/null 2>&1 & bg=$!; set +m
-  if [ "$GO" = 1 ]; then
-    # The start writes run in the hive-clickup child of 'hive task' (event task.assigned), in a
-    # process group of its own (internal/plugin/exec.go), and it is the one that catches the signal
-    # (cmd/hive-clickup/main.go): it is signalled, not hive. fakecu answers no write under
-    # 'hangwrites' and logs none, so the write is taken to be under way a moment after the record
-    # appears under its dot name.
-    who=""
-    for i in $(seq 150); do
-      who=$(plugin_pid 'hive-plugin event')
-      [ -n "$who" ] && [ -n "$(find "$CU/starts" -name '.start.*')" ] && break
-      sleep 0.1
-    done
-    sleep 0.5
-  else
-    # Signalled once a write hangs: the trap waits for it to end, the shell's own exit on the signal would not.
-    for i in $(seq 150); do
-      [ -n "$(find "$CU/starts" -name '.start.*')" ] && tail -1 "$FAKE_CU/curl.argv" | grep -qE -- '-X (POST|PUT|DELETE)' && break
-      sleep 0.1
-    done
-    who=$bg
-  fi
+  # The start writes run in the hive-clickup child of 'hive task' (event task.assigned), in a
+  # process group of its own (internal/plugin/exec.go), and it is the one that catches the signal
+  # (cmd/hive-clickup/main.go): it is signalled, not hive. fakecu answers no write under
+  # 'hangwrites' and logs none, so the write is taken to be under way a moment after the record
+  # appears under its dot name.
+  who=""
+  for i in $(seq 150); do
+    who=$(plugin_pid 'hive-plugin event')
+    [ -n "$who" ] && [ -n "$(find "$CU/starts" -name '.start.*')" ] && break
+    sleep 0.1
+  done
+  sleep 0.5
   kill -"$sig" "${who:-$bg}"; sleep 0.2
   eq "SIG$sig waits for the write under way, the record out of the queue until it ends" "alive 0" \
     "$(kill -0 "${who:-$bg}" 2>/dev/null && echo alive || echo gone) $(nstarts)"
@@ -989,12 +923,8 @@ mkdrone kk pkk working
 echo 1 > "$FAKE_CU/slow"
 "$HIVE" task kk "$T/bk" >/dev/null 2>&1 & bg=$!
 for i in $(seq 300); do comments_of tcu000 | grep -q 'hive-start:kk:' && break; sleep 0.1; done
-if [ "$GO" = 1 ]; then
-  # Killed outright is the process making the start writes, hive-clickup; 'hive task' waits for it.
-  kill -KILL "$(plugin_pid 'hive-plugin event')"; wait "$bg" 2>/dev/null
-else
-  kill -KILL "$bg"; wait "$bg" 2>/dev/null
-fi
+# Killed outright is the process making the start writes, hive-clickup; 'hive task' waits for it.
+kill -KILL "$(plugin_pid 'hive-plugin event')"; wait "$bg" 2>/dev/null
 rm -f "$FAKE_CU/slow"; sleep 1.5
 rm -rf "${TMPDIR:?}"/hive-cu.*   # a killed process leaves its private directory: not what the token section counts
 sync_now
@@ -1007,40 +937,16 @@ eq "and with the collision, in the start comment and on the other task" "1 1" "$
 has "saying so" "taken up: its 'hive task' died" "$(cat "$CU/sync.log")"
 rm -f "$FAKE_PANES/pkk.status"
 mkdrone kj pkj working
-if [ "$GO" = 1 ]; then
-  # Go writes the record itself, no jq: the queue directory it cannot write to stands for the jq
-  # that failed. The names stay: the record still cannot be written.
-  mkdir -p "$CU/starts"; chmod 555 "$CU/starts"
-  run "$HIVE" task kj "$T/bk"
-  chmod 755 "$CU/starts"
-else
-  mkdir -p "$T/badjq"
-  printf '#!/usr/bin/env bash\ncase "$*" in *"settled: \\$settled"*) exit 5 ;; esac\nexec %q "$@"\n' "$(command -v jq)" > "$T/badjq/jq"; chmod +x "$T/badjq/jq"
-  run env PATH="$T/badjq:$PATH" "$HIVE" task kj "$T/bk"
-fi
+# Go writes the record itself, no jq: the queue directory it cannot write to stands for the jq
+# that failed. The names stay: the record still cannot be written.
+mkdir -p "$CU/starts"; chmod 555 "$CU/starts"
+run "$HIVE" task kj "$T/bk"
+chmod 755 "$CU/starts"
 eq "a start record jq cannot write lets the brief through" 0 "$RC"
 has "saying the start writes are lost" "could not queue the start writes of tcu000" "$ERR"
 eq "and leaves no record behind" "0 0" "$(nstarts) $(find "$CU/starts" -name '.*' | wc -l)"
 rm -f "$FAKE_PANES/pkj.status" "$FAKE_PANES/pe1.status"
-section "the retry guard"
-if [ "$GO" = 1 ]; then
-  for name in "a guard that fails is one attempt, then the write is retried" "a 429 changed nothing: no guard before its retry"; do
-    skip "$name" "a library call (cu_ready && cu_comment): Go test TestParityRetryGuard in plugins/clickup/parity_retryguard_test.go"
-  done
-else
-cu_probe() { bash -c '. "$1"; cu_ready && cu_comment tq103 "$2" "$2"' _ "$SK/clickup.sh" "$1"; }
-printf '503 1 POST /task/tq103/comment\n503 9 GET /task/tq103/comment\n' > "$FAKE_CU/fail"
-n=$(grep -c '^GET /task/tq103/comment' "$FAKE_CU/requests.log")
-run cu_probe "guard probe one"
-eq "a guard that fails is one attempt, then the write is retried" "0 1 1" \
-  "$RC $(( $(grep -c '^GET /task/tq103/comment' "$FAKE_CU/requests.log") - n )) $(comments_of tq103 | grep -c 'guard probe one')"
-echo '429 1 POST /task/tq103/comment' > "$FAKE_CU/fail"
-n=$(grep -c '^GET /task/tq103/comment' "$FAKE_CU/requests.log")
-run cu_probe "guard probe two"
-eq "a 429 changed nothing: no guard before its retry" "0 0 1" \
-  "$RC $(( $(grep -c '^GET /task/tq103/comment' "$FAKE_CU/requests.log") - n )) $(comments_of tq103 | grep -c 'guard probe two')"
-rm -f "$FAKE_CU/fail"
-fi
+# The retry guard: Go test TestParityRetryGuard (plugins/clickup/parity_retryguard_test.go).
 section "hive task: HIVE_NO_CLICKUP"
 n=$(nrequests)
 brief "$T/b4" "# Helper" "Look around."
@@ -1491,17 +1397,10 @@ has "noted on the linked task" "🤖 decision $DEC answered: D-1 Which layout do
 n=$(ncomments "$DEC")
 run "$HIVE" ct decision answer "$DEC" --comment "Layout B, the owner said."
 eq "the same answer again changes nothing" "0 $n 2" "$RC $(ncomments "$DEC") $(ncomments tdec01)"
-if [ "$GO" = 1 ]; then
-  # Go runs no 'date': the plugin's clock override is HIVE_TEST_TODAY. 'decision answer' reads no
-  # day at all in Go, so this run only proves another front adds nothing; the variable keeps the
-  # case honest should it ever read one.
-  run env HIVE_TEST_TODAY=2099-01-02 HIVE_FRONT=web "$HIVE" ct decision answer "$DEC" --comment "Layout B, the owner said."
-else
-  mkdir -p "$T/tomorrow"
-  printf '#!/usr/bin/env bash\nfor a in "$@"; do [ "$a" = +%%F ] && { echo 2099-01-02; exit 0; }; done\nexec /usr/bin/date "$@"\n' > "$T/tomorrow/date"
-  chmod +x "$T/tomorrow/date"
-  run env PATH="$T/tomorrow:$PATH" HIVE_FRONT=web "$HIVE" ct decision answer "$DEC" --comment "Layout B, the owner said."
-fi
+# Go runs no 'date': the plugin's clock override is HIVE_TEST_TODAY. 'decision answer' reads no
+# day at all in Go, so this run only proves another front adds nothing; the variable keeps the
+# case honest should it ever read one.
+run env HIVE_TEST_TODAY=2099-01-02 HIVE_FRONT=web "$HIVE" ct decision answer "$DEC" --comment "Layout B, the owner said."
 eq "nor on another day, from another front" "0 $n 2" "$RC $(ncomments "$DEC") $(ncomments tdec01)"
 run "$HIVE" ct decision list --open
 eq "--open leaves the answered one out" "no decisions" "$OUT"
@@ -1773,40 +1672,32 @@ eq "a 429 is waited out" 0 "$RC"
 
 # =============================================================================
 section "the token"
-if [ "$GO" = 1 ]; then
-  # No curl: what a process shows of itself is the argv and environment of hive-clickup and of what
-  # it runs (token_cmd), read from /proc once 'hive ct show' has the token and a slow ClickUp holds it.
-  echo 0.5 > "$FAKE_CU/slow"; r0=$(nrequests)
-  "$HIVE" ct show thold01 >/dev/null 2>&1 & bg=$!
-  seen=""
-  for _ in $(seq 100); do
-    who=$(plugin_pid 'ct show')
-    if [ -n "$who" ] && [ "$(nrequests)" -gt "$r0" ]; then
-      for p in "$who" $(pgrep -P "$who"); do seen+=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null; tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null); done
-      break
-    fi
-    sleep 0.1
-  done
-  wait "$bg"; rm -f "$FAKE_CU/slow"
-  if [ -z "$seen" ]; then bad "never in curl's argv" "no hive-clickup process was seen asking ClickUp"
-  else hasnt "never in curl's argv" "pk_fake_SECRET_TOKEN" "$seen"; fi
-else
-  hasnt "never in curl's argv" "pk_fake_SECRET_TOKEN" "$(cat "$FAKE_CU/curl.argv")"
-fi
+# No curl: what a process shows of itself is the argv and environment of hive-clickup and of what
+# it runs (token_cmd), read from /proc once 'hive ct show' has the token and a slow ClickUp holds it.
+echo 0.5 > "$FAKE_CU/slow"; r0=$(nrequests)
+"$HIVE" ct show thold01 >/dev/null 2>&1 & bg=$!
+seen=""
+for _ in $(seq 100); do
+  who=$(plugin_pid 'ct show')
+  if [ -n "$who" ] && [ "$(nrequests)" -gt "$r0" ]; then
+    for p in "$who" $(pgrep -P "$who"); do seen+=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null; tr '\0' '\n' < "/proc/$p/environ" 2>/dev/null); done
+    break
+  fi
+  sleep 0.1
+done
+wait "$bg"; rm -f "$FAKE_CU/slow"
+if [ -z "$seen" ]; then bad "never in curl's argv" "no hive-clickup process was seen asking ClickUp"
+else hasnt "never in curl's argv" "pk_fake_SECRET_TOKEN" "$seen"; fi
 hasnt "never in a letter" "pk_fake_SECRET_TOKEN" "$(cat "$HIVE_DIR"/mail/*/*.json "$HIVE_DIR"/fronts/*/mail/*/*.json 2>/dev/null)"
 hasnt "never in the log" "pk_fake_SECRET_TOKEN" "$(cat "$CU/sync.log")"
 hasnt "never in a brief or meta" "pk_fake_SECRET_TOKEN" "$(cat "$HIVE_DIR"/drones/*/brief.md "$HIVE_DIR"/drones/*/meta.json 2>/dev/null)"
-if [ "$GO" = 1 ]; then
-  # Go keeps the token in memory and makes no private directory; it is not copied to any file
-  # either: no text file under the test's directory holds it but the two token files the test wrote.
-  eq "the private directories are gone" "0 0" "$(find "$TMPDIR" -maxdepth 1 -name 'hive-cu.*' | wc -l) $(grep -rlIF pk_fake_SECRET_TOKEN "$T" | grep -vxF -e "$T/token" -e "$T/tok=" | wc -l)"
-else
-  eq "the private directories are gone" 0 "$(find "$TMPDIR" -maxdepth 1 -name 'hive-cu.*' | wc -l)"
-fi
+# Go keeps the token in memory and makes no private directory; it is not copied to any file
+# either: no text file under the test's directory holds it but the two token files the test wrote.
+eq "the private directories are gone" "0 0" "$(find "$TMPDIR" -maxdepth 1 -name 'hive-cu.*' | wc -l) $(grep -rlIF pk_fake_SECRET_TOKEN "$T" | grep -vxF -e "$T/token" -e "$T/tok=" | wc -l)"
 printf 'pk_other\n' > "$T/token"
 run "$HIVE" ct show thold01
 eq "a rejected token is 'unavailable'" 1 "$RC"
 has "and says so" "the token was rejected" "$ERR"
 
-printf '\n%s passed, %s failed, %s skipped\n' "$PASS" "$FAIL" "$SKIP"
+printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

@@ -1,0 +1,37 @@
+{
+ "autoCompactEnabled": true,
+ "autoCompactWindow": 400000,
+ "env": {
+  "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000",
+  "CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS": "330000",
+  "HIVE_COORD_GUARD_MSG": "Context ~{k}k: save the state of front {front} where this site keeps it, then end the turn.",
+  "HIVE_COORD_WARN_TOKENS": "330000"
+ },
+ "hooks": {
+  "Stop": [
+   {
+    "hooks": [
+     {
+      "command": "bash \"$HOME/.claude/skills/hivemind/coord-context-guard.sh\"",
+      "timeout": 15,
+      "type": "command"
+     }
+    ],
+    "matcher": "*"
+   }
+  ],
+  "UserPromptSubmit": [
+   {
+    "hooks": [
+     {
+      "command": "bash \"$HOME/.claude/skills/hivemind/coord-prompt-reminder.sh\"",
+      "timeout": 10,
+      "type": "command"
+     }
+    ],
+    "matcher": "*"
+   }
+  ]
+ },
+ "preferredNotifChannel": "notifications_disabled"
+}

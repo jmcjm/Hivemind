@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+hive: brief has no boundaries — add a line 'Limits: <blocks>' (blocks in <T>/hive/rules: common analysis repo shared review ) or a '## Limits' section (HIVE_NO_RULES=1 to skip on purpose)
+--- exit 1

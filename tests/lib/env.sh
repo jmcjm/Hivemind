@@ -1,10 +1,10 @@
 # tests/lib/env.sh — sourced by every suite before anything else runs.
 # Pins what the host would otherwise leak into a test, and names the skill directory under test.
 #
-# HIVE_SKILL_DIR — the skill directory the suites drive (default: skill/ of this checkout). It holds
-# 'hive' and the hook scripts and data files next to it: hooks and hive itself find their siblings
-# through their own resolved path, so a binary alone is not enough. For a compiled hive, stage a
-# directory with the binary as 'hive' plus the hook shims and data files, and point this at it.
+# HIVE_SKILL_DIR — the skill directory the suites drive: a test stage written by
+# 'hive install --stage <dir>' (tests/run-all.sh writes one from this checkout when it is unset). It
+# holds the binary as 'hive' and the hook shims and data files next to it: hooks and hive itself find
+# their siblings through their own resolved path, so a binary alone is not enough.
 #
 # The hook shims of a test stage: one executable file per hook, under the hook's script name
 # (coord-mail-check.sh, coord-mail-wake.sh, coord-creed-inject.sh, coord-compact-brief.sh,
@@ -15,8 +15,7 @@
 #
 # Not the installed form that execs "$HOME/.local/bin/hive": every test runs with a throwaway HOME,
 # where no hive is installed. A symlink to the binary is not a shim either: the binary would run
-# under the hook's name with no 'hook <name>' in front. run_hook executes an executable hook file
-# directly, and runs a non-executable one (the bash scripts) through bash.
+# under the hook's name with no 'hook <name>' in front.
 
 # Read before the clean-up below takes every HIVE_* variable away.
 _HIVE_SKILL_DIR_IN="${HIVE_SKILL_DIR:-}"
@@ -39,12 +38,13 @@ hive_env_clean() {
 hive_env_clean
 
 # hive_skill_dir <repo-root> [override] — the absolute skill directory under test: the override (a
-# suite's own argument), else HIVE_SKILL_DIR, else <repo-root>/skill. Fails with a message when it
-# holds no executable 'hive', or when that 'hive' does not answer like one (hive_preflight).
+# suite's own argument), else HIVE_SKILL_DIR. Fails with a message when there is none, when it holds
+# no executable 'hive', or when that 'hive' does not answer like one (hive_preflight).
 hive_skill_dir() {
   local root="$1" dir
-  dir="${2:-${_HIVE_SKILL_DIR_IN:-$root/skill}}"
-  dir="$(readlink -f "$dir")" && [ -d "$dir" ] || { echo "skill directory not found: ${2:-${_HIVE_SKILL_DIR_IN:-$root/skill}}" >&2; return 2; }
+  dir="${2:-$_HIVE_SKILL_DIR_IN}"
+  [ -n "$dir" ] || { echo "no skill directory under test: set HIVE_SKILL_DIR to a stage of 'hive install --stage <dir>', or run tests/run-all.sh, which writes one" >&2; return 2; }
+  dir="$(readlink -f "$dir")" && [ -d "$dir" ] || { echo "skill directory not found: ${2:-$_HIVE_SKILL_DIR_IN}" >&2; return 2; }
   [ -x "$dir/hive" ] || { echo "no executable hive in $dir" >&2; return 2; }
   hive_preflight "$root" "$dir" || return 2
   printf '%s\n' "$dir"
@@ -74,11 +74,9 @@ hive_preflight() {
   return 1
 }
 
-# hook_argv <name> — HOOK=(the command that runs hook <name> of the skill directory $SKILL): the
-# file itself when it is executable (a shim, see above), else bash on the script.
+# hook_argv <name> — HOOK=(the command that runs hook <name> of the skill directory $SKILL: its shim).
 hook_argv() {
-  local f="${SKILL:?SKILL must name the skill directory under test}/$1.sh"
-  if [ -x "$f" ]; then HOOK=("$f"); else HOOK=(bash "$f"); fi
+  HOOK=("${SKILL:?SKILL must name the skill directory under test}/$1.sh")
 }
 run_hook() {  # run_hook <name> [args] — runs hook <name> of $SKILL, stdin passed on
   local name="$1"; shift

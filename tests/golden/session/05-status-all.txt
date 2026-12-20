@@ -1,14 +1,14 @@
 $ hive status --all
 --- stdout
 front: default
-watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json
+watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun hive install, or the hooks are missing from settings.json
 DRONE            PANE     ACCOUNT    STATUS    REPORT    TASK
 ghost            w4:p1    default    dead      BLOCKED   # Brief: ghost — the long task title tha
 kafka            w2:p1    default    idle      -         # Brief: kafka — the long task title tha
 sql              w3:p1    default    idle      DONE      # Brief: sql — the long task title that 
 
 front: wms
-watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json
+watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun hive install, or the hooks are missing from settings.json
 DRONE            PANE     ACCOUNT    STATUS    REPORT    TASK
 picker           w5:p1    default    idle      -         # Brief: picker — the long task title th
 --- stderr
