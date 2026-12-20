@@ -27,7 +27,7 @@ The bash hive names the owner's rule as rule 14 whatever the creed says, so this
 
 --- Board (<TIME>) ---
 Unread coordinator mail: none.
-Mail watcher: not listening yet — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json.
+Mail watcher: not listening yet — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun hive install, or the hooks are missing from settings.json.
 Drones with a task in flight (brief, no report): 1
   kafka            idle     brief 0 min old  <- turn ended without a report
 Swarm directory: 1 drone(s), 0 with a report, 0 concluded.

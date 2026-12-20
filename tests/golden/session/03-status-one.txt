@@ -1,6 +1,6 @@
 $ hive status sql
 --- stdout
-watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun install.sh, or the hooks are missing from settings.json
+watch: NOT LISTENING — it arms itself through the coordinator's hooks at the next tool call or turn end; still off after that: rerun hive install, or the hooks are missing from settings.json
 DRONE            PANE     ACCOUNT    STATUS    REPORT    TASK
 sql              w3:p1    default    idle      DONE      # Brief: sql — the long task title that 
 --- stderr
