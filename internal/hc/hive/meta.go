@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"errors"
 	"io/fs"
@@ -25,6 +26,9 @@ type Session struct {
 	Cwd     string   `json:"cwd"`
 	Started string   `json:"started"`
 	Task    string   `json:"task,omitempty"`
+	// Extra are the keys plugins wrote (a brief gate's clickup_task, modules …): kept on every
+	// rewrite.
+	Extra map[string]jsontext.Value `json:",unknown"`
 }
 
 func (e *Env) coordPath() string { return filepath.Join(e.Front.Dir, "coord.json") }
