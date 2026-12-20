@@ -8,8 +8,8 @@
 #   1. swarm: a coordinator and two drones nested under it; each drone gets its brief on its
 #      command line and writes report.md, its Stop hook mails the coordinator, the coordinator's
 #      hook wakes it, it reads its inbox and answers, and the answers wake the drones. A second
-#      task reaches a running drone by letter; a task for a busy drone is refused. Nothing is
-#      typed into any prompt.
+#      task reaches a running drone by letter; a task for a busy or just started drone is
+#      refused. Nothing is typed into any prompt.
 #   2. drafts: a person's half-typed text in the coordinator's and in a drone's prompt survives a
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
@@ -116,7 +116,7 @@ check "d1 was not restarted" same "$(term d1 'd["address"]')" "$(json "$H/drones
 wait_for 60 turn_above d1 "$t0"
 for t in hive-coord d1 d2; do wait_for 60 idle "$t"; done
 
-echo "=== 1c. a task for a busy drone is refused, and the current task's report survives"
+echo "=== 1c. a task for a busy or just started drone is refused, and the current brief runs"
 cat >"$SB/work/d1c.md" <<EOF
 # Brief d1
 Rules: sandbox
@@ -125,14 +125,20 @@ FAKE-RUN: sleep 12 && printf 'STATUS: DONE\\n## Result\\nd1 slow\\n' > $H/drones
 EOF
 brief d1 "d1 intruder" "$SB/work/d1d.md"
 working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = working ]; }
-refused() { ! sb hc-hive task d1 "$SB/work/d1d.md" 2>"$SB/refusal.txt" && grep -q 'Wait for its report and retry' "$SB/refusal.txt"; }
+refused_for() { ! sb hc-hive task "$1" "$2" 2>"$SB/refusal.txt" && grep -q 'Wait for its report and retry' "$SB/refusal.txt"; }
+refused() { refused_for d1 "$SB/work/d1d.md"; }
 check "task d1 with a slow brief" sb hc-hive task d1 "$SB/work/d1c.md"
 check "a second task while the task letter is unread is refused" refused
 check "d1 starts the slow brief" wait_for 30 working d1
 check "a second task while d1 is working is refused" refused
 check "d1 writes the slow brief's report" wait_for 60 grep -q 'd1 slow' "$H/drones/d1/report.md"
 check "the refused brief was never installed" test "$(grep -c 'd1 intruder' "$H/drones/d1/brief.md")" = 0
-for t in hive-coord d1 d2; do wait_for 60 idle "$t"; done
+brief d3 "d3 first" "$SB/work/d3.md"
+brief d3 "d3 intruder" "$SB/work/d3b.md"
+check "task d3 starts the drone" sb hc-hive task d3 "$SB/work/d3.md"
+check "a second task for the drone just started is refused" refused_for d3 "$SB/work/d3b.md"
+check "d3 runs its first brief" wait_for 90 grep -q 'd3 first' "$H/drones/d3/report.md"
+for t in hive-coord d1 d2 d3; do wait_for 60 idle "$t"; done
 
 # Every prompt a session got, from its transcript: a prompt of human origin that is not the
 # drone's brief pointer would be something typed into it.

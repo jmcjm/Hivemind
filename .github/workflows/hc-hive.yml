@@ -84,4 +84,7 @@ jobs:
           path: ~/.cache/hc-hive-tests
           key: hc-hive-bins-${{ hashFiles('tests/hc-hive/fetch.sh') }}
       - name: sandbox suite
+        # About 2 minutes when it works; a broken Claude Code inside a live sandbox otherwise
+        # waits out every check.
+        timeout-minutes: 8
         run: tests/hc-hive/test-hc-hive.sh

@@ -13,6 +13,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/brief"
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
@@ -244,6 +245,19 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	if err != nil {
 		return err
 	}
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return Die("task: cannot create %s: %v", dir, err)
+	}
+	// One task at a time per drone: two calls that both passed the checks below would each
+	// install a brief, and the first would never run.
+	unlock, ok, err := lock.TryFlock(filepath.Join(dir, ".task.lock"))
+	if err != nil {
+		return Die("task: cannot lock %s: %v", dir, err)
+	}
+	if !ok {
+		return Die("another task for drone %s is being given right now. Wait for its report and retry", name)
+	}
+	defer unlock()
 	d, err := e.drone(name)
 	if err != nil {
 		return Die("task: cannot read the meta of %s: %v", name, err)
@@ -256,15 +270,17 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		running = err == nil && t.Live() && t.Labels[LabelDrone] == name
 		// The current task's report is written at the end of the turn, after task would have
 		// archived report.md and replaced brief.md: a second task now would lose it.
-		if running && t.Status != nil && t.Status.State == "working" {
+		// A drone just started reports no state until Claude Code is up, and its first brief has
+		// not run yet: only a known state that is not working is safe.
+		if running && (t.Status == nil || t.Status.State == "") {
+			return Die("drone %s has not reported a state yet (just started?) — a new task now would replace a brief before it ran. Wait for its report and retry", name)
+		}
+		if running && t.Status.State == "working" {
 			return Die("drone %s is working — a new task now would replace its brief and lose the report of the current one. Wait for its report and retry", name)
 		}
 		if running && e.taskLetterWaits(name) {
 			return Die("drone %s has not read its last task letter yet — a second task would replace that brief before it ran. Wait for its report and retry", name)
 		}
-	}
-	if err := os.MkdirAll(dir, 0o777); err != nil {
-		return Die("task: cannot create %s: %v", dir, err)
 	}
 	// The previous report is kept beside, not deleted: it is often the input to the next task.
 	report := filepath.Join(dir, "report.md")
