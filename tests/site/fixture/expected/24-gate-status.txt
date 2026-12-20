@@ -1,0 +1,8 @@
+--- stdout
+queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.
+gate: FULL (3 of 3 windows):
+  <TIME> g1 ENTER suite 1
+  <TIME> g2 ENTER suite 2
+  <TIME> g3 ENTER suite 3
+--- stderr
+--- exit 3

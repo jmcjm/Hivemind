@@ -1,0 +1,5 @@
+--- stdout
+spawn: kafka  ws=w1 tab=w1:t9 pane=w1:p9 model=opus account=default cwd=<T>/home/work
+sid=<UUID>
+--- stderr
+--- exit 0

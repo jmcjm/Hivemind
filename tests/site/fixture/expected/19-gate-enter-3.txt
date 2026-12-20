@@ -1,0 +1,7 @@
+--- stdout
+gate: entering as window 3 of 3 — already open:
+  <TIME> g1 ENTER suite 1
+  <TIME> g2 ENTER suite 2
+gate: g3 ENTER suite 3
+--- stderr
+--- exit 0

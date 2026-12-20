@@ -1,0 +1,4 @@
+--- stdout
+gate: g1 ENTER suite 1
+--- stderr
+--- exit 0

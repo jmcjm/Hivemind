@@ -6,7 +6,7 @@
 # own lines replaced (fixtures/panel-*.txt): two from Claude Code 2.1.294, which still had a session
 # limit, and panel-week-only.txt from a later one, which shows the week alone; the rest built in the
 # same layout by panel() below.
-# Without an argument it tests the hive of $HIVE_SKILL_DIR, else skill/hive of this checkout.
+# Without an argument it tests the hive of $HIVE_SKILL_DIR.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -16,9 +16,6 @@ if [ -n "${1:-}" ]; then HIVE="$(readlink -f "$1")"; hive_skill_dir "$ROOT" "$(d
 else HIVE="$(hive_skill_dir "$ROOT")/hive" || exit 2; fi
 [ -x "$HIVE" ] || { echo "not executable: $HIVE" >&2; exit 2; }
 echo "testing: $HIVE"
-# GO is set for a compiled hive. The Go hive has no 'hive usage' (folded into 'hive accounts') and
-# shows the per-model weekly limits; the bash hive keeps its 'hive usage' and has no such column.
-GO=; [ "$(head -c 2 "$HIVE")" = '#!' ] || GO=1
 
 T="$(mktemp -d)" && ERRF="$(mktemp)" || { echo "mktemp failed" >&2; exit 2; }
 # world() empties "$T"/* before every section: an empty T would make that /*.
@@ -125,21 +122,17 @@ eq "real panel: week reset Oct 15, 9am"     "$(at '2026-10-15 09:00')" "$(jget w
 parse "$HERE/fixtures/panel-settled.txt" "$(at '2026-10-08 15:49:53')"
 eq "real panel with '93% of your usage' lines: session" 35 "$(jget session_pct <<<"$OUT")"
 eq "real panel with '93% of your usage' lines: week"    10 "$(jget week_pct <<<"$OUT")"
-if [ -n "$GO" ]; then
-  eq "real panel: the per-model week by the panel's name" "Fable=0@$(at '2026-10-15 09:00')" "$(jmodels <<<"$OUT")"
-fi
+eq "real panel: the per-model week by the panel's name" "Fable=0@$(at '2026-10-15 09:00')" "$(jmodels <<<"$OUT")"
 
 panel 100 'Resets 5:29pm (Europe/Berlin)' 100 'Resets Oct 12, 3:59pm (Europe/Berlin)' > "$T/p.txt"
 parse "$T/p.txt" "$(at '2026-10-08 15:31')"
 eq "exhausted: session 100"                 100 "$(jget session_pct <<<"$OUT")"
 eq "exhausted: week 100, not the 77% of the per-model section" 100 "$(jget week_pct <<<"$OUT")"
 eq "reset with minutes: Oct 12, 3:59pm"     "$(at '2026-10-12 15:59')" "$(jget week_reset <<<"$OUT")"
-if [ -n "$GO" ]; then
-  eq "per-model section: its own percentage and reset" "Fable=77@$(at '2026-11-01 01:00')" "$(jmodels <<<"$OUT")"
-  sed 's/(Fable)/(Opus 5)/' "$T/p.txt" > "$T/p2.txt"
-  parse "$T/p2.txt" "$(at '2026-10-08 15:31')"
-  eq "per-model section: any name, not only Fable" "Opus 5=77@$(at '2026-11-01 01:00')" "$(jmodels <<<"$OUT")"
-fi
+eq "per-model section: its own percentage and reset" "Fable=77@$(at '2026-11-01 01:00')" "$(jmodels <<<"$OUT")"
+sed 's/(Fable)/(Opus 5)/' "$T/p.txt" > "$T/p2.txt"
+parse "$T/p2.txt" "$(at '2026-10-08 15:31')"
+eq "per-model section: any name, not only Fable" "Opus 5=77@$(at '2026-11-01 01:00')" "$(jmodels <<<"$OUT")"
 
 panel 0 - 23 'Resets Oct 12, 4pm (Europe/Berlin)' > "$T/p.txt"
 parse "$T/p.txt" "$(at '2026-10-08 15:31')"
@@ -512,7 +505,7 @@ panel 0 - 28 'Resets tomorrow at noon'      > "$FAKE_PANELS/default.txt"
 panel 1 - 1 "$WEEK_IN_3D"                   > "$FAKE_PANELS/gamma.txt"
 run "$HIVE" accounts --refresh
 # The stand-in panels carry a "Current week (Fable)" at 77%, resetting Nov 1: a column of the Go table.
-FABLE=; [ -z "$GO" ] || FABLE='77%, resets Nov 01 01:00 +'
+FABLE='77%, resets Nov 01 01:00 +'
 eq "refresh: exit 0"                             0 "$RC"
 has "refresh: says what it measures"             "accounts: measuring alpha beta default ghost" "$ERR"
 eq "refresh: one session per enabled, usable account" 3 "$(sessions)"
@@ -534,74 +527,49 @@ run "$HIVE" accounts --pick
 like "pick after refresh: the only account with room" '^default — prio 3' "$OUT"
 eq "pick on a fresh cache measures nothing"      3 "$(sessions)"
 
-if [ -n "$GO" ]; then
-  # 'hive usage' is folded into 'hive accounts': gone like any unknown command, with the way there.
-  n=$(sessions)
-  run "$HIVE" usage --account alpha --timeout 5
-  eq "hive usage is gone: exit 1"                1 "$RC"
-  eq "hive usage is gone: nothing on stdout"     "" "$OUT"
-  eq "hive usage is gone: one line"              1 "$(printf '%s\n' "$ERR" | wc -l)"
-  has "hive usage is gone: points to hive accounts" "hive accounts --refresh <account>" "$ERR"
-  eq "hive usage is gone: nothing is measured"   "$n" "$(sessions)"
-  # Its job: one account measured on demand, in hive's own directory, the others left alone.
-  run "$HIVE" accounts --refresh alpha
-  eq "refresh one account: exit 0"               0 "$RC"
-  has "refresh one account: says what it measures" "accounts: measuring alpha — " "$ERR"
-  eq "refresh one account: one session"          $((n + 1)) "$(sessions)"
-  eq "refresh one account: its session is killed" "$(sessions)" "$(kills)"
-  eq "refresh one account: in hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
-  like "refresh one account: the table follows"  "^alpha .* 24% .* 91% .* over threshold: week\$" "$(row alpha)"
-  # What 'hive usage --account' could: an account accounts.conf does not list, or lists disabled,
-  # measured on demand, shown on a line of its own, never picked.
-  panel - - 33 "$WEEK_IN_3D" > "$FAKE_PANELS/delta.txt"
-  run "$HIVE" accounts --refresh delta
-  eq "refresh an account not in accounts.conf: exit 0" 0 "$RC"
-  eq "refresh an account not in accounts.conf: its line" \
-     "delta (not in accounts.conf): week 33%, resets $WEEK_IN_3D_SHOWN; WEEK (Fable) 77%, resets Nov 01 01:00" "$(tail -1 <<<"$OUT")"
-  run "$HIVE" accounts --refresh gamma
-  eq "refresh a disabled account: exit 0"        0 "$RC"
-  eq "refresh a disabled account: its line" \
-     "gamma (disabled in accounts.conf): session 1%; week 1%, resets $WEEK_IN_3D_SHOWN; WEEK (Fable) 77%, resets Nov 01 01:00" "$(tail -1 <<<"$OUT")"
-  like "refresh a disabled account: its row stays disabled" '^gamma .* gamma@example\.com +- +- +- +- +- +disabled$' "$(row gamma | head -1)"
-  eq "each named account is measured"            $((n + 3)) "$(sessions)"
-  run "$HIVE" accounts --pick
-  hasnt "an account measured on demand is never picked" "gamma" "$OUT"
-  mv "$HIVE_DIR/accounts.conf" "$T/accounts.conf.aside"
-  run "$HIVE" accounts --refresh delta
-  eq "refresh one account without accounts.conf: exit 0" 0 "$RC"
-  eq "refresh one account without accounts.conf: only its line" \
-     "delta (not in accounts.conf): week 33%, resets $WEEK_IN_3D_SHOWN; WEEK (Fable) 77%, resets Nov 01 01:00" "$OUT"
-  run "$HIVE" accounts --refresh
-  eq "a refresh of all accounts still needs accounts.conf" 1 "$RC"
-  mv "$T/accounts.conf.aside" "$HIVE_DIR/accounts.conf"
-  : > "$FAKE_PANELS/alpha.noprompt"
-  HIVE_USAGE_TIMEOUT=2 run "$HIVE" accounts --refresh alpha
-  has "refresh one account: bounded by HIVE_USAGE_TIMEOUT" "accounts: alpha: claude did not start in 2s" "$ERR"
-  rm -f "$FAKE_PANELS/alpha.noprompt"
-else
-  run "$HIVE" usage --account alpha --timeout 5
-  has "hive usage still prints the compact panel: account" "account: alpha" "$OUT"
-  has "hive usage still prints the compact panel: session" "Current session" "$OUT"
-  has "hive usage still prints the compact panel: percent" "24% used" "$OUT"
-  has "hive usage still prints the compact panel: reset"   "$SESSION_IN_2H" "$OUT"
-  eq "hive usage kills its session"                "$(sessions)" "$(kills)"
-  eq "hive usage runs in hive's own measurement directory too" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
-  mkdir -p "$T/elsewhere"
-  run "$HIVE" usage --account alpha --cwd "$T/elsewhere" --timeout 5
-  has "hive usage --cwd: measures there"           "$T/elsewhere" "$(session_dirs)"
-  eq "hive usage --cwd: that directory is not pre-trusted" None "$(trusted alpha "$T/elsewhere")"
-
-  # HIVE_USAGE_TIMEOUT bounds hive usage as it bounds a refresh; neither takes anything but seconds.
-  : > "$FAKE_PANELS/alpha.noprompt"
-  HIVE_USAGE_TIMEOUT=2 run "$HIVE" usage --account alpha
-  has "hive usage: bounded by HIVE_USAGE_TIMEOUT"  "claude did not start in 2s" "$ERR"
-  rm -f "$FAKE_PANELS/alpha.noprompt"
-  n=$(sessions)
-  run "$HIVE" usage --account alpha --timeout soon
-  eq "hive usage --timeout that is not seconds: refused" 2 "$RC"
-  has "hive usage --timeout that is not seconds: says so" "--timeout takes whole seconds, not 'soon'" "$ERR"
-  eq "hive usage --timeout that is not seconds: nothing is started" "$n" "$(sessions)"
-fi
+# 'hive usage' is folded into 'hive accounts': gone like any unknown command, with the way there.
+n=$(sessions)
+run "$HIVE" usage --account alpha --timeout 5
+eq "hive usage is gone: exit 1"                1 "$RC"
+eq "hive usage is gone: nothing on stdout"     "" "$OUT"
+eq "hive usage is gone: one line"              1 "$(printf '%s\n' "$ERR" | wc -l)"
+has "hive usage is gone: points to hive accounts" "hive accounts --refresh <account>" "$ERR"
+eq "hive usage is gone: nothing is measured"   "$n" "$(sessions)"
+# Its job: one account measured on demand, in hive's own directory, the others left alone.
+run "$HIVE" accounts --refresh alpha
+eq "refresh one account: exit 0"               0 "$RC"
+has "refresh one account: says what it measures" "accounts: measuring alpha — " "$ERR"
+eq "refresh one account: one session"          $((n + 1)) "$(sessions)"
+eq "refresh one account: its session is killed" "$(sessions)" "$(kills)"
+eq "refresh one account: in hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
+like "refresh one account: the table follows"  "^alpha .* 24% .* 91% .* over threshold: week\$" "$(row alpha)"
+# What 'hive usage --account' could: an account accounts.conf does not list, or lists disabled,
+# measured on demand, shown on a line of its own, never picked.
+panel - - 33 "$WEEK_IN_3D" > "$FAKE_PANELS/delta.txt"
+run "$HIVE" accounts --refresh delta
+eq "refresh an account not in accounts.conf: exit 0" 0 "$RC"
+eq "refresh an account not in accounts.conf: its line" \
+   "delta (not in accounts.conf): week 33%, resets $WEEK_IN_3D_SHOWN; WEEK (Fable) 77%, resets Nov 01 01:00" "$(tail -1 <<<"$OUT")"
+run "$HIVE" accounts --refresh gamma
+eq "refresh a disabled account: exit 0"        0 "$RC"
+eq "refresh a disabled account: its line" \
+   "gamma (disabled in accounts.conf): session 1%; week 1%, resets $WEEK_IN_3D_SHOWN; WEEK (Fable) 77%, resets Nov 01 01:00" "$(tail -1 <<<"$OUT")"
+like "refresh a disabled account: its row stays disabled" '^gamma .* gamma@example\.com +- +- +- +- +- +disabled$' "$(row gamma | head -1)"
+eq "each named account is measured"            $((n + 3)) "$(sessions)"
+run "$HIVE" accounts --pick
+hasnt "an account measured on demand is never picked" "gamma" "$OUT"
+mv "$HIVE_DIR/accounts.conf" "$T/accounts.conf.aside"
+run "$HIVE" accounts --refresh delta
+eq "refresh one account without accounts.conf: exit 0" 0 "$RC"
+eq "refresh one account without accounts.conf: only its line" \
+   "delta (not in accounts.conf): week 33%, resets $WEEK_IN_3D_SHOWN; WEEK (Fable) 77%, resets Nov 01 01:00" "$OUT"
+run "$HIVE" accounts --refresh
+eq "a refresh of all accounts still needs accounts.conf" 1 "$RC"
+mv "$T/accounts.conf.aside" "$HIVE_DIR/accounts.conf"
+: > "$FAKE_PANELS/alpha.noprompt"
+HIVE_USAGE_TIMEOUT=2 run "$HIVE" accounts --refresh alpha
+has "refresh one account: bounded by HIVE_USAGE_TIMEOUT" "accounts: alpha: claude did not start in 2s" "$ERR"
+rm -f "$FAKE_PANELS/alpha.noprompt"
 HIVE_USAGE_TIMEOUT=soon run "$HIVE" accounts --refresh
 has "HIVE_USAGE_TIMEOUT that is not seconds: says so" "HIVE_USAGE_TIMEOUT='soon' is not a whole number of seconds — using 45" "$ERR"
 has "HIVE_USAGE_TIMEOUT that is not seconds: the default applies" "up to 45s per step" "$ERR"
@@ -633,23 +601,13 @@ run "$HIVE" accounts --pick
 like "a logged-out account is never picked"      '^default — ' "$OUT"
 rm -f "$FAKE_PANELS/alpha.login"
 
-if [ -n "$GO" ]; then
-  # Why a measurement failed, without 'hive usage': the refresh says it, the table keeps it, and a
-  # panel the parser does not know is kept, with its path in the status.
-  run "$HIVE" accounts --refresh ghost
-  has "refresh one account that is not logged in: says why" "accounts: ghost: account 'ghost' is not logged in" "$ERR"
-  printf 'something else entirely\n 5%% used\n' > "$FAKE_PANELS/beta.txt"
-  run "$HIVE" accounts --refresh beta
-  has "refresh one account, unreadable panel: the status names the kept panel" "raw panel kept in $HIVE_DIR/usage-panel-beta.txt" "$(row beta)"
-else
-  run "$HIVE" usage --account ghost --cwd "$HOME"
-  eq "hive usage on an account that is not logged in: fails" 1 "$RC"
-  eq "hive usage on an account that is not logged in: nothing on stdout" "" "$OUT"
-  has "hive usage on an account that is not logged in: says why" "account 'ghost' is not logged in" "$ERR"
-  run "$HIVE" usage --account alpha --cwd "$T/nowhere"
-  eq "hive usage in a missing directory: nothing on stdout" "" "$OUT"
-  has "hive usage in a missing directory: says why" "no such directory: $T/nowhere" "$ERR"
-fi
+# Why a measurement failed, without 'hive usage': the refresh says it, the table keeps it, and a
+# panel the parser does not know is kept, with its path in the status.
+run "$HIVE" accounts --refresh ghost
+has "refresh one account that is not logged in: says why" "accounts: ghost: account 'ghost' is not logged in" "$ERR"
+printf 'something else entirely\n 5%% used\n' > "$FAKE_PANELS/beta.txt"
+run "$HIVE" accounts --refresh beta
+has "refresh one account, unreadable panel: the status names the kept panel" "raw panel kept in $HIVE_DIR/usage-panel-beta.txt" "$(row beta)"
 
 # sessions a SIGKILLed hive left behind: no trap ran, so the next measurement sweeps them
 ( exit 0 ) & dead=$!; wait "$dead"
@@ -1016,7 +974,7 @@ parse "$T/p.txt" "$(at '2026-11-04 15:40')"
 eq "rate limited per model: the measurement is not failed" 0 "$RC"
 eq "rate limited per model: the week is read"    97 "$(jget week_pct <<<"$OUT")"
 eq "rate limited per model: the week reset is read" "$(at '2026-11-05 13:00')" "$(jget week_reset <<<"$OUT")"
-[ -z "$GO" ] || eq "rate limited per model: no per-model week" none "$(jmodels <<<"$OUT")"
+eq "rate limited per model: no per-model week" none "$(jmodels <<<"$OUT")"
 printf '   Current session\n   Rate limited until 4:48pm\n\n   Current week (all models)\n   █   34%% used\n' > "$T/p.txt"
 parse "$T/p.txt" "$(at '2026-11-04 15:40')"
 eq "a session section that is there must still carry its percentage" 1 "$RC"
@@ -1078,12 +1036,9 @@ panel - - 85 "$WEEK_IN_3D" > "$FAKE_PANELS/default.txt"
 run "$HIVE" accounts --refresh
 eq "week-only refresh: exit 0"                   0 "$RC"
 hasnt "week-only refresh: nothing failed"        "not understood" "$ERR$OUT"
-if [ -n "$GO" ]; then  # the stand-in panels carry a "Current week (Fable)" at 77%, resetting Nov 1
-  like "week-only refresh: the per-model column"  '^ACCOUNT .* WEEK RESET +WEEK \(Fable\) +STATUS$' "$(sed -n 2p <<<"$OUT")"
-  like "week-only refresh: alpha read"           "^alpha .* 60% +$WEEK_IN_3D_SHOWN +77%, resets Nov 01 01:00 +available <- SELECTED\$" "$(row alpha)"
-else
-  like "week-only refresh: alpha read"           "^alpha .* 60% +$WEEK_IN_3D_SHOWN +available <- SELECTED\$" "$(row alpha)"
-fi
+# The stand-in panels carry a "Current week (Fable)" at 77%, resetting Nov 1.
+like "week-only refresh: the per-model column"  '^ACCOUNT .* WEEK RESET +WEEK \(Fable\) +STATUS$' "$(sed -n 2p <<<"$OUT")"
+like "week-only refresh: alpha read"           "^alpha .* 60% +$WEEK_IN_3D_SHOWN +77%, resets Nov 01 01:00 +available <- SELECTED\$" "$(row alpha)"
 like "week-only refresh: default over its hard 80%" '^default .* 85% .* over threshold: week \(hard\)$' "$(row default)"
 spawned() { grep -cE '^(workspace|tab) create' "$FAKE_HERDR_LOG" || true; }
 run "$HIVE" spawn w1
@@ -1110,8 +1065,6 @@ json.dump(c, open(sys.argv[1], 'w'))
 PY
 }
 cache alpha:60:-:-:40:172800 beta:60:-:-:10:172800 default:60:-:-:5:172800
-run "$HIVE" accounts
-BEFORE="$OUT"
 models alpha "[{\"name\": \"Fable\", \"pct\": 100, \"reset\": $((HIVE_NOW + 172800)), \"reset_text\": null}, {\"name\": \"Opus 5\", \"pct\": 3, \"reset\": $((HIVE_NOW - 60)), \"reset_text\": null}]"
 models beta "[{\"name\": \"Fable\", \"pct\": 12, \"reset\": $((HIVE_NOW + 3600)), \"reset_text\": null}, {\"name\": \"\", \"pct\": 1}, \"junk\"]"
 run "$HIVE" accounts
@@ -1119,14 +1072,10 @@ eq "a cache with model_weeks: exit 0"            0 "$RC"
 run "$HIVE" accounts --pick
 eq "a full model week does not move the pick: information only" "alpha" "${OUT%% —*}"
 run "$HIVE" accounts
-if [ -n "$GO" ]; then
-  like "a column per model, by its name, in order of appearance" '^ACCOUNT +ENGINE +PRIO +THRESHOLD +EMAIL +WEEK +WEEK RESET +WEEK \(Fable\) +WEEK \(Opus 5\) +STATUS$' "$(sed -n 2p <<<"$OUT")"
-  like "a model week resetting with the week shows its percentage alone; one whose reset passed is 0%" '^alpha .* 40% +[A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +100% +0% +available <- SELECTED$' "$(row alpha)"
-  like "a model week with a reset of its own shows it; no model, '-'; malformed items dropped" '^beta .* 10% +[A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +12%, resets [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +- +available$' "$(row beta)"
-  like "an account without model weeks: '-' in each column" '^default .* 5% +[A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +- +- +available$' "$(row default)"
-else
-  eq "the bash hive ignores model_weeks: the table as without them" "$BEFORE" "$OUT"
-fi
+like "a column per model, by its name, in order of appearance" '^ACCOUNT +ENGINE +PRIO +THRESHOLD +EMAIL +WEEK +WEEK RESET +WEEK \(Fable\) +WEEK \(Opus 5\) +STATUS$' "$(sed -n 2p <<<"$OUT")"
+like "a model week resetting with the week shows its percentage alone; one whose reset passed is 0%" '^alpha .* 40% +[A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +100% +0% +available <- SELECTED$' "$(row alpha)"
+like "a model week with a reset of its own shows it; no model, '-'; malformed items dropped" '^beta .* 10% +[A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +12%, resets [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +- +available$' "$(row beta)"
+like "an account without model weeks: '-' in each column" '^default .* 5% +[A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} +- +- +available$' "$(row default)"
 conf <<'EOF'
 account alpha    prio=1  week_threshold=90
 account beta     prio=2  week_threshold=90  disabled

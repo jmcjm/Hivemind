@@ -1,12 +1,9 @@
 #!/usr/bin/env bash
 # tests/run-all.sh — every suite, one exit code: 0 when all passed.
 # Usage: tests/run-all.sh [suite...]   (default: all of them, in the order below)
-# HIVE_SKILL_DIR names the skill directory under test for the suites that drive hive (default: skill/
-# of this checkout); see tests/lib/env.sh. tests/install always tests the files of this checkout.
-# tests/completion is bash-only: it always tests skill/hive of this checkout (the completion files are
-# replaced by cobra in the Go hive), so its green says nothing about a compiled hive's parity.
-# tests/site compares a patched bash hive with a compiled one under site configuration: it needs a Go
-# stage in HIVE_SKILL_DIR and passes, saying so, without one.
+# HIVE_SKILL_DIR names the skill directory under test, a stage of 'hive install --stage <dir>' (see
+# tests/lib/env.sh). Unset, this builds cmd/hive of this checkout (CGO_ENABLED=0) and writes a stage of
+# it into a throwaway directory first.
 # HIVE_SUITE_TIMEOUT (seconds, default 1800) ends a suite that hangs; it then counts as failed.
 set -uo pipefail
 
@@ -28,6 +25,15 @@ ORDER=(install golden ctx clickup accounts main completion site)
 if [ $# -gt 0 ]; then
   for s in "$@"; do [ -n "${SUITE[$s]:-}" ] || { echo "unknown suite: $s (known: ${ORDER[*]})" >&2; exit 2; }; done
   ORDER=("$@")
+fi
+
+if [ -z "${HIVE_SKILL_DIR:-}" ]; then
+  STAGE_TMP="$(mktemp -d)" || exit 2
+  trap 'rm -rf "$STAGE_TMP"' EXIT
+  (cd "$ROOT" && CGO_ENABLED=0 go build -o "$STAGE_TMP/hive" ./cmd/hive) || { echo "cannot build hive" >&2; exit 2; }
+  "$STAGE_TMP/hive" install --stage "$STAGE_TMP/stage" >/dev/null || { echo "cannot write the test stage" >&2; exit 2; }
+  export HIVE_SKILL_DIR="$STAGE_TMP/stage"
+  echo "suites against $("$HIVE_SKILL_DIR/hive" version), staged in $HIVE_SKILL_DIR"
 fi
 
 limit="${HIVE_SUITE_TIMEOUT:-1800}"

@@ -1,0 +1,4 @@
+--- stdout
+--- stderr
+hive: brief refused: no boundary block for: nope (in <T>/hive/rules: analysis common repo review shared). Every line starting with 'Limits:' is a directive, a list item too: reword a sentence that starts so, or put it in a code fence
+--- exit 1

@@ -4,7 +4,7 @@
 # clean --dry-run, prune --dry-run), the herdr calls it made (lossless log) and the files it left.
 # Without arguments it (re)writes the goldens in tests/golden/session/ from the hive under test.
 # With --check it records into a scratch directory and diffs against the goldens; exit 1 on any
-# difference. Run it against the bash hive to make goldens, and with --check against another build.
+# difference. The goldens were recorded from the bash hive; the compiled one has matched them since.
 # HIVE_SKILL_DIR names the skill directory under test (tests/lib/env.sh).
 #
 # Masked before comparing, because they differ from run to run and say nothing about behaviour: the

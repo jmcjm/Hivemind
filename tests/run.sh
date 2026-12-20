@@ -2,8 +2,8 @@
 # tests/run.sh — hermetic tests for hive's coordinator mail path.
 # A fake herdr (tests/fake-herdr/herdr) records every call, so no herdr server is needed.
 # Usage: tests/run.sh [test-function...]   (default: every t_* function)
-# HIVE_SKILL_DIR names the skill directory under test (default: skill/ of this checkout): its 'hive'
-# and the hook scripts next to it, which find their sibling 'hive' through their own path.
+# HIVE_SKILL_DIR names the skill directory under test, a stage of 'hive install --stage <dir>': its
+# 'hive' and the hook shims next to it, which find their sibling 'hive' through their own path.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
@@ -2025,7 +2025,7 @@ t_disk_warning_at_most_once_per_period() {
 }
 
 # --- commands without a test before the parity harness -------------------------
-# Characterisation of the bash hive: what each command prints, types into a pane and exits with.
+# Characterisation: what each command prints, types into a pane and exits with.
 # Exact argv assertions read the lossless call log ($FAKE_HERDR_LOG.jsonl, one JSON array per call).
 
 # called <program> <arg>... — that exact call (every argument whole) is in the lossless log.
@@ -2360,12 +2360,12 @@ t_prune_dry_run_and_without_names() {
 
 t_help_without_arguments() {
   # The help's wording and layout are not contract (cobra regenerates them, plan §1.2): no arguments
-  # exit 0 with a help that names the commands, an unknown command is not taken silently.
+  # exit 0 with a help that names the commands; an unknown command exits 1 and says so.
   "$HIVE" > "$T/out" 2>&1 || fail "hive without arguments exits non-zero"
   grep -qw spawn "$T/out" || fail "the help does not name spawn: $(head -3 "$T/out")"
-  # Its exit code is not pinned: the bash hive exits 0, the owner decided the Go one exits 1 (plan
-  # §4, Q6). Either way it says something.
   "$HIVE" no-such-command > "$T/unknown" 2>&1
+  local rc=$?
+  [ "$rc" = 1 ] || fail "an unknown command exits $rc, not 1"
   [ -s "$T/unknown" ] || fail "an unknown command printed nothing"
 }
 

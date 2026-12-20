@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# tests/site/parity.sh — does a site's configuration make the Go hive say what a patched bash hive says?
+# tests/site/parity.sh — does a site's configuration still make hive say what it said when recorded?
 #
-# A site that used to patch the bash hive (other boundary keywords, more tools taken from drones, a
-# longer brief footer, its own creed, coordinator settings of its own) moves to configuration in the
-# Go hive: hive.conf keys, $HIVE_DIR/text/*.md, coord-settings.local.json. This runs both through the
-# same session and diffs what drones and the coordinator would be given:
+# A site configures hive (other boundary keywords, more tools taken from drones, a longer brief
+# footer, its own creed, coordinator settings of its own) through hive.conf keys, $HIVE_DIR/text/*.md
+# and coord-settings.local.json. This runs hive through one session under that configuration and
+# diffs what drones and the coordinator would be given against a recording of the same session:
 #
 #   - every brief of <cases>/briefs/ sent with 'hive task' to one drone: the output and exit code of
 #     the command, and the drone's brief.md afterwards (a refused brief leaves the one before);
@@ -16,37 +16,36 @@
 #     members appended by a deep merge come last, and Claude Code does not read the order);
 #   - the coordinator's SessionStart hook after a compaction: the creed and the board.
 #
-# Usage: tests/site/parity.sh --bash <dir> --go <dir> --site <dir> --cases <dir> [--keep <dir>]
-#   --bash   the patched bash skill directory (its 'hive', hook scripts and data files)
-#   --go     a Go stage ('hive install --stage <dir>')
-#   --site   files laid into the Go side's HIVE_DIR (hive.conf, text/, coord-settings.local.json,
-#            clickup/...); the bash side gets only its hive.conf, which bash reads for HIVE_CLEAN_* alone
-#   --cases  rules/ (the boundary blocks, both sides) and briefs/*.md
-#   --keep   also copy both recordings there
-# Exit 0 when both recordings are the same, 1 with the diff when they differ, 2 on bad arguments.
+# Usage: tests/site/parity.sh --go <dir> --site <dir> --cases <dir> --expected <dir> [--keep <dir>]
+#   --go        a stage of 'hive install --stage <dir>'
+#   --site      files laid into HIVE_DIR (hive.conf, text/, coord-settings.local.json, clickup/...)
+#   --cases     rules/ (the boundary blocks) and briefs/*.md
+#   --expected  the recording to compare with; to make one, run with --keep and copy what it wrote
+#   --keep      also copy this run's recording there
+# Exit 0 when the recording is the expected one, 1 with the diff when it differs, 2 on bad arguments.
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.." && pwd)"
 . "$ROOT/tests/lib/env.sh"
 
-BASH_SKILL="" GO_SKILL="" SITE="" CASES="" KEEP=""
+GO_SKILL="" SITE="" CASES="" EXPECTED="" KEEP=""
 while [ $# -gt 0 ]; do
   case "$1" in
-    --bash) BASH_SKILL="$2"; shift 2 ;;
     --go) GO_SKILL="$2"; shift 2 ;;
     --site) SITE="$2"; shift 2 ;;
     --cases) CASES="$2"; shift 2 ;;
+    --expected) EXPECTED="$2"; shift 2 ;;
     --keep) KEEP="$2"; shift 2 ;;
-    *) echo "usage: tests/site/parity.sh --bash <dir> --go <dir> --site <dir> --cases <dir> [--keep <dir>]" >&2; exit 2 ;;
+    *) echo "usage: tests/site/parity.sh --go <dir> --site <dir> --cases <dir> --expected <dir> [--keep <dir>]" >&2; exit 2 ;;
   esac
 done
-for v in BASH_SKILL GO_SKILL SITE CASES; do
+for v in GO_SKILL SITE CASES EXPECTED; do
   [ -n "${!v}" ] || { echo "parity: --$(tr 'A-Z_' 'a-z\n' <<<"$v" | head -1) is required" >&2; exit 2; }
 done
-BASH_SKILL="$(hive_skill_dir "$ROOT" "$BASH_SKILL")" || exit 2
 GO_SKILL="$(hive_skill_dir "$ROOT" "$GO_SKILL")" || exit 2
-SITE="$(readlink -f "$SITE")" && CASES="$(readlink -f "$CASES")" || exit 2
+SITE="$(readlink -f "$SITE")" && CASES="$(readlink -f "$CASES")" && EXPECTED="$(readlink -f "$EXPECTED")" || exit 2
 [ -d "$CASES/briefs" ] && [ -d "$CASES/rules" ] || { echo "parity: $CASES needs briefs/ and rules/" >&2; exit 2; }
+[ -d "$EXPECTED" ] || { echo "parity: no recording in $EXPECTED" >&2; exit 2; }
 
 umask 022
 W="$(mktemp -d)"
@@ -63,11 +62,7 @@ record() {
     export HIVE_COORD_DIR="$T/coord" HIVE_CLEAN_WORKTREES="$T/worktrees"
     export HIVE_WATCH_COALESCE=0 HIVE_DISK_WARN_PCT=100 HIVE_SPAWN_RETRY_SLEEP=0
     export PATH="$ROOT/tests/fake-herdr:$PATH"
-    if [ "$side" = go ]; then
-      cp -a "$SITE/." "$HIVE_DIR/"
-    elif [ -f "$SITE/hive.conf" ]; then
-      cp "$SITE/hive.conf" "$HIVE_DIR/hive.conf"
-    fi
+    cp -a "$SITE/." "$HIVE_DIR/"
     rm -rf "$HIVE_DIR/rules"; cp -a "$CASES/rules" "$HIVE_DIR/rules"
     mkdir -p "$HIVE_COORD_DIR"; printf '# coordinator\n' > "$HIVE_COORD_DIR/CLAUDE.md"
     : > "$FAKE_HERDR_LOG"
@@ -120,9 +115,9 @@ record() {
     step gate-status "$hive" gate status
 
     # coord-start for real, with a stand-in claude on PATH that records where it runs, its command
-    # line and the settings file that names, as JSON with sorted keys. Where the settings file lies
-    # differs by design (bash: the patched file in the skill; Go: the shipped one merged with
-    # coord-settings.local.json into HIVE_DIR), so its path is masked and its content compared.
+    # line and the settings file that names, as JSON with sorted keys. The settings file is the
+    # shipped one merged with coord-settings.local.json into HIVE_DIR: its path is masked and its
+    # content compared.
     mkdir -p "$T/bin"
     cat > "$T/bin/claude" <<'CLAUDE'
 #!/usr/bin/env bash
@@ -141,26 +136,23 @@ CLAUDE
     step coord-start-dry-run env HERDR_PANE_ID=w1:p1 "$hive" coord-start --dry-run
     step coord-start env PATH="$T/bin:$PATH" CLAUDE_SETTINGS_OUT="$T/settings.json" HERDR_PANE_ID=w1:p1 "$hive" coord-start -- --continue
     mask < "$T/settings.json" > "$OUT/coord-settings.json"
-    sed -i -E 's#(--settings |^arg: )(<SKILL>/coord-settings\.json|<T>/hive/coord-settings\.merged\.json)$#\1<SETTINGS>#; s#(--settings )(<SKILL>/coord-settings\.json|<T>/hive/coord-settings\.merged\.json)#\1<SETTINGS>#' \
+    sed -i -E 's#(--settings |^arg: )<T>/hive/coord-settings\.merged\.json$#\1<SETTINGS>#; s#(--settings )<T>/hive/coord-settings\.merged\.json#\1<SETTINGS>#' \
       "$OUT"/*-coord-start*.txt
 
     mkdir -p "$T/claude"; printf 'owner\n' > "$T/claude/CLAUDE.md"
-    local hook="$skill/coord-creed-inject.sh" ; local -a run=("$hook")
-    [ -x "$hook" ] || run=(bash "$hook")
     echo '{"session_id":"S1","source":"compact"}' \
-      | CLAUDE_CONFIG_DIR="$T/claude" HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S1 "${run[@]}" \
+      | CLAUDE_CONFIG_DIR="$T/claude" HERDR_PANE_ID=w1:p1 FAKE_SESSION_ID=S1 "$skill/coord-creed-inject.sh" \
       2>&1 | mask > "$OUT/creed-inject.txt"
   )
 }
 
-record bash "$BASH_SKILL"
 record go "$GO_SKILL"
 
 if [ -n "$KEEP" ]; then
-  mkdir -p "$KEEP" && rm -rf "$KEEP/bash" "$KEEP/go" && cp -a "$W/bash/out" "$KEEP/bash" && cp -a "$W/go/out" "$KEEP/go"
+  mkdir -p "$KEEP" && rm -rf "$KEEP/go" && cp -a "$W/go/out" "$KEEP/go"
 fi
-if diff -r -u "$W/bash/out" "$W/go/out" > "$W/diff"; then
-  echo "parity: $(ls "$W/bash/out" | wc -l) recordings match (bash $BASH_SKILL, go $GO_SKILL)"
+if diff -r -u "$EXPECTED" "$W/go/out" > "$W/diff"; then
+  echo "parity: $(ls "$W/go/out" | wc -l) recordings match (expected $EXPECTED, hive $GO_SKILL)"
   exit 0
 fi
 sed -e "s#$W/##g" "$W/diff"
