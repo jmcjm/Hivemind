@@ -7,8 +7,9 @@
 # What isolates it: a throwaway HOME and XDG dirs, HC_SESSION=hchive-test with a runtime dir of its
 # own (which also keeps hc out of systemd and lingering), and a network namespace with only
 # loopback up, so neither the core nor Claude Code can reach anything but the stand-in Messages
-# API (fake-anthropic.py). Claude Code gets a throwaway CLAUDE_CONFIG_DIR with onboarding, the
-# dummy API key and folder trust settled, so no dialog waits for a person.
+# API (fake-anthropic.py). Claude Code's default account is the throwaway HOME's (~/.claude.json,
+# ~/.claude linked to $SB/claude), with onboarding, the dummy API key and folder trust settled, so
+# no dialog waits for a person; sb_account adds a named one (~/.claude-<name>).
 #
 # Sets SB (sandbox root), SB_RT (runtime dir), SB_API_LOG.
 
@@ -23,7 +24,7 @@ sb_env() {
     "XDG_DATA_HOME=$SB/home/.local/share" "XDG_CACHE_HOME=$SB/home/.cache" \
     "XDG_RUNTIME_DIR=$SB_RT" HC_SESSION=hchive-test \
     "PATH=$SB/bin:/usr/local/bin:/usr/bin:/bin" LC_ALL=C.UTF-8 TZ=UTC DO_NOT_TRACK=1 \
-    "CLAUDE_CONFIG_DIR=$SB/claude" "ANTHROPIC_API_KEY=$SB_KEY" \
+    "ANTHROPIC_API_KEY=$SB_KEY" \
     "ANTHROPIC_BASE_URL=http://127.0.0.1:$SB_PORT" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
     DISABLE_AUTOUPDATER=1 "HIVE_DIR=$SB/hc-hive" "HIVE_SHARED_DIR=$SB/herdr-hive"
 }
@@ -40,9 +41,9 @@ sb() {
 # sb_alive: the sandbox's namespace keepers still run.
 sb_alive() { kill -0 "$(cat "$SB/keeper.pid")" 2>/dev/null && kill -0 "$(cat "$SB/inner.pid")" 2>/dev/null; }
 
-# sb_trust <dir>: Claude Code starts in <dir> without the folder-trust dialog.
+# sb_trust <dir> [<.claude.json>]: Claude Code starts in <dir> without the folder-trust dialog.
 sb_trust() {
-  python3 -I - "$SB/claude/.claude.json" "$1" <<'EOF'
+  python3 -I - "${2:-$SB/home/.claude.json}" "$1" <<'EOF'
 import json, sys
 path, folder = sys.argv[1], sys.argv[2]
 d = json.load(open(path))
@@ -50,6 +51,21 @@ d.setdefault("projects", {})[folder] = {"hasTrustDialogAccepted": True, "hasComp
                                         "allowedTools": []}
 json.dump(d, open(path, "w"))
 EOF
+}
+
+# sb_seed <config dir> <.claude.json>: an account past onboarding, with the dummy key approved.
+sb_seed() {
+  printf '{"skipDangerousModePermissionPrompt":true,"autoUpdates":false}\n' >"$1/settings.json"
+  printf '{"hasCompletedOnboarding":true,"theme":"dark","bypassPermissionsModeAccepted":true,"autoUpdates":false,"customApiKeyResponses":{"approved":["%s"],"rejected":[]},"projects":{}}\n' \
+    "${SB_KEY: -20}" >"$2"
+}
+
+# sb_account <name>: a named Claude account, ~/.claude-<name>, that hive takes as logged in.
+sb_account() {
+  local d=$SB/home/.claude-$1
+  mkdir -p "$d"
+  printf '{}\n' >"$d/.credentials.json"
+  sb_seed "$d" "$d/.claude.json"
 }
 
 sb_up() {
@@ -63,9 +79,8 @@ sb_up() {
   ln -s "$bin/claude" "$SB/bin/claude"
   ln -s "$hchive" "$SB/bin/hc-hive"
   printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
-  printf '{"skipDangerousModePermissionPrompt":true,"autoUpdates":false}\n' >"$SB/claude/settings.json"
-  printf '{"hasCompletedOnboarding":true,"theme":"dark","bypassPermissionsModeAccepted":true,"autoUpdates":false,"customApiKeyResponses":{"approved":["%s"],"rejected":[]},"projects":{}}\n' \
-    "${SB_KEY: -20}" >"$SB/claude/.claude.json"
+  ln -s "$SB/claude" "$SB/home/.claude"
+  sb_seed "$SB/claude" "$SB/home/.claude.json"
   sb_trust "$SB/work"
   sb_trust "$SB/hc-hive/coord"
   # The keeper is the namespace: loopback up, then a user namespace mapped back to our own uid,

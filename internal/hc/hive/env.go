@@ -8,8 +8,10 @@
 // and turns into a wake-up. The hooks ride in --settings files, never in ~/.claude/settings.json.
 //
 // Data lives in HIVE_DIR (default ~/.hc-hive), with the layout of today's hive where the two
-// overlap (drones/<name>/, mail/<who>/, fronts/<name>/); the boundary blocks are shared with it
-// (HIVE_RULES_DIR, else HIVE_SHARED_DIR/rules, HIVE_SHARED_DIR defaulting to ~/.herdr-hive).
+// overlap (drones/<name>/, mail/<who>/, fronts/<name>/). What belongs to the machine is shared
+// with today's hive by path, in HIVE_SHARED_DIR (default ~/.herdr-hive): the boundary blocks (or
+// HIVE_RULES_DIR), the gate, accounts.conf and the usage cache, and the settings for them in its
+// hive.conf.
 package hive
 
 import (
@@ -48,9 +50,13 @@ const (
 type Env struct {
 	Cfg     *config.Config
 	Machine paths.Machine
-	Front   paths.Front
-	Core    *core.Client
-	Getenv  func(string) string
+	// Shared are today's hive's machine paths and settings (HIVE_SHARED_DIR): gate, accounts and
+	// its drones, whose names hc-hive drones must not take.
+	Shared    paths.Machine
+	SharedCfg *config.Config
+	Front     paths.Front
+	Core      *core.Client
+	Getenv    func(string) string
 	// Exe is the absolute path of hc-hive, written into the hooks of the settings files.
 	Exe string
 	Out io.Writer
@@ -81,6 +87,16 @@ func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 		shared = filepath.Join(cfg.Home, ".herdr-hive")
 	}
 	m.Rules = cfg.String("HIVE_RULES_DIR", filepath.Join(shared, "rules"))
+	sharedCfg, err := config.LoadEnv(func(k string) (string, bool) {
+		if k == "HIVE_DIR" {
+			return shared, true
+		}
+		return lookup(k)
+	})
+	if err != nil {
+		return nil, err
+	}
+	sharedCfg.Warn = errw
 	exe, err := os.Executable()
 	if err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
@@ -88,15 +104,17 @@ func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 		}
 	}
 	return &Env{
-		Cfg:     cfg,
-		Machine: m,
-		Front:   m.Front(""),
-		Core:    &core.Client{Socket: core.Locate(getenv)},
-		Getenv:  getenv,
-		Exe:     exe,
-		Out:     out,
-		Err:     errw,
-		Now:     time.Now,
+		Cfg:       cfg,
+		Machine:   m,
+		Shared:    paths.NewMachine(sharedCfg),
+		SharedCfg: sharedCfg,
+		Front:     m.Front(""),
+		Core:      &core.Client{Socket: core.Locate(getenv)},
+		Getenv:    getenv,
+		Exe:       exe,
+		Out:       out,
+		Err:       errw,
+		Now:       time.Now,
 	}, nil
 }
 
@@ -122,7 +140,8 @@ func newSessionID() string {
 
 // passEnv are the caller's variables every hc-hive terminal gets: a core started by systemd has
 // the login environment, not the caller's, and only terminal.run's env reaches the program.
-var passEnv = []string{"PATH", "CLAUDE_CONFIG_DIR", "HIVE_SHARED_DIR", "HIVE_RULES_DIR"}
+// CLAUDE_CONFIG_DIR is not among them: the coordinator takes the caller's, a drone its account's.
+var passEnv = []string{"PATH", "HIVE_SHARED_DIR", "HIVE_RULES_DIR"}
 
 func (e *Env) termEnv(kv ...string) map[string]string {
 	env := map[string]string{"HIVE_DIR": e.Machine.Dir, "HIVE_FRONT": e.Front.Label()}
@@ -132,7 +151,9 @@ func (e *Env) termEnv(kv ...string) map[string]string {
 		}
 	}
 	for i := 0; i+1 < len(kv); i += 2 {
-		env[kv[i]] = kv[i+1]
+		if kv[i+1] != "" { // an empty CLAUDE_CONFIG_DIR is a config dir named "", not the default
+			env[kv[i]] = kv[i+1]
+		}
 	}
 	return env
 }

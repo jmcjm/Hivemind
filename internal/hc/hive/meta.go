@@ -22,10 +22,12 @@ type Session struct {
 	SessionID string `json:"session_id"`
 	// Argv is the command line without the brief prompt: what a resume starts again, with the
 	// session flags replaced (ResumeArgv).
-	Argv    []string `json:"argv"`
-	Cwd     string   `json:"cwd"`
-	Started string   `json:"started"`
-	Task    string   `json:"task,omitempty"`
+	Argv []string `json:"argv"`
+	Cwd  string   `json:"cwd"`
+	// Account is the Claude account a drone runs on, as shown ("default" for ~/.claude).
+	Account string `json:"account,omitempty"`
+	Started string `json:"started"`
+	Task    string `json:"task,omitempty"`
 	// Extra are the keys plugins wrote (a brief gate's clickup_task, modules …): kept on every
 	// rewrite.
 	Extra map[string]jsontext.Value `json:",unknown"`

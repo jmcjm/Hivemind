@@ -22,6 +22,11 @@
 #      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
 #      sync job reading hc-hive's state, and its ct command.
 #   6. control: a prompt typed with hc send is caught by the check that found none above.
+#   7. accounts and gate, shared with today's hive: a new drone lands on the account with room in
+#      accounts.conf, or on the one --account names; only a named account puts CLAUDE_CONFIG_DIR
+#      into its environment; a full account is refused. A gate window held by a drone of today's
+#      hive blocks an hc-hive drone and the reverse; a drone name today's hive uses is refused; a
+#      caller's or a core's CLAUDE_CONFIG_DIR never reaches a default-account drone.
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -51,7 +56,8 @@ wait_for() {
 "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
 BUILD=$(mktemp -d)
 (cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup &&
-  CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu) || { echo "cannot build hc-hive, hive-clickup or fakecu" >&2; exit 2; }
+  CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu && CGO_ENABLED=0 go build -o "$BUILD/hive" ./cmd/hive) ||
+  { echo "cannot build hc-hive, hive-clickup, fakecu or hive" >&2; exit 2; }
 unshare -rn true 2>/dev/null || { echo "unprivileged user and network namespaces are unavailable" >&2; exit 2; }
 
 source "$HERE/sandbox.sh"
@@ -154,7 +160,7 @@ for t in hive-coord d1 d2 d3; do wait_for 60 idle "$t"; done
 # drone's brief pointer would be something typed into it.
 typed() { # typed <session-id>: human-origin prompts that are not a brief pointer; fails without a transcript
   local f
-  [ -n "$1" ] && f=$(find "$SB/claude/projects" -name "$1.jsonl" | head -1)
+  [ -n "$1" ] && f=$(find -L "$SB/home" -path '*/projects/*' -name "$1.jsonl" | head -1)
   [ -n "$f" ] || { echo "no transcript for '$1'" >&2; return 2; }
   python3 -I - "$f" <<'EOF'
 import json, re, sys
@@ -339,6 +345,99 @@ echo "=== 6. control: the transcript check catches typing"
 sb hc send d2 "TYPED-BY-HC-SEND" >/dev/null
 typed_into_d2() { local out; out=$(typed "$(json "$H/drones/d2/meta.json" 'd["session_id"]')") && [ -n "$out" ]; }
 check "an hc send into d2 shows up as a typed prompt" wait_for 30 typed_into_d2
+
+echo "=== 7. accounts and gate, shared with today's hive"
+S=$SB/herdr-hive
+sb_account alt
+sb_account spare
+cat >"$S/accounts.conf" <<EOF
+max_age = 60
+account spare    prio=1
+account alt      prio=2
+account default  prio=3
+EOF
+python3 -I - "$S/usage-cache.json" <<'EOF'
+import json, sys, time
+now = int(time.time())
+week = {"spare": 100, "alt": 10, "default": 5}
+json.dump({"accounts": {n: {"measured_at": now, "session_pct": None, "session_reset": None, "session_reset_text": None,
+                            "week_pct": p, "week_reset": now + 3 * 86400, "week_reset_text": None} for n, p in week.items()}},
+          open(sys.argv[1], "w"))
+EOF
+envbrief() { # envbrief <drone> <file>: the drone reports the CLAUDE_CONFIG_DIR its tools see
+  cat >"$2" <<EOF
+# Brief $1
+Rules: sandbox
+## Task
+FAKE-RUN: printf 'STATUS: DONE\\n## Result\\ncfg=%s\\n' "\${CLAUDE_CONFIG_DIR-unset}" > $H/drones/$1/report.md
+EOF
+}
+account_of() { json "$H/drones/$1/meta.json" 'd.get("account", "")'; }
+envbrief da "$SB/work/da.md"
+check "task da with no --account" sb hc-hive task da "$SB/work/da.md"
+check "da lands on alt, the account with room (spare is full)" test "$(account_of da)" = alt
+check "da runs with alt's CLAUDE_CONFIG_DIR" wait_for 90 grep -qx "cfg=$SB/home/.claude-alt" "$H/drones/da/report.md"
+envbrief db "$SB/work/db.md"
+check "task db --account default, from a caller on another account" sb env "CLAUDE_CONFIG_DIR=$SB/home/.claude-spare" hc-hive task db "$SB/work/db.md" --account default
+check "db runs with no CLAUDE_CONFIG_DIR (the default account)" wait_for 90 grep -qx 'cfg=unset' "$H/drones/db/report.md"
+envbrief dc "$SB/work/dc.md"
+full_refused() { ! sb hc-hive task dc "$SB/work/dc.md" --account spare 2>"$SB/refusal.txt" && grep -q 'account spare has no room' "$SB/refusal.txt"; }
+check "a named account without room is refused" full_refused
+check "nothing was started for dc" test ! -e "$H/drones/dc/meta.json"
+wait_for 60 idle da
+envbrief da "$SB/work/da2.md"
+moved_refused() { ! sb hc-hive task da "$SB/work/da2.md" --account default 2>"$SB/refusal.txt" && grep -q 'runs on account alt' "$SB/refusal.txt"; }
+check "--account for a running drone on another account is refused" moved_refused
+
+gate_rc() { # gate_rc <want> <command...>: the command's exit code is <want>
+  local want=$1; shift
+  "$@" >/dev/null 2>&1; [ "$?" = "$want" ]
+}
+printf 'HIVE_GATE_CAPACITY=1\n' >"$S/hive.conf"
+# tui_hive [VAR=value...] hive <args...>: today's hive on the shared dir. It wants herdr on PATH but
+# its gate never calls it, so a stub that fails stands in, on a PATH only these calls get.
+mkdir -p "$SB/tui-bin" && printf '#!/bin/sh\nexit 1\n' >"$SB/tui-bin/herdr" && chmod +x "$SB/tui-bin/herdr" && ln -s "$BUILD/hive" "$SB/tui-bin/hive"
+tui_hive() { sb env "HIVE_DIR=$S" "PATH=$SB/tui-bin:$SB/bin:/usr/bin:/bin" "$@"; }
+check "a drone of today's hive enters the gate" gate_rc 0 tui_hive HIVE_DRONE=tui1 hive gate enter 'tui build, ~1 min'
+cat >"$SB/work/dg.md" <<EOF
+# Brief dg
+Rules: sandbox
+## Task
+FAKE-RUN: hc-hive gate enter 'dg build, ~1 min'; printf 'STATUS: DONE\\n## Result\\ngate=%s\\n' "\$?" > $H/drones/dg/report.md
+EOF
+check "task dg" sb hc-hive task dg "$SB/work/dg.md"
+check "the hc-hive drone is refused while today's drone holds the window" wait_for 90 grep -qx 'gate=3' "$H/drones/dg/report.md"
+check "today's drone releases" gate_rc 0 tui_hive HIVE_DRONE=tui1 hive gate release
+check "an hc-hive drone enters" gate_rc 0 sb env HIVE_DRONE=dg hc-hive gate enter 'dg build, ~1 min'
+check "today's drone is refused while the hc-hive drone holds the window" gate_rc 3 tui_hive HIVE_DRONE=tui1 hive gate enter 'tui build, ~1 min'
+check "today's gate status names the hc-hive drone" grep -q ' dg ENTER ' <<<"$(tui_hive hive gate status 2>&1)"
+check "the hc-hive drone releases" gate_rc 0 sb env HIVE_DRONE=dg hc-hive gate release
+check "today's coordinator enters" gate_rc 0 tui_hive hive gate enter 'coord proof, ~1 min'
+sb hc-hive gate release >/dev/null 2>&1
+check "the hc-hive coordinator's release leaves today's coordinator's window open" gate_rc 3 tui_hive hive gate status
+tui_hive hive gate release >/dev/null 2>&1
+
+mkdir -p "$S/drones/tuidrone"
+brief tuidrone "never" "$SB/work/tuidrone.md"
+name_refused() { ! sb hc-hive task tuidrone "$SB/work/tuidrone.md" 2>"$SB/refusal.txt" && grep -q "taken by today's hive" "$SB/refusal.txt"; }
+check "a drone name today's hive uses is refused" name_refused
+check "nothing was started for it" test ! -e "$H/drones/tuidrone/meta.json"
+
+# The core gives every terminal its environment under the terminal's own: a caller's account must
+# not reach it, and a default-account drone must not take one a core carries anyway.
+core_env_clean() { local pid; pid=$(sb hc server status | json - 'd["pid"]') && [ -n "$pid" ] && ! tr '\0' '\n' <"/proc/$pid/environ" | grep -q '^CLAUDE_CONFIG_DIR='; }
+sb hc server stop >/dev/null 2>&1
+check "coord-start from a caller on another account auto-starts the core" sb env "CLAUDE_CONFIG_DIR=$SB/home/.claude-spare" hc-hive coord-start
+check "the core it started carries no CLAUDE_CONFIG_DIR" core_env_clean
+envbrief de "$SB/work/de.md"
+check "task de --account default" sb env "CLAUDE_CONFIG_DIR=$SB/home/.claude-spare" hc-hive task de "$SB/work/de.md" --account default
+check "de runs with no CLAUDE_CONFIG_DIR" wait_for 90 grep -qx 'cfg=unset' "$H/drones/de/report.md"
+sb hc server stop >/dev/null 2>&1
+check "a core started with CLAUDE_CONFIG_DIR in its own environment" sb env "CLAUDE_CONFIG_DIR=$SB/home/.claude-spare" hc server start
+check "coord-start on it" sb hc-hive coord-start
+envbrief df "$SB/work/df.md"
+check "task df --account default" sb hc-hive task df "$SB/work/df.md" --account default
+check "df runs with no CLAUDE_CONFIG_DIR, whatever the core carries" wait_for 90 grep -qx 'cfg=unset' "$H/drones/df/report.md"
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

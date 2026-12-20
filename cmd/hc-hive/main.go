@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmcjm/Hivemind/internal/gate"
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
 	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
@@ -23,6 +24,8 @@ import (
 
 // Set by a release build: -ldflags "-X main.version=<tag>".
 var version = "dev"
+
+const gateUsage = "usage: hc-hive gate enter|release|status|queue|force-release [description]"
 
 // selfName stands for "named after the session" in --remote-control without a value.
 const selfName = "\x00self"
@@ -126,7 +129,7 @@ func newRoot() *cobra.Command {
 
 	var to hive.TaskOptions
 	task := &cobra.Command{
-		Use:   "task <drone> <brief|-> [--cwd DIR] [--model M] [--remote-control[=name]] [-- <claude args>...]",
+		Use:   "task <drone> <brief|-> [--cwd DIR] [--account NAME [--force]] [--model M] [--remote-control[=name]] [-- <claude args>...]",
 		Short: "give a drone its brief: starts it under the coordinator, or wakes the running one with a letter",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -143,6 +146,8 @@ func newRoot() *cobra.Command {
 	}
 	launchFlags(task, &to.LaunchOptions)
 	task.Flags().StringVar(&to.Cwd, "cwd", "", "the drone's working directory (default: here)")
+	task.Flags().StringVar(&to.Account, "account", "", "the Claude account to start on: default, or NAME for ~/.claude-NAME (default: HIVE_ACCOUNT, else the pick from accounts.conf)")
+	task.Flags().BoolVar(&to.Force, "force", false, "start on a named account that has no room")
 
 	var body, kind string
 	send := &cobra.Command{
@@ -190,6 +195,50 @@ func newRoot() *cobra.Command {
 		},
 	}
 
+	gateCmd := &cobra.Command{
+		Use:   "gate enter|release|status|queue|force-release [description]",
+		Short: "the machine window for full gates, one queue with today's hive",
+		Long: "The machine gate shared with today's hive (its gate.log, queue and HIVE_GATE_CAPACITY): a window held by\n" +
+			"a drone of either hive counts for both. enter '<what, ~N min>' (exit 3 at capacity), release, status\n" +
+			"(0 free, 3 busy, 4 no entries), queue [list|set <names…>|pop|clear], force-release <drone> '<reason>'.",
+		Args: cobra.ArbitraryArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			if len(args) == 0 || args[0] == "" {
+				return &hive.ExitError{Code: gate.Usage, Msg: gateUsage}
+			}
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			g := e.Gate()
+			sub, rest := args[0], args[1:]
+			var rc int
+			switch sub {
+			case "enter":
+				rc = g.Enter(strings.Join(rest, " "))
+			case "release":
+				rc = g.Release(strings.Join(rest, " "))
+			case "force-release":
+				if len(rest) == 0 || rest[0] == "" {
+					return &hive.ExitError{Code: gate.Usage, Msg: "usage: hc-hive gate force-release <drone> '<reason>'"}
+				}
+				rc = g.ForceRelease(rest[0], strings.Join(rest[1:], " "))
+			case "status":
+				rc = g.Status()
+			case "queue":
+				rc = g.Queue(rest)
+			default:
+				return &hive.ExitError{Code: gate.Usage, Msg: gateUsage}
+			}
+			if rc != 0 {
+				return &hive.ExitError{Code: rc}
+			}
+			return nil
+		},
+	}
+	// A description is free text: nothing after the subcommand is read as a flag.
+	gateCmd.Flags().SetInterspersed(false)
+
 	ver := &cobra.Command{
 		Use:   "version",
 		Short: "print the version",
@@ -233,7 +282,7 @@ func newRoot() *cobra.Command {
 	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
-	root.AddCommand(coordStart, task, send, inbox, hook, ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, gateCmd, hook, ver, state, pluginCmd)
 	return root
 }
 
