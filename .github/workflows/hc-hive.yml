@@ -2,14 +2,22 @@ name: hc-hive
 
 # hc-hive against the pinned hc core and Claude Code, in a sandbox with loopback only: the suite
 # never reaches Anthropic; a local stand-in plays the Messages API. Today's hive has its own
-# workflows; this one builds and tests only cmd/hc-hive and internal/hc.
-# The paths are cmd/hc-hive and every internal package it imports (go list -deps ./cmd/hc-hive).
+# workflows; this one builds and tests only cmd/hc-hive and internal/hc (and builds the ClickUp
+# plugin the suite runs against it).
+# The paths are cmd/hc-hive and every package it imports, plus the ClickUp plugin and its fake
+# that the suite runs against hc-hive (go list -deps ./cmd/hc-hive ./cmd/hive-clickup ./tests/clickup/fakecu).
 on:
   push:
     branches: [main]
     paths:
       - "cmd/hc-hive/**"
+      - "cmd/hive-clickup/**"
       - "internal/hc/**"
+      - "internal/clickupfake/**"
+      - "internal/plugin/**"
+      - "pkg/hiveplugin/**"
+      - "plugins/clickup/**"
+      - "tests/clickup/fakecu/**"
       - "internal/accounts/**"
       - "internal/alert/**"
       - "internal/archive/**"
@@ -33,7 +41,13 @@ on:
   pull_request:
     paths:
       - "cmd/hc-hive/**"
+      - "cmd/hive-clickup/**"
       - "internal/hc/**"
+      - "internal/clickupfake/**"
+      - "internal/plugin/**"
+      - "pkg/hiveplugin/**"
+      - "plugins/clickup/**"
+      - "tests/clickup/fakecu/**"
       - "internal/accounts/**"
       - "internal/alert/**"
       - "internal/archive/**"

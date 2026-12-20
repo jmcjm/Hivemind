@@ -14,7 +14,14 @@
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
 #      prompt, and the recorded argv a resume starts from keeps it.
-#   4. control: a prompt typed with hc send is caught by the check that found none above.
+#   4. fronts: a second front's coordinator runs beside the first, in its own app space; its
+#      drones nest under it, its mail stays in its front, hc's label filter lists only its own
+#      terminals, drone names are unique across fronts, and a letter crosses fronts as
+#      <front>:coord.
+#   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
+#      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
+#      sync job reading hc-hive's state, and its ct command.
+#   6. control: a prompt typed with hc send is caught by the check that found none above.
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -43,7 +50,8 @@ wait_for() {
 
 "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
 BUILD=$(mktemp -d)
-(cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive) || { echo "cannot build hc-hive" >&2; exit 2; }
+(cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup &&
+  CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu) || { echo "cannot build hc-hive, hive-clickup or fakecu" >&2; exit 2; }
 unshare -rn true 2>/dev/null || { echo "unprivileged user and network namespaces are unavailable" >&2; exit 2; }
 
 source "$HERE/sandbox.sh"
@@ -65,10 +73,12 @@ turn() { term "$1" 'd["turn"]'; }
 idle() { local s; s=$(term "$1" '(d.get("status") or {}).get("state") or ""') && [ -n "$s" ] && [ "$s" != working ]; }
 turn_above() { [ "$(turn "$1")" -gt "$2" ] && idle "$1"; }
 has_file() { [ -s "$1" ]; }
-# acked <drone>: the coordinator's answer to the drone's report was written and read.
-acked() { grep -ls 'ack: report read' "$H/mail/.archive/"*-coord.json | xargs -r grep -qs "\"to\": \"$1\""; }
-# mailbox_empty <who>: the mailbox exists (its ear made it) and holds no letter.
-mailbox_empty() { [ -d "$H/mail/$1" ] && [ -z "$(ls "$H/mail/$1/")" ]; }
+# acked_in <front dir> <drone>: the front coordinator's answer to the drone's report was written and read.
+acked_in() { grep -ls 'ack: report read' "$1/mail/.archive/"*-coord.json | xargs -r grep -qs "\"to\": \"$2\""; }
+acked() { acked_in "$H" "$1"; }
+# mailbox_empty_in <front dir> <who>: the mailbox exists (its ear made it) and holds no letter.
+mailbox_empty_in() { [ -d "$1/mail/$2" ] && [ -z "$(ls "$1/mail/$2/")" ]; }
+mailbox_empty() { mailbox_empty_in "$H" "$1"; }
 # same <a> <b>: two values that are equal and not empty.
 same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
 
@@ -158,13 +168,14 @@ for line in open(sys.argv[1]):
         print(repr(text[:200]))
 EOF
 }
-for who in coord d1 d2; do
-  meta=$H/drones/$who/meta.json; [ "$who" = coord ] && meta=$H/coord.json
-  sid=$(json "$meta" 'd["session_id"]')
-  out=$(typed "$sid"); rc=$?
-  check "nothing typed into the prompt of $who (transcript)" test "$rc" = 0 -a -z "$out"
+untyped() { # untyped <label> <meta.json>
+  local out rc
+  out=$(typed "$(json "$2" 'd["session_id"]')"); rc=$?
+  check "nothing typed into the prompt of $1 (transcript)" test "$rc" = 0 -a -z "$out"
   [ -n "$out" ] && echo "$out"
-done
+}
+untyped coord "$H/coord.json"
+for who in d1 d2; do untyped "$who" "$H/drones/$who/meta.json"; done
 # api_untyped: every prompt the stand-in API saw is a brief pointer or a hook wake-up; fails when
 # it saw no request at all.
 api_untyped() {
@@ -207,7 +218,124 @@ check "the coordinator runs with --remote-control hive-coord" test "$(term hive-
 check "d2 runs with --remote-control d2 before its prompt" test "$(term d2 'd["argv"][d["argv"].index("--remote-control")+1]+" "+d["argv"][-2]')" = "d2 --"
 check "d2's recorded argv (what a resume starts) keeps it and holds no prompt" test "$(json "$H/drones/d2/meta.json" '("--remote-control" in d["argv"], "--" in d["argv"])')" = "(True, False)"
 
-echo "=== 4. control: the transcript check catches typing"
+echo "=== 4. fronts: a second front beside the default one"
+W=$H/fronts/web
+cat >"$SB/work/w1.md" <<EOF
+# Brief w1
+Rules: sandbox
+## Task
+FAKE-RUN: hc-hive send coord 'w1 says hello' --body 'from inside front web'
+FAKE-RUN: printf 'STATUS: DONE\\n## Result\\nw1 first\\n' > $W/drones/w1/report.md
+EOF
+refused_with() { # refused_with <text> <command...>: fails in the sandbox and says text on stderr
+  local want=$1; shift
+  ! sb "$@" 2>"$SB/refusal.txt" && grep -q -- "$want" "$SB/refusal.txt"
+}
+check "a task for a front no coordinator made is refused" refused_with "unknown front 'web'" hc-hive --front web task w1 "$SB/work/w1.md"
+check "coord-start --front web" sb hc-hive --front web coord-start
+check "the web coordinator settles" wait_for 60 idle hive-coord-web
+check "the default coordinator still runs, the same terminal" same "$(term hive-coord 'd["address"]')" "$COORD"
+WCOORD=$(json "$W/coord.json" 'd["terminal"]')
+check "the web coordinator has a terminal of its own" test -n "$WCOORD" -a "$WCOORD" != "$COORD"
+check "it is placed in its own app space and labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["hive.front"]')" = "hive-web web"
+check "a second coord-start --front web leaves it alone" grep -q "runs already in $WCOORD" <<<"$(sb hc-hive --front web coord-start)"
+check "task w1 in front web" sb hc-hive --front web task w1 "$SB/work/w1.md"
+check "w1 writes its report" wait_for 90 has_file "$W/drones/w1/report.md"
+check "the web coordinator is woken and answers w1" wait_for 90 acked_in "$W" w1
+check "w1 is woken by the answer and reads it" wait_for 60 mailbox_empty_in "$W" w1
+for t in hive-coord hive-coord-web w1; do wait_for 60 idle "$t"; done
+check "w1 nests under the web coordinator" test "$(term w1 'd["parent"]')" = "$WCOORD"
+names_by_front() { sb hc ls --json --label "hive.front=$1" | json - '",".join(sorted(t["name"] for t in d["terminals"]))'; }
+check "hc ls by front label: the web coordinator and w1 only" test "$(names_by_front web)" = "hive-coord-web,w1"
+check "hc ls by front label: the default coordinator and its drones only" test "$(names_by_front default)" = "d1,d2,d3,hive-coord"
+check "w1's own letter (front from its HIVE_FRONT) reached the web coordinator" grep -qs 'w1 says hello' "$W/mail/.archive/"*-w1.json
+check "and so did w1's turn letter" grep -qs 'turn ended (report: DONE)' "$W/mail/.archive/"*-w1.json
+check "no letter of w1 reached the default coordinator" test -z "$(ls "$H/mail/coord/" "$H/mail/.archive/" | grep -- '-w1\.json$')"
+check "a drone name is unique across fronts" refused_with "belongs to front default" hc-hive --front web task d1 "$SB/work/w1.md"
+tw=$(turn hive-coord-web)
+check "the default coordinator writes to web:coord" sb hc-hive send web:coord 'cross-front hello' --body 'from the default front'
+cross_read() { grep -qs '"from": "default:coord"' "$W/mail/.archive/"*-default:coord.json && mailbox_empty_in "$W" coord; }
+check "the web coordinator is woken and reads it, from default:coord" wait_for 60 cross_read
+check "its woken turn ran" wait_for 60 turn_above hive-coord-web "$tw"
+check "the default coordinator's mail never held it" test -z "$(grep -ls 'cross-front hello' "$H/mail/coord/"* "$H/mail/.archive/"* 2>/dev/null)"
+check "a drone of web writes to default:coord" sb env HIVE_DRONE=w1 HIVE_FRONT=web hc-hive send default:coord 'w1 across' --body x
+check "it lands with the default coordinator, from web:w1" wait_for 30 grep -qs '"from": "web:w1"' "$H/mail/coord/"*-web:w1.json "$H/mail/.archive/"*-web:w1.json
+for t in hive-coord hive-coord-web w1; do wait_for 60 idle "$t"; done
+untyped "the web coordinator" "$W/coord.json"
+untyped w1 "$W/drones/w1/meta.json"
+
+echo "=== 5. plugins: today's ClickUp plugin, unchanged, against hc-hive"
+CU=$H/clickup FAKE_CU=$SB/cu
+mkdir -p "$H/plugins/bin" "$CU" "$FAKE_CU/tasks" "$FAKE_CU/comments"
+cp "$BUILD/hive-clickup" "$H/plugins/bin/"
+printf 'HIVE_PLUGINS=clickup\n' >"$H/hive.conf"
+printf 'pk_fake_SECRET_TOKEN\n' >"$SB/cu-token"  # the token fakecu accepts
+cat >"$CU/config" <<EOF
+workspace = 1234567
+space = 7654321
+list = 9012345678
+token_cmd = cat $SB/cu-token
+status_early = backlog | ready
+status_active = ready | in progress | in review
+status_closed = done | cancelled
+status_start = in progress
+status_done = done
+EOF
+printf '# taxonomy\nkind\ttag\tdefinition\tepic\tdefault front\nfront\tfront-default\tdefault\t\tdefault\nfront\tfront-web\tweb\t\tweb\nmodule\tmod-docs\tdocs\t\tweb\narea\tarea-other\tother\t\tweb\n' >"$CU/taxonomy.tsv"
+echo '[{"status":"backlog","type":"open"},{"status":"ready","type":"custom"},{"status":"in progress","type":"custom"},{"status":"in review","type":"custom"},{"status":"done","type":"closed"},{"status":"cancelled","type":"closed"}]' >"$FAKE_CU/statuses.json"
+echo '[{"name":"mod-docs"}]' >"$FAKE_CU/space-tags.json"
+touch "$FAKE_CU/requests.log"
+python3 -I -c '
+import json, sys
+json.dump({"id": "tpl0001", "name": "Docs: hc-hive fronts", "url": "https://app.clickup.com/t/tpl0001",
+           "status": {"status": "ready", "type": "custom"}, "list": {"id": "9012345678"},
+           "tags": [{"name": "front-web"}, {"name": "area-other"}, {"name": "mod-docs"}], "parent": None,
+           "text_content": "Description", "date_updated": sys.argv[2]}, open(sys.argv[1], "w"))' "$FAKE_CU/tasks/tpl0001.json" "$(date +%s)000"
+sb setsid "$BUILD/fakecu" -dir "$FAKE_CU" </dev/null >"$SB/fakecu.log" 2>&1 &
+wait_for 10 has_file "$FAKE_CU/url" || cat "$SB/fakecu.log"
+API=$(cat "$FAKE_CU/url" 2>/dev/null)
+cu() { sb env HIVE_CLICKUP_API="$API" "$@"; }
+task_status() { json "$FAKE_CU/tasks/$1.json" 'd["status"]["status"]'; }
+comments() { cat "$FAKE_CU/comments/$1.json" 2>/dev/null; }
+cat >"$SB/work/p0.md" <<EOF
+# Brief p0
+Rules: sandbox
+## Task
+nothing
+EOF
+cat >"$SB/work/p1.md" <<EOF
+# Brief p1
+ClickUp: tpl0001
+Modules: docs
+Impact: none
+Rules: sandbox
+## Task
+FAKE-RUN: printf 'STATUS: DONE\\n## Result\\np1 done\\n## ClickUp\\ntask: tpl0001\\nstatus: in review\\ncomment: written by an hc-hive drone\\n' > $W/drones/p1/report.md
+EOF
+check "the plugin's gate refuses a brief without a ClickUp line" refused_with "no 'ClickUp: <task id>' line" env HIVE_CLICKUP_API="$API" hc-hive --front web task p0 "$SB/work/p0.md"
+check "the refused drone was never started" test -z "$(sb hc ls --json --label hive.drone=p0 | json - '",".join(t["name"] for t in d["terminals"])')"
+check "task p1 passes the gate" cu hc-hive --front web task p1 "$SB/work/p1.md"
+check "the gate's meta keys are in p1's meta.json, beside hc-hive's" test "$(json "$W/drones/p1/meta.json" 'd["clickup_task"]+" "+d["modules"]+" "+d["role"]')" = "tpl0001 docs drone"
+check "the brief carries the plugin's report section" grep -q '## ClickUp' "$W/drones/p1/brief.md"
+check "the start writes reached ClickUp (task.assigned): status" test "$(task_status tpl0001)" = "in progress"
+check "and the start comment names the drone and its front" grep -q 'drone p1 (front web) start' <<<"$(comments tpl0001)"
+check "p1 writes its report" wait_for 90 has_file "$W/drones/p1/report.md"
+turn_note() { grep -qs 'turn ended (report: DONE, ClickUp' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json; }
+check "the turn letter carries the plugin's note (drone.turn_ended)" wait_for 150 turn_note
+grep -hs '"subject"' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json | sed 's/^/      /'
+check "the plugin's sync job runs against hc-hive" cu hc-hive plugin run clickup sync
+check "it applied p1's report: status" test "$(task_status tpl0001)" = "in review"
+check "and comment" grep -q 'written by an hc-hive drone' <<<"$(comments tpl0001)"
+state_p1() { cu hc-hive state --json | json - '[(f["name"], x["name"], x["status"] in ("idle", "done"), x["meta"]["clickup_task"], x["report"]["status"], x["report"]["written"]) for f in d["fronts"] for x in f["drones"] if x["name"] == "p1"]'; }
+check "hc-hive state --json: p1 in front web, alive, its meta and report" test "$(state_p1)" = "[('web', 'p1', True, 'tpl0001', 'DONE', True)]"
+check "and a drone whose terminal ended reads dead" test "$(sb hc kill d3 >/dev/null; cu hc-hive state --json | json - '[x["status"] for f in d["fronts"] for x in f["drones"] if x["name"] == "d3"][0]')" = dead
+check "the plugin's ct command runs through hc-hive" grep -q 'tpl0001' <<<"$(cu hc-hive --front web ct show tpl0001 2>&1)"
+# hiveplugin.Send's call, as Slack's watch and ClickUp's sync make it: HIVE_DRONE=<sender> $HIVE_BIN --front F send coord …
+check "a plugin's letter reaches the coordinator of the front it names" sb env HIVE_DRONE=slack-watch hc-hive --front web send coord 'SLACK: sandbox' --body x
+check "in that front's mailbox" wait_for 30 grep -qs 'SLACK: sandbox' "$W/mail/coord/"*-slack-watch.json "$W/mail/.archive/"*-slack-watch.json
+rm -f "$H/hive.conf"
+
+echo "=== 6. control: the transcript check catches typing"
 sb hc send d2 "TYPED-BY-HC-SEND" >/dev/null
 typed_into_d2() { local out; out=$(typed "$(json "$H/drones/d2/meta.json" 'd["session_id"]')") && [ -n "$out" ]; }
 check "an hc send into d2 shows up as a typed prompt" wait_for 30 typed_into_d2
