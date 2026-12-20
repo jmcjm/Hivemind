@@ -1,0 +1,187 @@
+package hive
+
+import (
+	"encoding/json/v2"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/lock"
+	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
+)
+
+// payload is the part of a Claude Code hook's input the hooks read.
+type payload struct {
+	SessionID string `json:"session_id"`
+	Event     string `json:"hook_event_name"`
+	AgentID   string `json:"agent_id"`
+}
+
+func readPayload(r io.Reader) payload {
+	var p payload
+	b, _ := io.ReadAll(io.LimitReader(r, 1<<20))
+	json.Unmarshal(b, &p, json.RejectUnknownMembers(false))
+	return p
+}
+
+// Hook runs one hook and returns its exit code. Every hook acts only in a session hc-hive started
+// (HC_HIVE_ROLE), and never for a subagent.
+func (e *Env) Hook(name string, stdin io.Reader, stderr io.Writer) int {
+	p := readPayload(stdin)
+	if p.AgentID != "" {
+		return 0
+	}
+	role, drone := e.Getenv(RoleEnv), e.Getenv("HIVE_DRONE")
+	switch {
+	case name == "coord-ear" && role == RoleCoord && drone == "":
+		return e.ear(e.Front.Mailbox("coord"), stderr)
+	case name == "drone-ear" && role == RoleDrone && drone != "":
+		return e.ear(e.Front.Mailbox(drone), stderr)
+	case name == "drone-stop" && role == RoleDrone && drone != "":
+		e.droneStop(drone, p.Event == "StopFailure")
+	}
+	return 0
+}
+
+// ear is a session's mail listener, an asyncRewake hook: it waits until a loud letter the session
+// has not been told about lands in box, then exits 2 with one HIVE-MAIL line on stderr. Claude
+// Code wakes the session with that line, idle or mid-turn, and the prompt is never touched. One
+// ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
+// the Claude Code it listens for.
+func (e *Env) ear(box string, stderr io.Writer) int {
+	owner := hookOwner()
+	if owner <= 1 {
+		return 0
+	}
+	if err := os.MkdirAll(box, 0o777); err != nil {
+		return 0
+	}
+	unlock, ok, err := lock.TryFlock(filepath.Join(box, ".ear.lock"))
+	if err != nil || !ok {
+		return 0
+	}
+	defer unlock()
+	toldPath := filepath.Join(box, ".ear.told")
+	told := map[string]bool{}
+	for _, l := range strings.Split(string(mustRead(toldPath)), "\n") {
+		if l != "" {
+			told[l] = true
+		}
+	}
+	tick := time.Duration(e.Cfg.Secs("HIVE_EAR_TICK", 1)) * time.Second
+	for {
+		var fresh []mail.Entry
+		for _, en := range mail.Classify(mail.List(box), false) {
+			if en.Loud && !told[filepath.Base(en.Path)] {
+				fresh = append(fresh, en)
+			}
+		}
+		if len(fresh) > 0 {
+			// A burst is told in one line: give its other letters a moment to land.
+			time.Sleep(tick)
+			fresh = fresh[:0]
+			var keep []string
+			for _, en := range mail.Classify(mail.List(box), false) {
+				b := filepath.Base(en.Path)
+				keep = append(keep, b) // only letters still in the box stay in the told list
+				if en.Loud && !told[b] {
+					fresh = append(fresh, en)
+				}
+			}
+			tmpfile.Write(toldPath, ".ear.told.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
+			fmt.Fprintln(stderr, earLine(fresh))
+			return 2
+		}
+		if syscall.Kill(owner, 0) != nil {
+			return 0
+		}
+		time.Sleep(tick)
+	}
+}
+
+func earLine(fresh []mail.Entry) string {
+	if len(fresh) == 1 {
+		return "HIVE-MAIL " + cut(fresh[0].Item, 160) + " — run: hc-hive inbox"
+	}
+	var items []string
+	for _, en := range fresh {
+		items = append(items, cut(en.Item, 70))
+	}
+	return cut(fmt.Sprintf("HIVE-MAIL %d letters: %s", len(fresh), strings.Join(items, "; ")), 300) + " — run: hc-hive inbox"
+}
+
+func cut(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
+}
+
+// hookOwner is the Claude Code process that runs this hook: the first ancestor that is not the
+// shell its hook command runs in.
+func hookOwner() int {
+	pid := os.Getppid()
+	for i := 0; i < 8 && pid > 1; i++ {
+		comm, ppid := procStat(pid)
+		switch comm {
+		case "sh", "bash", "dash", "zsh":
+			pid = ppid
+			continue
+		}
+		return pid
+	}
+	return 0
+}
+
+func procStat(pid int) (comm string, ppid int) {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return "", 0
+	}
+	s := string(b)
+	l, r := strings.IndexByte(s, '('), strings.LastIndexByte(s, ')')
+	if l < 0 || r < l {
+		return "", 0
+	}
+	f := strings.Fields(s[r+1:])
+	if len(f) < 2 {
+		return s[l+1 : r], 0
+	}
+	ppid, _ = strconv.Atoi(f[1])
+	return s[l+1 : r], ppid
+}
+
+// droneStop is the drone's Stop and StopFailure hook: one letter to the coordinator per turn end.
+// A new or changed report makes it loud ("turn ended (report: DONE)"); a turn without one is quiet,
+// so the coordinator is woken by results, not by every turn. A failed turn is always loud.
+func (e *Env) droneStop(name string, failed bool) {
+	dir := e.Front.DroneDir(name)
+	report := filepath.Join(dir, "report.md")
+	mark := filepath.Join(dir, ".reported")
+	subject, body := "turn ended (report: no report)", ""
+	if fi, err := os.Stat(report); err == nil && fi.Mode().IsRegular() {
+		stamp := fmt.Sprintf("%d %d", fi.ModTime().UnixNano(), fi.Size())
+		if strings.TrimSpace(string(mustRead(mark))) == stamp {
+			subject = "turn ended (report: no report since the last one)"
+		} else {
+			word := brief.ReportStatus(mustRead(report))
+			if word == "" {
+				word = "no STATUS line"
+			}
+			subject, body = "turn ended (report: "+word+")", "report: "+report
+			tmpfile.Write(mark, ".reported.", []byte(stamp+"\n"), 0o644)
+		}
+	}
+	if failed {
+		// "(report: no report" would make the letter quiet: a failed turn must wake the coordinator.
+		subject = strings.Replace(strings.Replace(subject, "(report: no report", "(no report", 1), "turn ended", "turn failed", 1)
+	}
+	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body})
+}

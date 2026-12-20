@@ -1,0 +1,90 @@
+name: hc-hive
+
+# hc-hive against the pinned hc core and Claude Code, in a sandbox with loopback only: the suite
+# never reaches Anthropic; a local stand-in plays the Messages API. Today's hive has its own
+# workflows; this one builds and tests only cmd/hc-hive and internal/hc.
+# The paths are cmd/hc-hive and every internal package it imports (go list -deps ./cmd/hc-hive).
+on:
+  push:
+    branches: [main]
+    paths:
+      - "cmd/hc-hive/**"
+      - "internal/hc/**"
+      - "internal/accounts/**"
+      - "internal/alert/**"
+      - "internal/archive/**"
+      - "internal/brief/**"
+      - "internal/config/**"
+      - "internal/drone/**"
+      - "internal/engine/**"
+      - "internal/herdr/**"
+      - "internal/lock/**"
+      - "internal/mail/**"
+      - "internal/paths/**"
+      - "internal/pyjson/**"
+      - "internal/pytext/**"
+      - "internal/shquote/**"
+      - "internal/tmpfile/**"
+      - "internal/usage/**"
+      - "tests/hc-hive/**"
+      - ".github/workflows/hc-hive.yml"
+      - "go.mod"
+      - "go.sum"
+  pull_request:
+    paths:
+      - "cmd/hc-hive/**"
+      - "internal/hc/**"
+      - "internal/accounts/**"
+      - "internal/alert/**"
+      - "internal/archive/**"
+      - "internal/brief/**"
+      - "internal/config/**"
+      - "internal/drone/**"
+      - "internal/engine/**"
+      - "internal/herdr/**"
+      - "internal/lock/**"
+      - "internal/mail/**"
+      - "internal/paths/**"
+      - "internal/pyjson/**"
+      - "internal/pytext/**"
+      - "internal/shquote/**"
+      - "internal/tmpfile/**"
+      - "internal/usage/**"
+      - "tests/hc-hive/**"
+      - ".github/workflows/hc-hive.yml"
+      - "go.mod"
+      - "go.sum"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: unit tests
+        run: go test -count=1 ./cmd/hc-hive ./internal/hc/...
+      - name: static binary
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go build -trimpath -ldflags "-s -w" -o hc-hive_linux_amd64 ./cmd/hc-hive
+          grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
+      - name: unprivileged user namespaces (the sandbox's network namespace)
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: pinned hc and Claude Code
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/hc-hive-tests
+          key: hc-hive-bins-${{ hashFiles('tests/hc-hive/fetch.sh') }}
+      - name: sandbox suite
+        # About 2 minutes when it works; a broken Claude Code inside a live sandbox otherwise
+        # waits out every check.
+        timeout-minutes: 8
+        run: tests/hc-hive/test-hc-hive.sh

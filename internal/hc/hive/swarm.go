@@ -1,0 +1,314 @@
+package hive
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/hc/core"
+	"github.com/jmcjm/Hivemind/internal/lock"
+	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/pyjson"
+)
+
+// coordProtocol is the coordinator's system prompt addition. The swarm doctrine itself lives in
+// the coordinator's CLAUDE.md and skill; this only names the channel.
+const coordProtocol = `You are the hc-hive coordinator: drones run as your sub-agents in herdr-core (hc).
+Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
+On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
+A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
+Everything else is plain hc: 'hc ls' (your drones nest under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.`
+
+// droneProtocol is a drone's system prompt addition.
+func droneProtocol(name, dir string) string {
+	return "You are drone '" + name + "' in a swarm of agents run by a coordinator (another Claude Code), started by hc-hive." + `
+The human does NOT read your terminal — only what you write to files and send counts.
+
+Task report: write it to ` + dir + `/report.md (the brief gives the format). Without a report the task does not count.
+
+Swarm mail (the 'hc-hive' command, it is in PATH):
+- send: hc-hive send <recipient> '<subject>' --body '<text>'   (recipient: coord | drone name | all)
+- read: hc-hive inbox        (your mailbox; consumes messages)
+- swarm: hc ls               (who is alive and what they are working on)
+When you see 'HIVE-MAIL' — immediately run 'hc-hive inbox' and handle its contents.
+Report questions and blockers via 'hc-hive send coord' — do not wait idly, nobody watches your terminal.`
+}
+
+// taskPrompt is the one line that points a drone at its brief.
+func taskPrompt(dir string) string {
+	return "Read " + dir + "/brief.md and carry out the task it describes."
+}
+
+// liveCoord is the front's coordinator when its terminal runs on the core answering now.
+func (e *Env) liveCoord() (*Session, core.Terminal, error) {
+	c, err := readSession(e.coordPath())
+	if err != nil {
+		return nil, core.Terminal{}, Die("no coordinator: start one with hc-hive coord-start")
+	}
+	ctx, cancel := e.ctx()
+	defer cancel()
+	st, err := e.Core.Status(ctx)
+	if err != nil {
+		return nil, core.Terminal{}, Die("%v", err)
+	}
+	if st.Core.ID != c.CoreID {
+		return c, core.Terminal{}, Die("the coordinator was started on another core (%s, this one is %s): start one here with hc-hive coord-start", c.CoreID, st.Core.ID)
+	}
+	t, err := e.Core.Get(ctx, c.Terminal)
+	if err != nil || !t.Live() || t.Labels[LabelRole] != RoleCoord {
+		return c, t, Die("the coordinator (%s) is not running: start one with hc-hive coord-start", c.Terminal)
+	}
+	return c, t, nil
+}
+
+// CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of
+// the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
+// alone.
+func (e *Env) CoordStart(o LaunchOptions) error {
+	ctx, cancel := e.ctx()
+	defer cancel()
+	st, err := e.Core.Up(ctx)
+	if err != nil {
+		return Die("%v", err)
+	}
+	if c, t, err := e.liveCoord(); err == nil {
+		fmt.Fprintf(e.Out, "coord-start: the coordinator runs already in %s (%s)\n", t.Address, c.SessionID)
+		return nil
+	}
+	home := e.Machine.CoordHome
+	if err := os.MkdirAll(home, 0o777); err != nil {
+		return Die("coord-start: cannot create %s: %v", home, err)
+	}
+	settings, err := e.writeSettings(RoleCoord)
+	if err != nil {
+		return Die("coord-start: cannot write the coordinator's settings: %v", err)
+	}
+	if o.Model == "" {
+		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
+	}
+	sid := newSessionID()
+	argv := claudeArgv(settings, sid, coordProtocol, o)
+	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), home)
+	space := "hive"
+	if e.Front.Name != "" {
+		space = "hive-" + e.Front.Name
+	}
+	t, err := e.Core.Start(ctx, core.Run{
+		Argv: argv,
+		Cwd:  home,
+		Env:  e.termEnv(RoleEnv, RoleCoord),
+		Labels: map[string]string{
+			LabelRole: RoleCoord, LabelFront: e.Front.Label(), LabelSession: sid,
+			"herdr.space": space, "herdr.tab": space + "-coord", "herdr.pinned": "1",
+		},
+		Name:     CoordName,
+		NoParent: true,
+	})
+	if err != nil {
+		return Die("coord-start: %v", err)
+	}
+	s := &Session{Name: CoordName, Role: RoleCoord, Terminal: t.Address, CoreID: st.Core.ID, SessionID: sid,
+		Argv: argv, Cwd: home, Started: e.Now().Format(time.RFC3339)}
+	if err := writeSession(e.coordPath(), s); err != nil {
+		return Die("coord-start: cannot record the coordinator: %v", err)
+	}
+	fmt.Fprintf(e.Out, "coord-start: coordinator %s in %s (session %s, space %s)\n", t.Address, home, sid, space)
+	return nil
+}
+
+// TaskOptions are task's flags for a drone it starts.
+type TaskOptions struct {
+	LaunchOptions
+	Cwd string
+}
+
+// start runs drone name as a child of the coordinator, on its brief as the first prompt.
+func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) error {
+	ctx, cancel := e.ctx()
+	defer cancel()
+	dir := e.Front.DroneDir(name)
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return Die("task: cannot create %s: %v", dir, err)
+	}
+	settings, err := e.writeSettings(RoleDrone)
+	if err != nil {
+		return Die("task: cannot write the drones' settings: %v", err)
+	}
+	if o.Model == "" {
+		o.Model = e.Cfg.String("HIVE_MODEL", "opus")
+	}
+	cwd := o.Cwd
+	if cwd == "" {
+		cwd, _ = os.Getwd()
+	}
+	sid := newSessionID()
+	argv := claudeArgv(settings, sid, droneProtocol(name, dir), o.LaunchOptions)
+	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), cwd)
+	t, err := e.Core.Start(ctx, core.Run{
+		Argv:          withPrompt(argv, prompt),
+		Cwd:           cwd,
+		Env:           e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone),
+		Labels:        map[string]string{LabelRole: RoleDrone, LabelDrone: name, LabelFront: e.Front.Label(), LabelSession: sid},
+		Name:          name,
+		Parent:        coord.Terminal,
+		OutliveParent: true, // a closed coordinator tab must not end the swarm
+		NoNotify:      true, // hc's notes would be typed into the coordinator's prompt
+	})
+	if err != nil {
+		return Die("task: %v", err)
+	}
+	s := &Session{Name: name, Role: RoleDrone, Terminal: t.Address, CoreID: coord.CoreID, SessionID: sid,
+		Argv: argv, Cwd: cwd, Started: e.Now().Format(time.RFC3339)}
+	s.Task = brief.Title(mustRead(filepath.Join(dir, "brief.md")))
+	if err := writeSession(e.metaPath(name), s); err != nil {
+		return Die("task: cannot record drone %s: %v", name, err)
+	}
+	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s\n", name, t.Address, coord.Terminal)
+	return nil
+}
+
+// taskLetterWaits reports whether drone name's mailbox still holds a task letter.
+func (e *Env) taskLetterWaits(name string) bool {
+	for _, p := range mail.List(e.Front.Mailbox(name)) {
+		l, err := mail.Read(p)
+		if err != nil {
+			continue
+		}
+		if k, ok := l.Get("kind"); ok && k.Kind == pyjson.String && k.Str == "task" {
+			return true
+		}
+	}
+	return false
+}
+
+func mustRead(p string) []byte {
+	b, _ := os.ReadFile(p)
+	return b
+}
+
+// Task gives drone name a brief: the one command that makes and feeds drones. A drone that does
+// not run is started with the brief as the positional prompt of its command line, as a child of
+// the coordinator; a running one gets a task letter, which its ear turns into a wake-up. Either
+// way nothing is typed into a prompt. A brief without boundaries is refused as today's hive
+// refuses it, before anything changes.
+func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
+	if !drone.ValidName(name) || drone.Reserved(name) || name == CoordName {
+		return Die("task: invalid drone name %q", name)
+	}
+	var text []byte
+	var err error
+	if src == "-" {
+		text, err = io.ReadAll(stdin)
+	} else {
+		text, err = os.ReadFile(src)
+	}
+	if err != nil {
+		return Die("cannot read the brief: %s", src)
+	}
+	v := brief.VocabularyFrom(e.Cfg)
+	expanded, files, err := v.Expand(text, e.Machine.Rules)
+	var refused *brief.RefusedError
+	switch {
+	case err == nil:
+		text = expanded
+		if len(files) > 0 {
+			var names []string
+			for _, p := range files {
+				names = append(names, filepath.Base(p))
+			}
+			fmt.Fprintf(e.Out, "task: boundaries for %s from %s\n", name, strings.Join(names, " "))
+		}
+	case errors.Is(err, brief.ErrNoBoundaries):
+		if e.Cfg.String("HIVE_NO_RULES", "0") != "1" {
+			kw, head := v.Primary()
+			return Die("brief has no boundaries — add a line '%s: <blocks>' (blocks in %s: %s) or a '## %s' section (HIVE_NO_RULES=1 to skip on purpose)",
+				kw, e.Machine.Rules, v.Listing(e.Machine.Rules), head)
+		}
+	case errors.As(err, &refused):
+		return Die("brief refused: %s", refused.Msg)
+	default:
+		return Die("brief refused: could not expand its boundaries")
+	}
+	dir := e.Front.DroneDir(name)
+	custom, _ := brief.Slot(e.Machine.Dir, brief.SlotReportProtocol)
+	footer, _ := brief.Slot(e.Machine.Dir, brief.SlotFooter)
+	text = append(text, brief.ReportProtocol(dir, custom)+brief.Footer(footer)...)
+
+	coord, _, err := e.liveCoord()
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o777); err != nil {
+		return Die("task: cannot create %s: %v", dir, err)
+	}
+	// One task at a time per drone: two calls that both passed the checks below would each
+	// install a brief, and the first would never run.
+	unlock, ok, err := lock.TryFlock(filepath.Join(dir, ".task.lock"))
+	if err != nil {
+		return Die("task: cannot lock %s: %v", dir, err)
+	}
+	if !ok {
+		return Die("another task for drone %s is being given right now. Wait for its report and retry", name)
+	}
+	defer unlock()
+	d, err := e.drone(name)
+	if err != nil {
+		return Die("task: cannot read the meta of %s: %v", name, err)
+	}
+	running := false
+	if d != nil {
+		ctx, cancel := e.ctx()
+		t, err := e.Core.Get(ctx, d.Terminal)
+		cancel()
+		running = err == nil && t.Live() && t.Labels[LabelDrone] == name
+		// The current task's report is written at the end of the turn, after task would have
+		// archived report.md and replaced brief.md: a second task now would lose it.
+		// A drone just started reports no state until Claude Code is up, and its first brief has
+		// not run yet: only a known state that is not working is safe.
+		if running && (t.Status == nil || t.Status.State == "") {
+			return Die("drone %s has not reported a state yet (just started?) — a new task now would replace a brief before it ran. Wait for its report and retry", name)
+		}
+		if running && t.Status.State == "working" {
+			return Die("drone %s is working — a new task now would replace its brief and lose the report of the current one. Wait for its report and retry", name)
+		}
+		if running && e.taskLetterWaits(name) {
+			return Die("drone %s has not read its last task letter yet — a second task would replace that brief before it ran. Wait for its report and retry", name)
+		}
+	}
+	// The previous report is kept beside, not deleted: it is often the input to the next task.
+	report := filepath.Join(dir, "report.md")
+	if _, err := os.Stat(report); err == nil {
+		prev := filepath.Join(dir, "report."+e.Now().Format("20060102-150405")+".md")
+		if err := os.Rename(report, prev); err != nil {
+			return Die("cannot archive the previous report of %s (%v) — nothing changed", name, err)
+		}
+		fmt.Fprintf(e.Out, "task: previous report of %s archived as %s\n", name, prev)
+	}
+	staged := filepath.Join(dir, ".brief.staged")
+	if err := os.WriteFile(staged, text, 0o666); err != nil {
+		os.Remove(staged)
+		return Die("cannot install the brief for %s", name)
+	}
+	if err := os.Rename(staged, filepath.Join(dir, "brief.md")); err != nil {
+		os.Remove(staged)
+		return Die("cannot install the brief for %s", name)
+	}
+	if !running {
+		return e.start(name, coord, o, taskPrompt(dir))
+	}
+	d.Task = brief.Title(text)
+	writeSession(e.metaPath(name), d)
+	if _, err := mail.Put(e.Front.Mailbox(name), mail.Letter{From: "coord", To: name, Kind: "task",
+		Subject: "new task", Body: taskPrompt(dir)}); err != nil {
+		return Die("task: cannot deliver the task letter to %s: %v", name, err)
+	}
+	fmt.Fprintf(e.Out, "task: brief installed for %s; its ear hears the task letter\n", name)
+	return nil
+}

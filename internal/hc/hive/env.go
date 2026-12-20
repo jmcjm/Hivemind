@@ -1,0 +1,139 @@
+// Package hive is hc-hive: a swarm of Claude Code agents run by a coordinator in herdr-core (hc)
+// and the Herdr app.
+//
+// The coordinator runs in a terminal of its own; every drone runs in a terminal whose parent is
+// the coordinator's, so the app and the phone show drones nested under it. Nothing is ever typed
+// into a prompt: a brief reaches a new drone as the positional prompt of its command line, and
+// every later message is a letter in a mailbox that the recipient's own asyncRewake hook hears
+// and turns into a wake-up. The hooks ride in --settings files, never in ~/.claude/settings.json.
+//
+// Data lives in HIVE_DIR (default ~/.hc-hive), with the layout of today's hive where the two
+// overlap (drones/<name>/, mail/<who>/); the boundary blocks are shared with it
+// (HIVE_RULES_DIR, else HIVE_SHARED_DIR/rules, HIVE_SHARED_DIR defaulting to ~/.herdr-hive).
+package hive
+
+import (
+	"context"
+	"crypto/rand"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/config"
+	"github.com/jmcjm/Hivemind/internal/hc/core"
+	"github.com/jmcjm/Hivemind/internal/paths"
+)
+
+// DirName is HIVE_DIR's default under HOME.
+const DirName = ".hc-hive"
+
+// Front labels and roles, as terminal labels carry them.
+const (
+	LabelRole    = "hive.role"
+	LabelDrone   = "hive.drone"
+	LabelFront   = "hive.front"
+	LabelSession = "claude.session"
+	RoleCoord    = "coordinator"
+	RoleDrone    = "drone"
+	// CoordName is the coordinator's terminal name (names are unique among live terminals).
+	CoordName = "hive-coord"
+	// RoleEnv marks a session started by hc-hive: coordinator or drone. The hooks act only on it.
+	RoleEnv = "HC_HIVE_ROLE"
+)
+
+// Env is what every command runs with.
+type Env struct {
+	Cfg     *config.Config
+	Machine paths.Machine
+	Front   paths.Front
+	Core    *core.Client
+	Getenv  func(string) string
+	// Exe is the absolute path of hc-hive, written into the hooks of the settings files.
+	Exe string
+	Out io.Writer
+	Err io.Writer
+	Now func() time.Time
+}
+
+// Load builds the environment from the process: HIVE_DIR defaults to ~/.hc-hive, not to today's
+// ~/.herdr-hive, and the boundary blocks come from the shared directory.
+func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
+	lookup := func(k string) (string, bool) {
+		v := getenv(k)
+		if k == "HIVE_DIR" && v == "" {
+			v = filepath.Join(getenv("HOME"), DirName)
+		}
+		return v, v != ""
+	}
+	cfg, err := config.LoadEnv(lookup)
+	if err != nil {
+		return nil, err
+	}
+	cfg.Warn = errw
+	m := paths.NewMachine(cfg)
+	shared := getenv("HIVE_SHARED_DIR")
+	if shared == "" {
+		shared = filepath.Join(cfg.Home, ".herdr-hive")
+	}
+	m.Rules = cfg.String("HIVE_RULES_DIR", filepath.Join(shared, "rules"))
+	exe, err := os.Executable()
+	if err == nil {
+		if real, err := filepath.EvalSymlinks(exe); err == nil {
+			exe = real
+		}
+	}
+	return &Env{
+		Cfg:     cfg,
+		Machine: m,
+		Front:   m.Front(""),
+		Core:    &core.Client{Socket: core.Locate(getenv)},
+		Getenv:  getenv,
+		Exe:     exe,
+		Out:     out,
+		Err:     errw,
+		Now:     time.Now,
+	}, nil
+}
+
+// ExitError ends a command with a message and an exit code.
+type ExitError struct {
+	Code int
+	Msg  string
+}
+
+func (e *ExitError) Error() string { return e.Msg }
+
+// Die is an ExitError with code 1.
+func Die(format string, a ...any) error { return &ExitError{Code: 1, Msg: fmt.Sprintf(format, a...)} }
+
+// newSessionID is a random UUID (version 4): Claude Code's --session-id wants one.
+func newSessionID() string {
+	var b [16]byte
+	rand.Read(b[:])
+	b[6] = b[6]&0x0f | 0x40
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// passEnv are the caller's variables every hc-hive terminal gets: a core started by systemd has
+// the login environment, not the caller's, and only terminal.run's env reaches the program.
+var passEnv = []string{"PATH", "CLAUDE_CONFIG_DIR", "HIVE_SHARED_DIR", "HIVE_RULES_DIR"}
+
+func (e *Env) termEnv(kv ...string) map[string]string {
+	env := map[string]string{"HIVE_DIR": e.Machine.Dir}
+	for _, k := range passEnv {
+		if v := e.Getenv(k); v != "" {
+			env[k] = v
+		}
+	}
+	for i := 0; i+1 < len(kv); i += 2 {
+		env[kv[i]] = kv[i+1]
+	}
+	return env
+}
+
+func (e *Env) ctx() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), 30*time.Second)
+}

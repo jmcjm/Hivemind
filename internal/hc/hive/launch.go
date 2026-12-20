@@ -1,0 +1,142 @@
+package hive
+
+import (
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"path/filepath"
+	"strings"
+
+	"github.com/jmcjm/Hivemind/internal/shquote"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
+)
+
+// An ear waits until mail comes, so its timeout is a week: one that runs out is armed again by
+// the next event it is installed for.
+const earTimeout = 7 * 24 * 3600
+
+type hookDef struct {
+	event, command string
+	async          bool
+	timeout        int
+}
+
+// CoordHooks are the coordinator's: its ear on every event that can end or start a stretch of
+// listening (the end of a turn, a failed one, a prompt, a tool call in a long turn, a new or
+// resumed session).
+func (e *Env) coordHooks() []hookDef {
+	ear := e.hookCommand("coord-ear")
+	var out []hookDef
+	for _, ev := range []string{"SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PostToolUse"} {
+		out = append(out, hookDef{ev, ear, true, earTimeout})
+	}
+	return out
+}
+
+// droneHooks are a drone's: the letter to the coordinator at the end of every turn, a failed one
+// included, and the ear.
+func (e *Env) droneHooks() []hookDef {
+	ear := e.hookCommand("drone-ear")
+	return []hookDef{
+		{"Stop", e.hookCommand("drone-stop"), false, 30},
+		{"StopFailure", e.hookCommand("drone-stop"), false, 30},
+		{"SessionStart", ear, true, earTimeout},
+		{"Stop", ear, true, earTimeout},
+		{"StopFailure", ear, true, earTimeout},
+	}
+}
+
+func (e *Env) hookCommand(name string) string { return shquote.Quote(e.Exe) + " hook " + name }
+
+// settingsJSON is a Claude Code settings file holding only hooks.
+func settingsJSON(hooks []hookDef) []byte {
+	type hook struct {
+		Type        string `json:"type"`
+		Command     string `json:"command"`
+		AsyncRewake bool   `json:"asyncRewake,omitempty"`
+		Timeout     int    `json:"timeout"`
+	}
+	type group struct {
+		Matcher string `json:"matcher"`
+		Hooks   []hook `json:"hooks"`
+	}
+	byEvent := map[string][]group{}
+	for _, h := range hooks {
+		byEvent[h.event] = append(byEvent[h.event], group{"*", []hook{{"command", h.command, h.async, h.timeout}}})
+	}
+	out, _ := json.Marshal(map[string]any{"hooks": byEvent}, json.Deterministic(true), jsontext.WithIndent("  "))
+	return append(out, '\n')
+}
+
+// writeSettings writes HIVE_DIR/<role>-settings.json and returns its path. It is rewritten on
+// every start, so a moved hc-hive binary is followed.
+func (e *Env) writeSettings(role string) (string, error) {
+	hooks := e.droneHooks()
+	if role == RoleCoord {
+		hooks = e.coordHooks()
+	}
+	p := filepath.Join(e.Machine.Dir, role+"-settings.json")
+	return p, tmpfile.Write(p, filepath.Base(p)+".", settingsJSON(hooks), 0o644)
+}
+
+// LaunchOptions are a Claude Code start's own choices.
+type LaunchOptions struct {
+	Model string
+	// RemoteControl, when set, starts the session with Claude Code's Remote Control under this
+	// name. Always passed with its name: a bare --remote-control would take the brief prompt
+	// that follows it for the name.
+	RemoteControl string
+	// Extra are Claude Code flags passed through as they are, before the prompt.
+	Extra []string
+}
+
+// claudeArgv is the command line of a hc-hive session, without the prompt.
+func claudeArgv(settings, sessionID, systemPrompt string, o LaunchOptions) []string {
+	argv := []string{"claude", "--dangerously-skip-permissions"}
+	if o.Model != "" {
+		argv = append(argv, "--model", o.Model)
+	}
+	argv = append(argv, "--settings", settings)
+	if systemPrompt != "" {
+		argv = append(argv, "--append-system-prompt", systemPrompt)
+	}
+	argv = append(argv, "--session-id", sessionID)
+	if o.RemoteControl != "" {
+		argv = append(argv, "--remote-control", o.RemoteControl)
+	}
+	return append(argv, o.Extra...)
+}
+
+// withPrompt appends the positional prompt after "--", so no flag before it can take it as its
+// value.
+func withPrompt(argv []string, prompt string) []string {
+	if prompt == "" {
+		return argv
+	}
+	return append(append(append([]string{}, argv...), "--"), prompt)
+}
+
+// ResumeArgv is the command line that brings a session back in its conversation: the recorded
+// argv (which never holds the prompt) with its session flags replaced by --resume <id>, or by
+// --session-id <id> again while no transcript exists. Everything else, --settings,
+// --remote-control and the system prompt included, is kept.
+func ResumeArgv(argv []string, sessionID string, resumable bool) []string {
+	var out []string
+	for i := 0; i < len(argv); i++ {
+		switch a := argv[i]; {
+		case a == "--session-id" || a == "--resume" || a == "-r":
+			if i+1 < len(argv) && !strings.HasPrefix(argv[i+1], "-") {
+				i++
+			}
+		case a == "--continue" || a == "-c" || a == "--fork-session",
+			strings.HasPrefix(a, "--session-id="), strings.HasPrefix(a, "--resume="):
+		case a == "--":
+			i = len(argv) // a prompt after it is never sent twice
+		default:
+			out = append(out, a)
+		}
+	}
+	if resumable {
+		return append(out, "--resume", sessionID)
+	}
+	return append(out, "--session-id", sessionID)
+}
