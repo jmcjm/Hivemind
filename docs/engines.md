@@ -1,0 +1,55 @@
+# Drone engines
+
+A drone runs Claude Code unless `--engine` (or `HIVE_ENGINE`) says otherwise. The swarm around it
+stays the same for every engine: the tab, `brief.md` and `report.md`, mail, `hive status`,
+`hive wait`, `revive`, `move` and `kill`. An engine other than Claude Code needs a model:
+`--model`, or `HIVE_<ENGINE>_MODEL` in `hive.conf`.
+
+opencode and codex drones get the swarm protocol, your rules and the project's `CLAUDE.md` files
+as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULES` or
+`HIVE_CODEX_RULES` names other files (comma separated). Both also get a deny list that refuses
+`git push`, pull request edits and destructive git in the shell. `HIVE_OPENCODE_DENY` and
+`HIVE_CODEX_DENY` add glob patterns. The deny list is a safety net. The brief's boundaries still
+apply.
+
+## opencode
+
+```bash
+hive spawn review --engine opencode --model opencode/deepseek-v4.1-flash-free   # <provider>/<model>
+```
+
+- `opencode` 2.5.1 or newer on PATH. 2.5.x is the verified line, and a newer one runs with a
+  warning.
+- `hive install` writes the hive-drone plugin to `$HIVE_DIR/engines/opencode/hive-drone`. spawn
+  refuses to start when the plugin is missing or comes from another hive version.
+- The drone uses your opencode providers and credentials, layered under a per-drone config. Your
+  opencode config is never written.
+- No accounts, no `adopt`, nothing for `unblock` to answer, and no context guard yet. Don't pile
+  task after task on one opencode drone.
+
+Details and traps:
+[SKILL.md, opencode drones](../skill/SKILL.md#opencode-drones--a-second-engine).
+
+## codex
+
+```bash
+hive spawn review --engine codex --model <codex model slug>
+```
+
+- `codex` 0.179.x on PATH, with `--dangerously-bypass-hook-trust`. Without that flag codex skips
+  the drone's hooks silently, and the coordinator would hear nothing. A newer minor version is
+  refused until it has been checked. `HIVE_CODEX_VERSION_OK=1` in the environment (not in
+  `hive.conf`) overrides that.
+- The drone runs in YOLO mode (`--dangerously-bypass-approvals-and-sandbox`), codex's counterpart
+  to skipped permissions. Everything hive adds goes into a profile of its own,
+  `$CODEX_HOME/hive-<drone>.config.toml`, selected with `-p` and removed at `kill`. Your
+  `config.toml` is never written.
+- The profile carries the instructions, folder trust for the drone's directory, codex's
+  notifications turned off, and the hooks. The hooks record the thread id, mail the end of a turn
+  or a needed decision, and apply the deny list.
+- Accounts are codex homes: `~/.codex` for the default account, `~/.codex-<name>` for
+  `--account <name>`. In `accounts.conf`, mark them with `engine=codex`. Their limits come from
+  codex's app-server, so measuring them needs no tmux.
+- `HIVE_CODEX_EFFORT` sets `model_reasoning_effort`. `hive ctx` and the soft context limit read
+  the context from codex's rollout. `revive` resumes the thread. `adopt` takes a codex started
+  outside hive, given `--account` when it runs on a named one.
