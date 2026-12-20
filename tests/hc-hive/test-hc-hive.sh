@@ -8,7 +8,8 @@
 #   1. swarm: a coordinator and two drones nested under it; each drone gets its brief on its
 #      command line and writes report.md, its Stop hook mails the coordinator, the coordinator's
 #      hook wakes it, it reads its inbox and answers, and the answers wake the drones. A second
-#      task reaches a running drone by letter. Nothing is typed into any prompt.
+#      task reaches a running drone by letter; a task for a busy drone is refused. Nothing is
+#      typed into any prompt.
 #   2. drafts: a person's half-typed text in the coordinator's and in a drone's prompt survives a
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
@@ -29,11 +30,13 @@ check() { # check <label> <command...>
   local label=$1; shift
   if "$@"; then pass "$label"; else fail "$label"; fi
 }
-# wait_for <seconds> <command...>: until the command succeeds; false when time runs out.
+# wait_for <seconds> <command...>: until the command succeeds; false when time runs out, or at
+# once when the sandbox is gone.
 wait_for() {
   local until=$((SECONDS + $1)); shift
   while ! "$@" 2>/dev/null; do
     [ $SECONDS -ge $until ] && return 1
+    sb_alive || return 1
     sleep 1
   done
 }
@@ -51,19 +54,23 @@ cleanup() {
   rm -rf "$SB" "$SB_RT"
 }
 trap cleanup EXIT
-sb_up "$CACHE/bin" "$BUILD/hc-hive"
+sb_up "$CACHE/bin" "$BUILD/hc-hive" || { echo "the sandbox does not come up" >&2; exit 2; }
 H=$SB/hc-hive
 
 # json <file|-> <python expression over d>: one value of a JSON document.
 json() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]) if sys.argv[1]!="-" else sys.stdin); print(eval(sys.argv[2]))' "$@"; }
 term() { sb hc get "$1" | json - "$2"; }
 turn() { term "$1" 'd["turn"]'; }
-idle() { [ "$(term "$1" '(d.get("status") or {}).get("state")')" != working ]; }
+# idle <terminal>: its agent reports a state, and it is not working. No answer is not idle.
+idle() { local s; s=$(term "$1" '(d.get("status") or {}).get("state") or ""') && [ -n "$s" ] && [ "$s" != working ]; }
 turn_above() { [ "$(turn "$1")" -gt "$2" ] && idle "$1"; }
 has_file() { [ -s "$1" ]; }
 # acked <drone>: the coordinator's answer to the drone's report was written and read.
 acked() { grep -ls 'ack: report read' "$H/mail/.archive/"*-coord.json | xargs -r grep -qs "\"to\": \"$1\""; }
-mailbox_empty() { [ -z "$(ls "$H/mail/$1/" 2>/dev/null)" ]; }
+# mailbox_empty <who>: the mailbox exists (its ear made it) and holds no letter.
+mailbox_empty() { [ -d "$H/mail/$1" ] && [ -z "$(ls "$H/mail/$1/")" ]; }
+# same <a> <b>: two values that are equal and not empty.
+same() { [ -n "$1" ] && [ "$1" = "$2" ]; }
 
 brief() { # brief <drone> <report text> <file>
   cat >"$3" <<EOF
@@ -105,16 +112,34 @@ t0=$(turn d1)
 check "task d1 on the running drone" sb hc-hive task d1 "$SB/work/d1b.md"
 check "d1 runs the new brief" wait_for 90 grep -q 'd1 second' "$H/drones/d1/report.md"
 check "the first report is kept beside" test "$(ls "$H/drones/d1/"report.*.md | wc -l)" = 1
-check "d1 was not restarted" test "$(term d1 'd["address"]')" = "$(json "$H/drones/d1/meta.json" 'd["terminal"]')"
+check "d1 was not restarted" same "$(term d1 'd["address"]')" "$(json "$H/drones/d1/meta.json" 'd["terminal"]')"
 wait_for 60 turn_above d1 "$t0"
+for t in hive-coord d1 d2; do wait_for 60 idle "$t"; done
+
+echo "=== 1c. a task for a busy drone is refused, and the current task's report survives"
+cat >"$SB/work/d1c.md" <<EOF
+# Brief d1
+Rules: sandbox
+## Task
+FAKE-RUN: sleep 12 && printf 'STATUS: DONE\\n## Result\\nd1 slow\\n' > $H/drones/d1/report.md
+EOF
+brief d1 "d1 intruder" "$SB/work/d1d.md"
+working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = working ]; }
+refused() { ! sb hc-hive task d1 "$SB/work/d1d.md" 2>"$SB/refusal.txt" && grep -q 'Wait for its report and retry' "$SB/refusal.txt"; }
+check "task d1 with a slow brief" sb hc-hive task d1 "$SB/work/d1c.md"
+check "a second task while the task letter is unread is refused" refused
+check "d1 starts the slow brief" wait_for 30 working d1
+check "a second task while d1 is working is refused" refused
+check "d1 writes the slow brief's report" wait_for 60 grep -q 'd1 slow' "$H/drones/d1/report.md"
+check "the refused brief was never installed" test "$(grep -c 'd1 intruder' "$H/drones/d1/brief.md")" = 0
 for t in hive-coord d1 d2; do wait_for 60 idle "$t"; done
 
 # Every prompt a session got, from its transcript: a prompt of human origin that is not the
 # drone's brief pointer would be something typed into it.
-typed() { # typed <session-id>: human-origin prompts that are not a brief pointer
+typed() { # typed <session-id>: human-origin prompts that are not a brief pointer; fails without a transcript
   local f
-  f=$(find "$SB/claude/projects" -name "$1.jsonl" | head -1)
-  [ -n "$f" ] || { echo "no transcript for $1"; return; }
+  [ -n "$1" ] && f=$(find "$SB/claude/projects" -name "$1.jsonl" | head -1)
+  [ -n "$f" ] || { echo "no transcript for '$1'" >&2; return 2; }
   python3 -I - "$f" <<'EOF'
 import json, re, sys
 for line in open(sys.argv[1]):
@@ -130,21 +155,30 @@ EOF
 for who in coord d1 d2; do
   meta=$H/drones/$who/meta.json; [ "$who" = coord ] && meta=$H/coord.json
   sid=$(json "$meta" 'd["session_id"]')
-  out=$(typed "$sid")
-  check "nothing typed into the prompt of $who (transcript)" test -z "$out"
+  out=$(typed "$sid"); rc=$?
+  check "nothing typed into the prompt of $who (transcript)" test "$rc" = 0 -a -z "$out"
   [ -n "$out" ] && echo "$out"
 done
-check "the API saw no prompt but brief pointers and hook wake-ups" test -z "$(python3 -I - "$SB_API_LOG" <<'EOF'
+# api_untyped: every prompt the stand-in API saw is a brief pointer or a hook wake-up; fails when
+# it saw no request at all.
+api_untyped() {
+  local out
+  out=$(python3 -I - "$SB_API_LOG" <<'EOF'
 import json, re, sys
+n = 0
 for line in open(sys.argv[1]):
+    n += 1
     e = json.loads(line)
     for t in e.get("user_texts") or []:
         if t.startswith("<") or t.startswith("(Bash") or t.startswith("──") or t.startswith("inbox (") or t.startswith("send: "):
             continue
         if not re.match(r"Read \S+/brief\.md and carry out the task it describes\.", t):
             print(repr(t[:120]))
+sys.exit(0 if n else 1)
 EOF
-)"
+) && [ -z "$out" ] || { echo "$out"; return 1; }
+}
+check "the API saw no prompt but brief pointers and hook wake-ups" api_untyped
 
 echo "=== 2. a person's draft survives a delivery"
 tc=$(turn hive-coord); td=$(turn d1)
@@ -169,7 +203,7 @@ check "d2's recorded argv (what a resume starts) keeps it and holds no prompt" t
 
 echo "=== 4. control: the transcript check catches typing"
 sb hc send d2 "TYPED-BY-HC-SEND" >/dev/null
-typed_into_d2() { [ -n "$(typed "$(json "$H/drones/d2/meta.json" 'd["session_id"]')")" ]; }
+typed_into_d2() { local out; out=$(typed "$(json "$H/drones/d2/meta.json" 'd["session_id"]')") && [ -n "$out" ]; }
 check "an hc send into d2 shows up as a typed prompt" wait_for 30 typed_into_d2
 
 echo

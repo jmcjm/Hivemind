@@ -28,11 +28,17 @@ sb_env() {
     DISABLE_AUTOUPDATER=1 "HIVE_DIR=$SB/hc-hive" "HIVE_SHARED_DIR=$SB/herdr-hive"
 }
 
+# The net namespace is owned by the outer user namespace: setns into it needs a capability there,
+# so it is entered from the outer one first (older nsenter cannot do it from the inner one).
 sb() {
   local -a envv
   mapfile -t envv < <(sb_env)
-  nsenter -t "$(cat "$SB/keeper.pid")" -U -n --preserve-credentials -- env -i "${envv[@]}" "$@"
+  nsenter -t "$(cat "$SB/keeper.pid")" -U -n --preserve-credentials -- \
+    nsenter -t "$(cat "$SB/inner.pid")" -U --preserve-credentials -- env -i "${envv[@]}" "$@"
 }
+
+# sb_alive: the sandbox's namespace keepers still run.
+sb_alive() { kill -0 "$(cat "$SB/keeper.pid")" 2>/dev/null && kill -0 "$(cat "$SB/inner.pid")" 2>/dev/null; }
 
 # sb_trust <dir>: Claude Code starts in <dir> without the folder-trust dialog.
 sb_trust() {
@@ -63,27 +69,33 @@ sb_up() {
   sb_trust "$SB/work"
   sb_trust "$SB/hc-hive/coord"
   # The keeper is the namespace: loopback up, then a user namespace mapped back to our own uid,
-  # because hc refuses to resume terminals for an elevated core.
-  setsid unshare -rn sh -c 'ip link set lo up && exec unshare --user --map-user='"$(id -u)"' --map-group='"$(id -g)"' sleep infinity' \
-    </dev/null >/dev/null 2>&1 &
-  local pid=$! i
+  # because hc refuses to resume terminals for an elevated core. The outer keeper stays alive, as
+  # the owner of the net namespace; the inner one is the namespace the sandbox runs in.
+  setsid unshare -rn sh -c 'ip link set lo up || exit 1
+    unshare --user --map-user="$1" --map-group="$2" sleep infinity & echo $! >"$3"; wait' \
+    sh "$(id -u)" "$(id -g)" "$SB/inner.pid" </dev/null >/dev/null 2>&1 &
+  echo $! >"$SB/keeper.pid"
+  local i inner
   for i in $(seq 50); do
-    [ "$(readlink /proc/$pid/ns/net)" != "$(readlink /proc/self/ns/net)" ] && [ "$(cat /proc/$pid/comm 2>/dev/null)" = sleep ] && break
+    inner=$(cat "$SB/inner.pid" 2>/dev/null)
+    [ -n "$inner" ] && [ "$(cat "/proc/$inner/comm" 2>/dev/null)" = sleep ] &&
+      [ "$(readlink "/proc/$inner/ns/user")" != "$(readlink "/proc/$(cat "$SB/keeper.pid")/ns/user")" ] && break
     sleep 0.1
   done
-  echo "$pid" >"$SB/keeper.pid"
+  sb true || { echo "sb_up: cannot enter the sandbox's namespaces" >&2; return 1; }
   sb setsid python3 -I "$SB_HERE/fake-anthropic.py" "$SB_PORT" "$SB_API_LOG" </dev/null >"$SB/fake.out" 2>&1 &
   for i in $(seq 50); do
     sb python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $SB_PORT), 1)" 2>/dev/null && break
+    [ "$i" = 50 ] && { echo "sb_up: the stand-in API does not answer" >&2; return 1; }
     sleep 0.1
   done
-  sb hc server start >/dev/null
+  sb hc server start >/dev/null || { echo "sb_up: the hc core does not start" >&2; return 1; }
 }
 
 sb_down() {
   [ -n "${SB:-}" ] && [ -f "$SB/keeper.pid" ] || return 0
   sb hc server stop >/dev/null 2>&1 || true
-  kill "$(cat "$SB/keeper.pid")" 2>/dev/null || true
+  kill "$(cat "$SB/inner.pid" 2>/dev/null)" "$(cat "$SB/keeper.pid")" 2>/dev/null || true
   # The core, its holders, Claude Code, hooks and the stand-in API are started with setsid and
   # outlive the keeper: whatever still names the sandbox's paths goes.
   pkill -f -- "$SB_RT/" 2>/dev/null || true
