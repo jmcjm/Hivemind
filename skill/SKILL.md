@@ -145,7 +145,7 @@ Four safeguards guard that, all in `wake_recipient`:
 
 The listener can be gone — its hooks are missing, the session ended. The
 reliability net behind the happy path:
-- **Stop-hook backstop** — `coord-mail-check.sh` (installed globally by `install.sh`) refuses to
+- **Stop-hook backstop** — `coord-mail-check.sh` (wired globally into `settings.json` by `hive install`) refuses to
   let the REGISTERED coordinator session end a turn while unread LOUD mail sits in `mail/coord`.
   It self-scopes by session id, so drones and unrelated sessions never see it.
 - **Unwatched-mail alert** — coord mail when nobody has listened for `HIVE_UNWATCHED_GRACE`
@@ -166,7 +166,7 @@ reliability net behind the happy path:
   with `hive inbox` for `HIVE_MAIL_REMIND` (default 600 s): `HIVE-MAIL reminder: N unread, oldest
   M min`. Answer it with `hive inbox`, like any `HIVE-MAIL` line.
 - **`hive coord` and `hive status`** report the backlog and whether the watcher is live.
-- **Reconciliation sweep** — a systemd user timer (installed by `install.sh`) runs `hive sweep`
+- **Reconciliation sweep** — a systemd user timer (installed by `hive install`) runs `hive sweep`
   every 5 minutes: it raises the unwatched-mail alert, retries lost drone wake-ups and failed ssh
   forwards to a remote coordinator, raises a desktop reminder when coord mail sits unread past
   `HIVE_MAIL_OVERDUE` (default 30 min) while a watcher lives and the coordinator is not working
@@ -336,7 +336,7 @@ CLAUDE_CONFIG_DIR=~/.claude-alt claude      # once, interactively: onboarding + 
   account that hit its limit — possible only because `projects/` is shared. When the target account
   cannot see the transcript, revive refuses before closing anything.
 - `hive accounts --refresh alt` measures that account's limits, listed in `accounts.conf` or not
-  (next section; the bash hive: `hive usage --account alt`); `hive status` shows each drone's account.
+  (next section); `hive status` shows each drone's account.
 - `hive adopt <name> <pane> --account alt` for an agent started on that account by hand. Adopt cannot
   tell the account on its own — without the flag the agent is recorded on the default one.
 
@@ -398,8 +398,8 @@ A `WEEK (<model>)` column appears for each per-model weekly limit the panel prin
 for a codex account it is a per-model limit its app-server reports. It shows the percentage, and the
 reset only when that is not the all-models week's. **These columns are information only**: the pick,
 the thresholds and STATUS go by the all-models week, so a model at 100% does not make an account
-`UNAVAILABLE`. They live in `usage-cache.json` as `model_weeks`, a field the bash hive and older Go
-hives ignore.
+`UNAVAILABLE`. They live in `usage-cache.json` as `model_weeks`, a field older hives
+ignore.
 
 EMAIL is the login each account's own `.claude.json` records — it tells two config dirs apart.
 ENGINE is the agent an account runs; hive drives only Claude Code, so every row says `claude`.
@@ -430,8 +430,7 @@ ENGINE is the agent an account runs; hive drives only Claude Code, so every row 
   does not list or lists `disabled` (and without the file): such an account gets a line of its own
   under the table and is never picked. When a measurement fails, the
   refresh says why on stderr and STATUS keeps the reason, with the path of the saved panel when the
-  parser did not understand it. (`hive usage` is gone from the Go hive: the table shows the same
-  numbers. The bash hive keeps it.)
+  parser did not understand it. (There is no `hive usage`: the table shows the same numbers.)
   `--pick` prints what a spawn would take right now and why, measuring first if it
   has to.
 - **A spawn never picks on old numbers.** A measurement older than `max_age` minutes is re-measured
@@ -618,7 +617,7 @@ whose environment lacks `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or `HIVE_COORD_WARN_TO
 line in the terminal, a desktop notification and context telling the model to repeat the warning
 first. All three carry the command: `/exit`, then in the same pane `hive --front <front> coord-start
 -- --resume <session id>`. Drones, subagents and sessions elsewhere get nothing.
-`install.sh` puts a short `CLAUDE.md` template into `~/.herdr-hive/coord/` (never over an existing one);
+`hive install` puts a short `CLAUDE.md` template into `~/.herdr-hive/coord/` (never over an existing one);
 make it yours — where you keep the coordinator state, which accounts and repos exist.
 
 **The owner's style, where the writing happens.** Style rules in a `CLAUDE.md` are read once, at the
@@ -719,7 +718,7 @@ The rules below are read once. When the conversation is compacted they are repla
 written by a model that was never told which of them were load-bearing, and the coordinator drops
 back to default behaviour: work done inline, mail triage lost, waiting drones forgotten.
 
-Three files carry the discipline across that boundary, all installed by `install.sh` and all
+Three files carry the discipline across that boundary, all installed by `hive install` and all
 self-scoped to the registered coordinator session:
 
 | File | Hook | What it does |
@@ -807,16 +806,19 @@ The brief is a contract. The drone knows nothing of your conversation with the u
 
 ## Task tracking in ClickUp (optional)
 
-Off until `~/.herdr-hive/clickup/config` exists: without it hive makes no ClickUp call and a brief
-needs no task. To turn it on copy `clickup.conf.example` and `taxonomy.tsv.example` from the skill
-directory to `~/.herdr-hive/clickup/config` and `taxonomy.tsv`, fill them in, and run `hive ct sync`
-(it creates the taxonomy's tags in the space and the search cache). It needs `jq`.
+Tracking is the plugin `hive-clickup` (a release artifact of its own; `docs/clickup-plugin.md` in the
+repository). Off until `~/.herdr-hive/clickup/config` exists: without it hive makes no ClickUp call and
+a brief needs no task. To turn it on put the plugin in `~/.herdr-hive/plugins/bin/` (or on `PATH`),
+name it in `~/.herdr-hive/hive.conf` (`HIVE_PLUGINS=clickup`), copy `clickup.conf.example` and
+`taxonomy.tsv.example` from `skill/` of the repository to `~/.herdr-hive/clickup/config` and
+`taxonomy.tsv`, fill them in, run `hive install` (it adds the sync's timer) and `hive ct sync` (it
+creates the taxonomy's tags in the space and the search cache).
 
-**One writer.** Everything goes through `hive` and its single client (`clickup.sh`): the token comes from
-`token_cmd` or `token_file` straight into a private file, never argv, a log or a letter; four attempts,
-a 429 waited out until the rate limit resets. Drones never write to ClickUp themselves: their reports
-reach the task through `clickup-sync.sh`. The coordinator reads ClickUp freely and writes through
-`hive ct`.
+**One writer.** Everything goes through `hive` and its single client, the plugin: the token comes from
+`token_cmd` or `token_file` and stays in its memory, never in argv, a file, a log or a letter; four
+attempts, a 429 waited out until the rate limit resets. Drones never write to ClickUp themselves: their
+reports reach the task through the sync (`hive plugin run clickup sync`). The coordinator reads ClickUp
+freely and writes through `hive ct`.
 
 **Categories are tags**, one taxonomy for every front (`taxonomy.tsv`): a task has exactly one *front*
 (`front-<name>`, the front whose coordinator leads it), at least one *module* (the systems it touches),
@@ -835,7 +837,7 @@ never becomes a tag. On the command line and in a brief a tag may be named witho
 | `hive ct stale [--yes]` | tasks left lying (below), a dry run unless `--yes`: a table of the caller's front's candidates with the rule and the reason. Run by hand, never on a timer |
 | `hive ct todo <id> "<item>" [--checklist NAME]` | an item on the task's checklist (`checklist` in the config by default), the checklist created when the task has none; an item already there is not added twice |
 | `hive ct sync` | refreshes the cache, creates the taxonomy's missing tags |
-| `hive ct sync --dry-run` | (the Go plugin `hive-clickup` only) clickup-sync's dry run: reads ClickUp and the sync's state as the sync does and prints every write it would make now — each ClickUp request (method, path, body), each letter, each line its state files would gain or lose; a later read in the run sees the writes it simulated, as the real run sees its own — then `dry run: <n> ClickUp writes, <m> letters; nothing written`. Writes nothing to ClickUp or the state files, sends no letter, does not refresh the cache; waits for a sync under way. `0 ClickUp writes` before switching a swarm to the Go plugin proves the switch applies nothing new |
+| `hive ct sync --dry-run` | the sync's dry run: reads ClickUp and the sync's state as the sync does and prints every write it would make now — each ClickUp request (method, path, body), each letter, each line its state files would gain or lose; a later read in the run sees the writes it simulated, as the real run sees its own — then `dry run: <n> ClickUp writes, <m> letters; nothing written`. Writes nothing to ClickUp or the state files, sends no letter, does not refresh the cache; waits for a sync under way |
 | `hive ct ack <drone> --manual "<reason>"` | a report the sync could not apply, settled by hand; the reason goes to `clickup/sync.log` |
 | `hive ct decision new --name "<question>" [--task ID] [--desc FILE] [--front F]` | a decision the coordinator waits on from the owner, on the decision list (below): named `D-<n> <question>` with the next number hive gives, waiting, with the caller's front (or `--front`), linked to the task it is about, whose history gets a line that it waits. A question numbered by hand (`[…]` or `D-<n>` in front) is refused, and so is the same question waiting in the front, whatever its number |
 | `hive ct decision answer <D-n\|id> --comment TEXT\|@FILE` | the owner's answer as a comment, the decision answered, the answer noted on the linked task; works from waiting and from info; a number on no decision or on two is refused before anything is written; a second run changes nothing |
@@ -859,13 +861,13 @@ ClickUp being down lets the brief through with a warning — an outage must not 
 collisions counted on the cache as it is and on the drones at work. `hive task` gives ClickUp 10
 seconds in all (token, task, cache catch-up, a look at each colliding task, start writes), so a network
 that drops packets holds the coordinator no longer. The catch-up asks only for the tasks changed since
-the last refresh, closed ones included; the full refresh is `clickup-sync.sh`'s (every 10 minutes at
+the last refresh, closed ones included; the full refresh is the sync's (every 10 minutes at
 most), or the gate's when the cache has not had one for an hour. A task deleted or moved out of the
 space since is in no listing: the gate looks each colliding task up and drops the ones ClickUp no
 longer has. A cache the gate could not catch up is said in its warning. ClickUp refusing the call
 itself (any other 4xx) refuses the brief with ClickUp's message. The start writes ClickUp could not
 take in time, all of them while it is down, wait in a queue (`~/.herdr-hive/clickup/starts/`), and
-`clickup-sync.sh` replays them before the reports; a record is queued only once `hive task` is done
+the sync replays them before the reports; a record is queued only once `hive task` is done
 with it, or as a `hive task` stopped by a signal exits (one killed outright leaves it for the sync to
 take up a minute later), and the marker keeps a replay from doubling the start comment.
 `HIVE_NO_CLICKUP=1` lets a brief without a task through on purpose. The Polish `Moduły:`, `Wpływ:`,
@@ -890,7 +892,7 @@ the brief), and each task collided with gets a comment of its own (once per dron
 even with hundreds of comments after it), so the other front sees who entered its module and why;
 `hive ct show` counts those notes on one line instead of listing them and reads older pages of comments
 until it has eight others, so they do not push a task's history out. When the budget runs out before
-all the comments are made, `hive task` says so in one line and `clickup-sync.sh` makes the rest. A
+all the comments are made, `hive task` says so in one line and the sync makes the rest. A
 drone that finds it must touch a module outside its brief runs `hive ct check --module X --task <its task>` and stops at a
 collision, writing to the coordinator before it commits there.
 
@@ -914,7 +916,7 @@ branch: <name>     (optional; the protocol asks for '<task id>-<slug>')
 ## Prod
 <what was checked in production after the deploy>   (required for status_done)
 ```
-`drone-ping.sh` runs `clickup-sync.sh` the moment the report is written (in the background), and the
+The drone's end-of-turn hook runs the sync the moment the report is written (in the background), and the
 end-of-turn letter's subject says how it went: `ClickUp <id> → <status> ✓` or `✗ <why>`. A systemd user
 timer (`hive-clickup-sync.timer`, every 15 minutes) is the safety net. The sync adds one short comment — the
 drone's STATUS, the proposed status, a TL;DR, PRs, branch and the report's path — and sets the status.
@@ -1074,7 +1076,7 @@ switches it to `--dangerously-skip-permissions`, so the boundaries must be hard 
 | trust dialog on a new `--cwd` | folder untrusted in `~/.claude.json` | `hive spawn` pre-seeds trust in the config so it never shows; if it slips through, `hive unblock` answers it (its default button is "No, exit" — never blind-Enter it) |
 | first-run dialog in swarm mode | first spawn on a fresh machine | `hive spawn` handles it itself, like the trust dialog |
 | swarm stands still, no mail at all | drone hook failed, or drone hung/died mid-turn | the sweep mails coord within ~5 min (`SWEEP: ...`); impatient? `hive sweep` by hand, then `hive peek` |
-| no `HIVE-MAIL` notifications at all | the pane is not registered, or the `coord-mail-wake.sh` hooks are missing | `hive status` → `watch: NOT LISTENING`; `hive coord`, and tell the user to rerun `install.sh` when the hooks are missing from `settings.json`; then `hive inbox` |
+| no `HIVE-MAIL` notifications at all | the pane is not registered, or the `coord-mail-wake.sh` hooks are missing | `hive status` → `watch: NOT LISTENING`; `hive coord`, and tell the user to rerun `hive install` when the hooks are missing from `settings.json`; then `hive inbox` |
 | the user gets a desktop ping for every drone turn | herdr's own toasts or sounds for background agents (`[ui.toast] delivery` on, `[ui.sound]` on) — herdr cannot limit them to your pane | tell the user: `delivery = "off"` and `[ui.sound] enabled = false` in the herdr config silence them, after `herdr server reload-config` when the server is running; hive's own alerts use the desktop notifier and do not need them |
 | a front's coordinator sees another front's drones, or `hive status` says `front: default` | the session carries no `HIVE_FRONT` and its pane is not registered for its front | `hive --front <front> coord` in that session. A conversation cannot move into the front's home (`--continue`/`--resume` look in the directory a session ran in): for the auto-compaction settings, save the state and start a fresh `hive --front <front> coord-start` |
 | `drone X belongs to front Y` on spawn | drone names are unique across fronts (herdr agent names are machine-wide) | another name, or `hive move X <front>` |
@@ -1105,7 +1107,7 @@ about whether the work succeeded.
 
 ### Retention: `hive clean`
 
-`hive clean` runs once a day from `hive-clean.timer` (install.sh sets it up) and keeps the disk from
+`hive clean` runs once a day from `hive-clean.timer` (`hive install` sets it up) and keeps the disk from
 filling with what dead drones leave behind. `hive clean --dry-run` lists what would go.
 
 - **Dead drone** (status `dead`, never any other): everything in its directory but `report.md`,

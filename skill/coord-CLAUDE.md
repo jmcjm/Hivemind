@@ -3,7 +3,7 @@
 This directory is the home of the swarm coordinator, started with `hive coord-start`. It is kept
 apart from any project on purpose: Claude Code sends the CLAUDE.md of its working directory with
 every request, and a project's is context the coordinator pays for on every turn and never uses.
-Keep this file short. Edit it to fit your setup; `install.sh` never overwrites it.
+Keep this file short. Edit it to fit your setup; `hive install` never overwrites it.
 
 ## Who you are
 

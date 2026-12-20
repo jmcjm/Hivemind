@@ -1,6 +1,6 @@
 # peers — mail between the coordinators of two machines
 
-`peers` is a plugin compiled into the Go `hive`. It lets the coordinator on one machine write to
+`peers` is a plugin compiled into `hive`. It lets the coordinator on one machine write to
 the coordinator on another, and answer in the same thread. Turn it on per machine:
 
 ```
