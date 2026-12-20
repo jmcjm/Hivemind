@@ -81,6 +81,7 @@ If no notification arrived — see "Diagnostics" below.
 | `~/.claude/skills/hivemind/coord-creed.md` | the fourteen coordinator rules — single source of truth |
 | `~/.claude/skills/hivemind/coord-creed-inject.sh` | `SessionStart` hook: after a compaction, re-injects the creed + the live board |
 | `~/.claude/skills/hivemind/coord-compact-brief.sh` | `PreCompact` hook: tells the summarizer which coordination state must survive |
+| `hive hook coord-start-alarm` (no script) | `SessionStart` hook: a coordinator session started without `coord-settings.json` gets a warning line, a desktop notification and the exact `coord-start` command to restart it |
 | `~/.claude/skills/hivemind/coord-scope.sh` | shared scoping helper — the coordinator hooks fire in one session only |
 | `~/.claude/skills/hivemind/drone-settings.json` | `Stop`/`Notification` hooks **for drones only**; auto-compaction off |
 | `~/.claude/skills/hivemind/coord-settings.json` | loaded by `hive coord-start` only: auto-compaction with a 400k window, the context guard |
@@ -481,7 +482,7 @@ drone lands on" in `skill/SKILL.md`.
 | a desktop ping for every drone turn | herdr's own toasts or sounds for background agents | `[ui.toast] delivery = "off"` and `[ui.sound] enabled = false` in `~/.config/herdr/config.toml`, then `herdr server reload-config` — a running server keeps the config it started with |
 | `hive task` says the drone did not start | drone hanging on a dialog | `hive peek <drone>` |
 | `hive task` refuses: `brief has no boundaries` / `no boundary block for` | no `Rules:` line and no `## Boundaries` section, or a block missing in `~/.herdr-hive/rules/` | add the line or the section; the message lists the blocks there. `HIVE_NO_RULES=1` skips the check on purpose |
-| the coordinator does not compact at its 400k window, or the guard never warns | started without `coord-settings.json` (a bare `claude --resume`) | restart with `hive coord-start -- --continue` |
+| the coordinator does not compact at its 400k window, or the guard never warns | started without `coord-settings.json` (a bare `claude --resume`, which is how herdr resumes the pane after a reboot); the `coord-start-alarm` hook says so at the session's start | `/exit`, then in the same pane the command the alarm prints: `hive --front <front> coord-start -- --resume <session id>` |
 | a drone waiting on its tests is reported as idle | its background shells were not found (no `/proc`, or another Claude Code process layout) | `journalctl --user -u hive-sweep` says `waits on N background shell(s)` when they are found |
 | drone `idle`, no report | considered the task done without writing | `hive say <drone> "write the report to <path>"` |
 | status `dead` | drone killed or crashed | `hive revive <drone>` — conversation history survives |

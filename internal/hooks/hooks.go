@@ -83,6 +83,7 @@ var hooks = map[string]hook{
 	"coord-compact-brief":   compactBrief,
 	"coord-context-guard":   contextGuard,
 	"coord-prompt-reminder": promptReminder,
+	"coord-start-alarm":     startAlarm,
 	"drone-ping":            dronePing,
 	"drone-event":           droneEvent,
 	"drone-deny":            droneDeny,

@@ -610,6 +610,14 @@ session: read back your saved state, `hive status`, `hive inbox`.
 **Restarting the coordinator goes through `coord-start` too**: `hive coord-start -- --continue` (or
 `-- --resume <session id>`). A bare `claude --resume` in `~/.herdr-hive/coord` comes back without
 `coord-settings.json` — whatever window the environment carries, no auto-compaction, no context guard.
+herdr does exactly that when it restores its panes after a reboot: it keeps each pane's directory and
+agent session id, and types the agent's own resume command into a fresh shell there. The
+`coord-start-alarm` hook (global `SessionStart`) catches it: a session in a coordinator home
+(`$HIVE_COORD_DIR` or `$HIVE_COORD_DIR/<front>` of an existing front) or in the registered pane,
+whose environment lacks `CLAUDE_CODE_AUTO_COMPACT_WINDOW` or `HIVE_COORD_WARN_TOKENS`, gets a warning
+line in the terminal, a desktop notification and context telling the model to repeat the warning
+first. All three carry the command: `/exit`, then in the same pane `hive --front <front> coord-start
+-- --resume <session id>`. Drones, subagents and sessions elsewhere get nothing.
 `install.sh` puts a short `CLAUDE.md` template into `~/.herdr-hive/coord/` (never over an existing one);
 make it yours — where you keep the coordinator state, which accounts and repos exist.
 
@@ -719,6 +727,7 @@ self-scoped to the registered coordinator session:
 | `coord-creed.md` | — | the fourteen rules, **the single source of truth**. The section below explains them; edit the discipline there, not here |
 | `coord-creed-inject.sh` | `SessionStart` (`compact\|resume\|clear\|fork`) | prints the creed back into the rebuilt context, followed by the board read from `$HIVE_DIR` at that moment: unread coordinator mail, whether the mail watcher is live, drones with a task in flight and their live pane state, how crowded the swarm directory is; last, when the owner has a user-level `CLAUDE.md`, the order to read it again (rule 14) |
 | `coord-compact-brief.sh` | `PreCompact` | tells the summarizer what must survive — who is spawned and what they were told, unanswered drone questions, decisions pending for the user |
+| `hive hook coord-start-alarm` | `SessionStart` (`startup\|resume\|clear\|compact\|fork`) | a coordinator session started without `coord-settings.json` (no compaction window, no guard) warns the human and the model, with the `coord-start` command that restarts it properly |
 
 Two different things are lost at compaction, the **rules** and the **state**, and restoring only the
 first leaves the coordinator disciplined but blind. Hence the board: it is read from disk, so it is

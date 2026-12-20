@@ -27,6 +27,7 @@ type globalHook struct {
 var globalHooks = []globalHook{
 	{"Stop", "*", "coord-mail-check", 15, false},
 	{"SessionStart", "compact|resume|clear|fork", "coord-creed-inject", 10, false},
+	{"SessionStart", "startup|resume|clear|compact|fork", "coord-start-alarm", 10, false},
 	{"PreCompact", "auto|manual", "coord-compact-brief", 10, false},
 	{"Stop", "*", "coord-mail-wake", 604800, true},
 	{"StopFailure", "*", "coord-mail-wake", 604800, true},
