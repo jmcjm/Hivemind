@@ -1,0 +1,91 @@
+# tests/hc-hive/sandbox.sh — sourced: an isolated hc core with Claude Code, offline.
+#
+#   sb_up <bin-dir> <hc-hive>   start the sandbox: <bin-dir> holds the pinned hc and claude
+#   sb <cmd...>                 run a command inside it, with the sandbox environment only
+#   sb_down                     stop the core, the stand-in API and the namespace
+#
+# What isolates it: a throwaway HOME and XDG dirs, HC_SESSION=hchive-test with a runtime dir of its
+# own (which also keeps hc out of systemd and lingering), and a network namespace with only
+# loopback up, so neither the core nor Claude Code can reach anything but the stand-in Messages
+# API (fake-anthropic.py). Claude Code gets a throwaway CLAUDE_CONFIG_DIR with onboarding, the
+# dummy API key and folder trust settled, so no dialog waits for a person.
+#
+# Sets SB (sandbox root), SB_RT (runtime dir), SB_API_LOG.
+
+SB_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+SB_PORT=${SB_PORT:-18555}
+SB_KEY=sk-ant-api03-hchive-sandbox-not-a-real-key-0123456789
+
+sb_env() {
+  printf '%s\n' \
+    "HOME=$SB/home" "USER=${USER:-tester}" "LOGNAME=${USER:-tester}" SHELL=/bin/bash TERM=xterm-256color \
+    "XDG_CONFIG_HOME=$SB/home/.config" "XDG_STATE_HOME=$SB/home/.local/state" \
+    "XDG_DATA_HOME=$SB/home/.local/share" "XDG_CACHE_HOME=$SB/home/.cache" \
+    "XDG_RUNTIME_DIR=$SB_RT" HC_SESSION=hchive-test \
+    "PATH=$SB/bin:/usr/local/bin:/usr/bin:/bin" LC_ALL=C.UTF-8 TZ=UTC DO_NOT_TRACK=1 \
+    "CLAUDE_CONFIG_DIR=$SB/claude" "ANTHROPIC_API_KEY=$SB_KEY" \
+    "ANTHROPIC_BASE_URL=http://127.0.0.1:$SB_PORT" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
+    DISABLE_AUTOUPDATER=1 "HIVE_DIR=$SB/hc-hive" "HIVE_SHARED_DIR=$SB/herdr-hive"
+}
+
+sb() {
+  local -a envv
+  mapfile -t envv < <(sb_env)
+  nsenter -t "$(cat "$SB/keeper.pid")" -U -n --preserve-credentials -- env -i "${envv[@]}" "$@"
+}
+
+# sb_trust <dir>: Claude Code starts in <dir> without the folder-trust dialog.
+sb_trust() {
+  python3 -I - "$SB/claude/.claude.json" "$1" <<'EOF'
+import json, sys
+path, folder = sys.argv[1], sys.argv[2]
+d = json.load(open(path))
+d.setdefault("projects", {})[folder] = {"hasTrustDialogAccepted": True, "hasCompletedProjectOnboarding": True,
+                                        "allowedTools": []}
+json.dump(d, open(path, "w"))
+EOF
+}
+
+sb_up() {
+  local bin=$1 hchive=$2
+  SB=$(mktemp -d)
+  # Socket paths are capped at 107 bytes: the runtime dir must be short.
+  SB_RT=$(mktemp -d /tmp/hch.XXXXXX)
+  SB_API_LOG=$SB/api.log
+  mkdir -p "$SB/bin" "$SB/home/.config/herdr-core" "$SB/claude" "$SB/work" "$SB/hc-hive" "$SB/herdr-hive/rules"
+  ln -s "$bin/hc" "$SB/bin/hc"
+  ln -s "$bin/claude" "$SB/bin/claude"
+  ln -s "$hchive" "$SB/bin/hc-hive"
+  printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
+  printf '{"skipDangerousModePermissionPrompt":true,"autoUpdates":false}\n' >"$SB/claude/settings.json"
+  printf '{"hasCompletedOnboarding":true,"theme":"dark","bypassPermissionsModeAccepted":true,"autoUpdates":false,"customApiKeyResponses":{"approved":["%s"],"rejected":[]},"projects":{}}\n' \
+    "${SB_KEY: -20}" >"$SB/claude/.claude.json"
+  sb_trust "$SB/work"
+  sb_trust "$SB/hc-hive/coord"
+  # The keeper is the namespace: loopback up, then a user namespace mapped back to our own uid,
+  # because hc refuses to resume terminals for an elevated core.
+  setsid unshare -rn sh -c 'ip link set lo up && exec unshare --user --map-user='"$(id -u)"' --map-group='"$(id -g)"' sleep infinity' \
+    </dev/null >/dev/null 2>&1 &
+  local pid=$! i
+  for i in $(seq 50); do
+    [ "$(readlink /proc/$pid/ns/net)" != "$(readlink /proc/self/ns/net)" ] && [ "$(cat /proc/$pid/comm 2>/dev/null)" = sleep ] && break
+    sleep 0.1
+  done
+  echo "$pid" >"$SB/keeper.pid"
+  sb setsid python3 -I "$SB_HERE/fake-anthropic.py" "$SB_PORT" "$SB_API_LOG" </dev/null >"$SB/fake.out" 2>&1 &
+  for i in $(seq 50); do
+    sb python3 -I -c "import socket; socket.create_connection(('127.0.0.1', $SB_PORT), 1)" 2>/dev/null && break
+    sleep 0.1
+  done
+  sb hc server start >/dev/null
+}
+
+sb_down() {
+  [ -n "${SB:-}" ] && [ -f "$SB/keeper.pid" ] || return 0
+  sb hc server stop >/dev/null 2>&1 || true
+  kill "$(cat "$SB/keeper.pid")" 2>/dev/null || true
+  # The core, its holders, Claude Code, hooks and the stand-in API are started with setsid and
+  # outlive the keeper: whatever still names the sandbox's paths goes.
+  pkill -f -- "$SB_RT/" 2>/dev/null || true
+  pkill -f -- "$SB/" 2>/dev/null || true
+}

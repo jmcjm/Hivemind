@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""A local stand-in for the Anthropic Messages API, for the hc-hive sandbox suite.
+
+It plays the model just enough for a real Claude Code to run a swarm offline:
+  - a prompt "Read <dir>/brief.md and carry out ..." gets one Bash call running the brief's
+    `FAKE-RUN: <command>` lines;
+  - a prompt holding "HIVE-MAIL" gets one Bash call `hc-hive inbox`; a coordinator (its system
+    prompt names the hc-hive coordinator) then answers every drone whose report letter it read
+    with `hc-hive send <drone> ack`, and a drone runs the brief a task letter points it at;
+  - anything else, and every turn after its tool calls, ends with a short text.
+Every request is logged as one JSON line (the user texts it carried), so a test can tell which
+prompts Claude Code received and that nothing else was ever submitted.
+
+usage: fake-anthropic.py PORT LOGFILE
+"""
+import hashlib
+import json
+import re
+import sys
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PORT = int(sys.argv[1])
+LOG = sys.argv[2]
+BRIEF = re.compile(r"Read (\S+/brief\.md) and carry out the task it describes")
+# A drone's report letter as hc-hive inbox lists it:
+#   ── <ts>  from: <drone>  [finished]
+#      turn ended (report: DONE)
+REPORTED = re.compile(r"from: ([a-z0-9][a-z0-9_-]*)  \[finished\]\n\s+turn ended \(report: (DONE|BLOCKED|FAILED)")
+
+
+def texts_of(content):
+    if isinstance(content, str):
+        return [content]
+    out = []
+    for block in content or []:
+        if block.get("type") == "text":
+            out.append(block.get("text", ""))
+        elif block.get("type") == "tool_result":
+            c = block.get("content")
+            out.extend(texts_of(c) if isinstance(c, list) else [c or ""])
+    return out
+
+
+def system_text(req):
+    s = req.get("system")
+    if isinstance(s, str):
+        return s
+    return "\n".join(b.get("text", "") for b in s or [] if isinstance(b, dict))
+
+
+def openers(messages):
+    """Every prompt and hook wake-up of the conversation, in order. Claude Code merges user
+    content and puts tool results before text, so where a wake-up sits says nothing about when it
+    came: the server remembers how many it has acted on instead."""
+    out = []
+    for m in messages:
+        if m.get("role") != "user":
+            continue
+        c = m.get("content")
+        for b in [{"type": "text", "text": c}] if isinstance(c, str) else c or []:
+            t = b.get("text", "") if b.get("type") == "text" else ""
+            if t and (not t.startswith("<system-reminder>") or "HIVE-MAIL" in t):
+                out.append(t)
+    return out
+
+
+def tool_result(messages, tool_id):
+    for m in messages:
+        c = m.get("content")
+        for b in [] if isinstance(c, str) else c or []:
+            if b.get("type") == "tool_result" and b.get("tool_use_id") == tool_id:
+                return "\n".join(texts_of([b]))
+    return None
+
+
+# Per conversation (keyed by its system prompt, one session each in a test): how many openers were
+# acted on, and the tool call whose result is awaited.
+STATE = {}
+LOCK = threading.Lock()
+
+
+def brief_commands(path):
+    try:
+        with open(path) as f:
+            return [l[len("FAKE-RUN: "):].rstrip("\n") for l in f if l.startswith("FAKE-RUN: ")]
+    except OSError:
+        return []
+
+
+def decide(req):
+    """The next action: ("bash", command, kind) or ("text", reply, None)."""
+    messages = req.get("messages", [])
+    tools = {t.get("name") for t in req.get("tools") or []}
+    if "Bash" not in tools or not messages:
+        return ("text", "FAKE-REPLY", None)
+    system = system_text(req)
+    coordinator = "hc-hive coordinator" in system
+    key = hashlib.sha256(system.encode()).hexdigest()
+    with LOCK:
+        st = STATE.setdefault(key, {"handled": 0, "pending": None})
+        ops = openers(messages)
+        if len(ops) > st["handled"]:
+            st["handled"], st["pending"] = len(ops), None
+            prompt = ops[-1]
+            m = BRIEF.search(prompt)
+            if m and brief_commands(m.group(1)):
+                return ("bash", "\n".join(brief_commands(m.group(1))), "brief")
+            if "HIVE-MAIL" in prompt:
+                return ("bash", "hc-hive inbox", "inbox")
+            return ("text", "FAKE-REPLY", None)
+        pend, st["pending"] = st["pending"], None
+    if not pend:
+        return ("text", "FAKE-REPLY", None)
+    result = tool_result(messages, pend["id"]) or ""
+    if pend["kind"] == "inbox" and not coordinator:
+        m = BRIEF.search(result)  # a task letter for a running drone
+        if m and brief_commands(m.group(1)):
+            return ("bash", "\n".join(brief_commands(m.group(1))), "brief")
+    if pend["kind"] == "inbox" and coordinator:
+        drones = sorted(set(d for d, _ in REPORTED.findall(result)))
+        if drones:
+            return ("bash", "\n".join(f"hc-hive send {d} 'ack: report read' --body 'FAKE-ACK from the coordinator'" for d in drones), "ack")
+    return ("text", "FAKE-DONE after " + pend["kind"], None)
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def record(self, entry):
+        with open(LOG, "a") as f:
+            f.write(json.dumps(dict(entry, t=time.time(), path=self.path)) + "\n")
+
+    def reply(self, code, data, ctype="application/json"):
+        self.send_response(code)
+        self.send_header("content-type", ctype)
+        self.send_header("content-length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        self.record({"method": "GET"})
+        self.reply(404, b'{"type":"error","error":{"type":"not_found_error","message":"fake"}}')
+
+    def do_HEAD(self):
+        self.reply(200, b"")
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+        try:
+            req = json.loads(raw or b"{}")
+        except ValueError:
+            req = {}
+        if "count_tokens" in self.path:
+            return self.reply(200, b'{"input_tokens":10}')
+        if not self.path.startswith("/v1/messages"):
+            self.record({"method": "POST"})
+            return self.reply(404, b'{"type":"error","error":{"type":"not_found_error","message":"fake"}}')
+        messages = req.get("messages", [])
+        user_texts = []
+        for m in messages:
+            if m.get("role") == "user":
+                user_texts.extend(t for t in texts_of(m.get("content")) if t)
+        action, arg, kind = decide(req)
+        tool_id = "toolu_fake%d" % int(time.time() * 1e6)
+        if action == "bash":
+            with LOCK:
+                STATE[hashlib.sha256(system_text(req).encode()).hexdigest()]["pending"] = {"id": tool_id, "kind": kind}
+        self.record({"method": "POST", "model": req.get("model"), "tools": bool(req.get("tools")),
+                     "system_has_coordinator": "hc-hive coordinator" in system_text(req),
+                     "user_texts": [t[:400] for t in user_texts], "action": action, "arg": arg[:400],
+                     "shape": [[m.get("role"), [b.get("type") for b in m.get("content")] if isinstance(m.get("content"), list) else "str"] for m in messages]})
+        model = req.get("model", "fake")
+        usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
+                 "cache_read_input_tokens": 0}
+        if action == "bash":
+            block = {"type": "tool_use", "id": tool_id, "name": "Bash",
+                     "input": {"command": arg, "description": "fake model step"}}
+            stop = "tool_use"
+        else:
+            block = {"type": "text", "text": arg}
+            stop = "end_turn"
+        if not req.get("stream"):
+            body = {"id": "msg_fake", "type": "message", "role": "assistant", "model": model,
+                    "content": [block], "stop_reason": stop, "stop_sequence": None, "usage": usage}
+            return self.reply(200, json.dumps(body).encode())
+        if action == "bash":
+            start = dict(block, input={})
+            delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
+        else:
+            start = {"type": "text", "text": ""}
+            delta = {"type": "text_delta", "text": arg}
+        events = [
+            ("message_start", {"type": "message_start", "message": {
+                "id": "msg_fake", "type": "message", "role": "assistant", "model": model, "content": [],
+                "stop_reason": None, "stop_sequence": None, "usage": usage}}),
+            ("content_block_start", {"type": "content_block_start", "index": 0, "content_block": start}),
+            ("content_block_delta", {"type": "content_block_delta", "index": 0, "delta": delta}),
+            ("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            ("message_delta", {"type": "message_delta", "delta": {"stop_reason": stop, "stop_sequence": None},
+                               "usage": {"output_tokens": 5}}),
+            ("message_stop", {"type": "message_stop"}),
+        ]
+        data = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
+        self.reply(200, data, "text/event-stream")
+
+
+ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
