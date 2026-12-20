@@ -1,0 +1,123 @@
+# Configuration
+
+Everything here is optional. Without any of it, hive runs opus drones on your default Claude Code
+account, with no plugins.
+
+## hive.conf
+
+`~/.herdr-hive/hive.conf` holds `KEY=VALUE` lines. hive reads the file but never sources it. Every
+`HIVE_*` key works there as well as in the environment, except `HIVE_CODEX_VERSION_OK`, which
+hive reads from the environment only. An environment variable that is set, even
+to an empty string, wins. Within the file, the first line for a key wins. `HIVE_DIR`, `HIVE_FRONT`
+and `HIVE_DRONE` describe a process, not the machine, so the file cannot set them.
+
+| Setting | Default | What it does |
+|---|---|---|
+| `HIVE_MODEL` | `opus` | model of Claude Code drones |
+| `HIVE_ACCOUNT` | the default account | Claude Code account of new drones (`~/.claude-<name>`); `accounts.conf` picks one otherwise |
+| `HIVE_ENGINE` | `claude` | engine of new drones: `claude`, `opencode`, `codex` ([engines](engines.md)) |
+| `HIVE_DRONE_LAYOUT` | `tab` | `workspace` gives every drone a workspace of its own |
+| `HIVE_PLUGINS` | none | enabled plugins, separated by commas or spaces ([protocol](plugin-protocol.md)) |
+| `HIVE_RULES_DIR` | `~/.herdr-hive/rules` | boundary blocks |
+| `HIVE_NO_RULES` | `0` | `1` lets a brief without boundaries through |
+| `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit |
+| `HIVE_COORD_DIR` | `~/.herdr-hive/coord` | the coordinator's home |
+| `HIVE_COORD_MODEL` | `opus` | the coordinator's model |
+| `HIVE_COORD_GUARD_MSG` | built in | the context guard's text; `{k}` is the context in thousands. Name the place you keep coordinator state |
+| `HIVE_COORD_GUARD_NOTIFY` | on | `0` keeps the guard off the desktop |
+| `HIVE_WATCH_ALL` | off | `1` makes quiet letters loud again |
+| `HIVE_WATCH_COALESCE`, `HIVE_WATCH_COALESCE_MAX` | 3 s, 15 s | how long a burst of letters is gathered into one line |
+| `HIVE_SWEEP_RENOTIFY` | 3600 s | before the sweep repeats the same alert |
+| `HIVE_SWEEP_BGWAIT` | 7200 s | before a drone waiting on background shells is reported |
+| `HIVE_SWEEP_NOSCAN` | 6 | failed `/proc` scans in a row before the coordinator hears the sweep cannot tell |
+| `HIVE_USAGE_TIMEOUT` | 45 s | each step of a `/usage` measurement |
+
+The alert thresholds are in [design.md](design.md#how-alerts-reach-you). Retention (`HIVE_CLEAN_*`,
+`HIVE_DISK_*`) is in [SKILL.md](../skill/SKILL.md#retention-hive-clean). `hive-clean.timer` stays
+off until `hive.conf` exists. `HIVE_CLEAN_TIMER=dry-run` makes it only list what it would delete.
+
+The coordinator's compaction window and guard threshold live in the `env` block of
+`coord-settings.json`, not in `hive.conf` (see [design.md](design.md#the-coordinators-context)).
+`hive install` overwrites the shipped file, so put overrides in
+`~/.herdr-hive/coord-settings.local.json`. `hive coord-start` deep-merges that file over the
+shipped one.
+
+## Boundary blocks
+
+Drones run with skipped permissions, so every brief needs its boundaries. Retyping the same block
+into every brief wastes the coordinator's context. Put the blocks in `~/.herdr-hive/rules/` and
+write one line:
+
+```markdown
+# Brief: fix the flaky export test
+Rules: repo review
+...
+```
+
+`hive task` replaces that line with a `## Boundaries (absolute)` section. The section holds
+`common.md` first (whenever it exists), then `repo.md` and `review.md`. If the brief already has a
+`## Boundaries` section, the blocks go at the top of it. `hive task` refuses a brief that has
+neither the line nor the section, and a brief that names a block that does not exist. A refused
+brief never replaces the drone's current one. Lines inside code fences are text. Any other line
+starting with `Rules:` is a directive, list items included.
+
+A starting `common.md`:
+
+```markdown
+- Work only in your own clone or worktree; other repositories and other drones' directories are read-only.
+- Commits on your branch only. No push, PR, merge or tag unless this brief says so.
+- No writes to production, no production credentials.
+- Delete only literal paths or "${VAR:?}", never a bare variable.
+- Never quote passwords, tokens or keys in a report.
+```
+
+## The coordinator's style card
+
+Style rules in a `CLAUDE.md` are read once. They end up buried under hundreds of thousands of
+tokens of drone reports, and a long session drifts back to the default register. Three optional
+files keep your style in front of the coordinator. hive looks for each one in
+`~/.herdr-hive/coord/<front>/` for a named front, then in `~/.herdr-hive/coord/`.
+
+| File | Goes to | Limit |
+|---|---|---|
+| `style.md` | the system prompt, through `claude --append-system-prompt` (`HIVE_COORD_STYLE` names another file) | 8192 bytes (`HIVE_COORD_STYLE_MAX`); over it, `coord-start` refuses to start |
+| `mail-reminder.txt` | appended to every `HIVE-MAIL` wake-up line | first line, 200 characters (`HIVE_COORD_LINE_MAX`) |
+| `prompt-reminder.txt` | added to every message you type to the coordinator | first line, 200 characters |
+
+Every start rebuilds the system prompt, and compaction never touches it. So the card survives
+`hive coord-start -- --continue` and compactions alike.
+
+## Accounts
+
+A drone can run on another Claude Code login: `hive spawn <name> --account alt` uses
+`~/.claude-alt`. With `~/.herdr-hive/accounts.conf`, hive picks the account with room for every
+spawn. Copy `~/.claude/skills/hivemind/accounts.conf.example` to get started.
+`hive accounts --refresh` measures the accounts and `hive accounts --pick` says which one a spawn
+would take. How to set up an account directory, the selection rules and the traps are all in
+[SKILL.md](../skill/SKILL.md#several-claude-code-accounts--spreading-the-swarm-over-subscriptions).
+
+## Watching outside sources
+
+A coordinator that polls a chat, a tracker or a CI dashboard from a session cron pays for a turn on
+every check, and nearly every check finds nothing. Move the polling out of the session. A systemd
+user timer runs a script, and the script writes to the coordinator only when something happened:
+
+```bash
+hive send coord "CHAT: <who> <first words>" --body "<full text, where it came from>" </dev/null \
+  && <move the script's own "seen up to" marker>
+```
+
+hive ships no such script, but the ones that work have the same shape:
+
+- **Mail only on an event**, never "nothing new". A letter wakes the coordinator, and a silent run
+  costs nothing.
+- **Move the marker only after a delivered letter.** `hive send` exits non-zero when the letter did
+  not reach the mailbox.
+- **Count failures and mail the outage once.** After N failed runs, send one `<SOURCE> DOWN` and
+  keep a marker. The first good run sends `<SOURCE> OK again`. Otherwise an expired login looks
+  just like a quiet day.
+- **Read-only.** A headless `claude -p` reader gets an allow-list of read tools and nothing else.
+- **With fronts, the script picks the front**: `HIVE_FRONT=<front> hive send coord ...`.
+
+Slack and ClickUp have ready-made plugins: [slack-plugin.md](slack-plugin.md),
+[clickup-plugin.md](clickup-plugin.md).
