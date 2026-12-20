@@ -8,7 +8,7 @@
 // and turns into a wake-up. The hooks ride in --settings files, never in ~/.claude/settings.json.
 //
 // Data lives in HIVE_DIR (default ~/.hc-hive), with the layout of today's hive where the two
-// overlap (drones/<name>/, mail/<who>/); the boundary blocks are shared with it
+// overlap (drones/<name>/, mail/<who>/, fronts/<name>/); the boundary blocks are shared with it
 // (HIVE_RULES_DIR, else HIVE_SHARED_DIR/rules, HIVE_SHARED_DIR defaulting to ~/.herdr-hive).
 package hive
 
@@ -24,6 +24,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/paths"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 )
 
 // DirName is HIVE_DIR's default under HOME.
@@ -55,6 +56,8 @@ type Env struct {
 	Out io.Writer
 	Err io.Writer
 	Now func() time.Time
+
+	plugins *plugin.Registry
 }
 
 // Load builds the environment from the process: HIVE_DIR defaults to ~/.hc-hive, not to today's
@@ -122,7 +125,7 @@ func newSessionID() string {
 var passEnv = []string{"PATH", "CLAUDE_CONFIG_DIR", "HIVE_SHARED_DIR", "HIVE_RULES_DIR"}
 
 func (e *Env) termEnv(kv ...string) map[string]string {
-	env := map[string]string{"HIVE_DIR": e.Machine.Dir}
+	env := map[string]string{"HIVE_DIR": e.Machine.Dir, "HIVE_FRONT": e.Front.Label()}
 	for _, k := range passEnv {
 		if v := e.Getenv(k); v != "" {
 			env[k] = v

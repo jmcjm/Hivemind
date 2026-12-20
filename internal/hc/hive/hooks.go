@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // payload is the part of a Claude Code hook's input the hooks read.
@@ -33,7 +35,7 @@ func readPayload(r io.Reader) payload {
 
 // Hook runs one hook and returns its exit code. Every hook acts only in a session hc-hive started
 // (HC_HIVE_ROLE), and never for a subagent.
-func (e *Env) Hook(name string, stdin io.Reader, stderr io.Writer) int {
+func (e *Env) Hook(name string, args []string, stdin io.Reader, stderr io.Writer) int {
 	p := readPayload(stdin)
 	if p.AgentID != "" {
 		return 0
@@ -46,6 +48,8 @@ func (e *Env) Hook(name string, stdin io.Reader, stderr io.Writer) int {
 		return e.ear(e.Front.Mailbox(drone), stderr)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
 		e.droneStop(drone, p.Event == "StopFailure")
+	case name == "drone-turn" && role == RoleDrone && drone != "":
+		e.droneTurn(drone, args)
 	}
 	return 0
 }
@@ -182,6 +186,49 @@ func (e *Env) droneStop(name string, failed bool) {
 	if failed {
 		// "(report: no report" would make the letter quiet: a failed turn must wake the coordinator.
 		subject = strings.Replace(strings.Replace(subject, "(report: no report", "(no report", 1), "turn ended", "turn failed", 1)
+	}
+	// The plugins that want drone.turn_ended (ClickUp's report sync) may take up to two minutes:
+	// they run in a follow-up of their own, which sends the letter with their notes, so the hook
+	// returns at once.
+	if e.Plugins().Subscribed(hiveplugin.EventTurnEnded) && e.followUp("drone-turn", subject, body) {
+		return
+	}
+	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body})
+}
+
+// followUp starts `hc-hive hook <name> args…` in a session of its own, with the hook's
+// environment, and reports whether it started.
+func (e *Env) followUp(name string, args ...string) bool {
+	null, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer null.Close()
+	cmd := exec.Command(e.Exe, append([]string{"hook", name}, args...)...)
+	cmd.Stdin, cmd.Stdout, cmd.Stderr = null, null, null
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if cmd.Start() != nil {
+		return false
+	}
+	cmd.Process.Release()
+	return true
+}
+
+// droneTurn is the turn-end follow-up: the plugins get drone.turn_ended, then the letter goes out
+// with their notes in its subject, "turn ended (report: DONE, ClickUp T → done ✓)".
+func (e *Env) droneTurn(name string, args []string) {
+	if len(args) != 2 {
+		return
+	}
+	subject, body := args[0], args[1]
+	notes := e.emit(hiveplugin.EventTurnEnded, name, map[string]any{"kind": "done", "subject": subject})
+	if len(notes) > 0 {
+		n := strings.Join(notes, ", ")
+		if s, ok := strings.CutSuffix(subject, ")"); ok {
+			subject = s + ", " + n + ")"
+		} else {
+			subject += " (" + n + ")"
+		}
 	}
 	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body})
 }

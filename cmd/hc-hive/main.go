@@ -5,13 +5,20 @@
 package main
 
 import (
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
+	"github.com/jmcjm/Hivemind/internal/plugin"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // Set by a release build: -ldflags "-X main.version=<tag>".
@@ -26,12 +33,16 @@ func main() {
 
 func run(args []string) int {
 	root := newRoot()
-	root.SetArgs(args)
+	root.SetArgs(addPluginCommands(root, args))
 	err := root.Execute()
 	if err == nil {
 		return 0
 	}
 	var ee *hive.ExitError
+	var pe plugin.ExitCode
+	if errors.As(err, &pe) {
+		return int(pe)
+	}
 	if errors.As(err, &ee) {
 		if ee.Msg != "" {
 			fmt.Fprintf(os.Stderr, "hc-hive: %s\n", ee.Msg)
@@ -42,8 +53,20 @@ func run(args []string) int {
 	return 2
 }
 
-func env() (*hive.Env, error) {
-	return hive.Load(os.Getenv, os.Stdout, os.Stderr)
+// front is the global --front flag.
+var front string
+
+// env is the environment of a command acting on the front --front or HIVE_FRONT names; create
+// lets coord-start make a named front that does not exist yet.
+func env(c *cobra.Command, create bool) (*hive.Env, error) {
+	e, err := hive.Load(os.Getenv, os.Stdout, os.Stderr)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.UseFront(front, c.Flags().Changed("front"), create); err != nil {
+		return nil, err
+	}
+	return e, nil
 }
 
 // launchFlags are the flags of a Claude Code start: model and Remote Control.
@@ -81,6 +104,7 @@ func newRoot() *cobra.Command {
 		SilenceErrors: true,
 	}
 	root.CompletionOptions.DisableDefaultCmd = true
+	root.PersistentFlags().StringVar(&front, "front", "", "the front to act on (default: HIVE_FRONT, else the default front)")
 
 	var co hive.LaunchOptions
 	coordStart := &cobra.Command{
@@ -91,7 +115,7 @@ func newRoot() *cobra.Command {
 			if co.Extra, err = positional(c, args, 0, &co, hive.CoordName); err != nil {
 				return err
 			}
-			e, err := env()
+			e, err := env(c, true)
 			if err != nil {
 				return err
 			}
@@ -110,7 +134,7 @@ func newRoot() *cobra.Command {
 			if to.Extra, err = positional(c, args, 2, &to.LaunchOptions, args[0]); err != nil {
 				return err
 			}
-			e, err := env()
+			e, err := env(c, false)
 			if err != nil {
 				return err
 			}
@@ -126,7 +150,7 @@ func newRoot() *cobra.Command {
 		Short: "write a letter; the recipient's hook hears it, nothing is typed",
 		Args:  cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
-			e, err := env()
+			e, err := env(c, false)
 			if err != nil {
 				return err
 			}
@@ -141,7 +165,7 @@ func newRoot() *cobra.Command {
 		Short: "read your letters (the coordinator's, or HIVE_DRONE's); they move to mail/.archive",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
-			e, err := env()
+			e, err := env(c, false)
 			if err != nil {
 				return err
 			}
@@ -153,13 +177,13 @@ func newRoot() *cobra.Command {
 		Use:    "hook <coord-ear|drone-ear|drone-stop>",
 		Short:  "a Claude Code hook of the settings files hc-hive writes",
 		Hidden: true,
-		Args:   cobra.ExactArgs(1),
+		Args:   cobra.MinimumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
-			e, err := env()
+			e, err := env(c, false)
 			if err != nil {
 				return nil // a hook never fails its session
 			}
-			if code := e.Hook(args[0], os.Stdin, os.Stderr); code != 0 {
+			if code := e.Hook(args[0], args[1:], os.Stdin, os.Stderr); code != 0 {
 				return &hive.ExitError{Code: code}
 			}
 			return nil
@@ -172,6 +196,95 @@ func newRoot() *cobra.Command {
 		Args:  cobra.NoArgs,
 		Run:   func(c *cobra.Command, args []string) { fmt.Println("hc-hive " + version) },
 	}
-	root.AddCommand(coordStart, task, send, inbox, hook, ver)
+	var asJSON bool
+	state := &cobra.Command{
+		Use:   "state [--json]",
+		Short: "every front, drone, live status and report as JSON (what plugins read, as from hive state --json)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			b, err := json.Marshal(e.State(ctx), jsontext.WithIndent("  "))
+			if err != nil {
+				return err
+			}
+			_, err = os.Stdout.Write(append(b, '\n'))
+			return err
+		},
+	}
+	state.Flags().BoolVar(&asJSON, "json", true, "JSON output (the only one)")
+
+	pluginRun := &cobra.Command{
+		Use:   "run <plugin> <job>",
+		Short: "run a job of an enabled plugin (HIVE_PLUGINS), as its systemd timer does",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.RunJob(args[0], args[1])
+		},
+	}
+	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
+	pluginCmd.AddCommand(pluginRun)
+
+	root.AddCommand(coordStart, task, send, inbox, hook, ver, state, pluginCmd)
 	return root
+}
+
+// addPluginCommands adds the commands of the enabled plugins (hc-hive ct …, hc-hive slack …),
+// only when the first word is not a built-in command: a built-in one is never shadowed, and a
+// built-in command runs no plugin process. A plugin command runs with HIVE_FRONT set to the
+// front --front names, so its own hc-hive calls act on it; --front itself is taken out of the
+// arguments it gets, which are the args returned.
+func addPluginCommands(root *cobra.Command, args []string) []string {
+	w, fr, frSet, at := "", "", false, 0
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "--front" && i+1 < len(args):
+			fr, frSet = args[i+1], true
+			i++
+			continue
+		case strings.HasPrefix(a, "--front="):
+			fr, frSet = strings.TrimPrefix(a, "--front="), true
+			continue
+		case strings.HasPrefix(a, "-"):
+			return args
+		}
+		w, at = a, i
+		break
+	}
+	if w == "" || w == "help" {
+		return args
+	}
+	for _, c := range root.Commands() {
+		if c.Name() == w {
+			return args
+		}
+	}
+	e, err := hive.Load(os.Getenv, os.Stdout, os.Stderr)
+	if err != nil || e.UseFront(fr, frSet, false) != nil {
+		return args
+	}
+	os.Setenv("HIVE_FRONT", e.Front.Label())
+	reg := e.Plugins()
+	for _, p := range reg.Plugins() {
+		cm, ok := p.(plugin.Commander)
+		if !ok || !p.Manifest().Has(hiveplugin.CapCommand) {
+			continue
+		}
+		for _, c := range cm.Commands(reg.Host()) {
+			if c.Name() == w {
+				root.AddCommand(c)
+				return args[at:]
+			}
+		}
+	}
+	return args
 }

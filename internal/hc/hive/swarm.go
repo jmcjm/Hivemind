@@ -15,20 +15,37 @@ import (
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
+	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
+// withSlot appends a text slot's content to a system prompt after a blank line.
+func withSlot(prompt, extra string) string {
+	if strings.TrimSpace(extra) == "" {
+		return prompt
+	}
+	return prompt + "\n\n" + extra
+}
+
 // coordProtocol is the coordinator's system prompt addition. The swarm doctrine itself lives in
-// the coordinator's CLAUDE.md and skill; this only names the channel.
-const coordProtocol = `You are the hc-hive coordinator: drones run as your sub-agents in herdr-core (hc).
+// the coordinator's CLAUDE.md and skill; this only names the channel and the front.
+func coordProtocol(front string) string {
+	return `You are the hc-hive coordinator of front '` + front + `': drones run as your sub-agents in herdr-core (hc).
 Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
-Everything else is plain hc: 'hc ls' (your drones nest under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.`
+Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
+Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
+}
 
 // droneProtocol is a drone's system prompt addition.
-func droneProtocol(name, dir string) string {
-	return "You are drone '" + name + "' in a swarm of agents run by a coordinator (another Claude Code), started by hc-hive." + `
+func droneProtocol(name, dir, front string) string {
+	fronted := ""
+	if front != "" {
+		fronted = " You belong to front '" + front + "': 'coord' is that front's coordinator. Other fronts have coordinators of their own, reachable as '<front>:coord' — write to them only when your brief says so."
+	}
+	return "You are drone '" + name + "' in a swarm of agents run by a coordinator (another Claude Code), started by hc-hive." + fronted + `
 The human does NOT read your terminal — only what you write to files and send counts.
 
 Task report: write it to ` + dir + `/report.md (the brief gives the format). Without a report the task does not count.
@@ -62,7 +79,7 @@ func (e *Env) liveCoord() (*Session, core.Terminal, error) {
 		return c, core.Terminal{}, Die("the coordinator was started on another core (%s, this one is %s): start one here with hc-hive coord-start", c.CoreID, st.Core.ID)
 	}
 	t, err := e.Core.Get(ctx, c.Terminal)
-	if err != nil || !t.Live() || t.Labels[LabelRole] != RoleCoord {
+	if err != nil || !t.Live() || t.Labels[LabelRole] != RoleCoord || t.Labels[LabelFront] != e.Front.Label() {
 		return c, t, Die("the coordinator (%s) is not running: start one with hc-hive coord-start", c.Terminal)
 	}
 	return c, t, nil
@@ -82,7 +99,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		fmt.Fprintf(e.Out, "coord-start: the coordinator runs already in %s (%s)\n", t.Address, c.SessionID)
 		return nil
 	}
-	home := e.Machine.CoordHome
+	home := e.coordHome()
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", home, err)
 	}
@@ -94,12 +111,9 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
 	}
 	sid := newSessionID()
-	argv := claudeArgv(settings, sid, coordProtocol, o)
+	argv := claudeArgv(settings, sid, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), o)
 	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), home)
-	space := "hive"
-	if e.Front.Name != "" {
-		space = "hive-" + e.Front.Name
-	}
+	space := e.space()
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv: argv,
 		Cwd:  home,
@@ -108,18 +122,18 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 			LabelRole: RoleCoord, LabelFront: e.Front.Label(), LabelSession: sid,
 			"herdr.space": space, "herdr.tab": space + "-coord", "herdr.pinned": "1",
 		},
-		Name:     CoordName,
+		Name:     e.coordName(),
 		NoParent: true,
 	})
 	if err != nil {
 		return Die("coord-start: %v", err)
 	}
-	s := &Session{Name: CoordName, Role: RoleCoord, Terminal: t.Address, CoreID: st.Core.ID, SessionID: sid,
+	s := &Session{Name: e.coordName(), Role: RoleCoord, Terminal: t.Address, CoreID: st.Core.ID, SessionID: sid,
 		Argv: argv, Cwd: home, Started: e.Now().Format(time.RFC3339)}
 	if err := writeSession(e.coordPath(), s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v", err)
 	}
-	fmt.Fprintf(e.Out, "coord-start: coordinator %s in %s (session %s, space %s)\n", t.Address, home, sid, space)
+	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (session %s, space %s)\n", e.Front.Label(), t.Address, home, sid, space)
 	return nil
 }
 
@@ -149,7 +163,7 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) e
 		cwd, _ = os.Getwd()
 	}
 	sid := newSessionID()
-	argv := claudeArgv(settings, sid, droneProtocol(name, dir), o.LaunchOptions)
+	argv := claudeArgv(settings, sid, withSlot(droneProtocol(name, dir, e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name)), o.LaunchOptions)
 	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), cwd)
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv:          withPrompt(argv, prompt),
@@ -167,10 +181,14 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) e
 	s := &Session{Name: name, Role: RoleDrone, Terminal: t.Address, CoreID: coord.CoreID, SessionID: sid,
 		Argv: argv, Cwd: cwd, Started: e.Now().Format(time.RFC3339)}
 	s.Task = brief.Title(mustRead(filepath.Join(dir, "brief.md")))
+	if old, _ := e.drone(name); old != nil {
+		s.Extra = old.Extra
+	}
 	if err := writeSession(e.metaPath(name), s); err != nil {
 		return Die("task: cannot record drone %s: %v", name, err)
 	}
 	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s\n", name, t.Address, coord.Terminal)
+	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": false, "engine": "claude", "cwd": cwd, "account": ""})
 	return nil
 }
 
@@ -199,8 +217,11 @@ func mustRead(p string) []byte {
 // way nothing is typed into a prompt. A brief without boundaries is refused as today's hive
 // refuses it, before anything changes.
 func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
-	if !drone.ValidName(name) || drone.Reserved(name) || name == CoordName {
+	if reservedName(name) {
 		return Die("task: invalid drone name %q", name)
+	}
+	if f, ok := e.droneFront(name); ok && f.Name != e.Front.Name {
+		return Die("task: drone %s belongs to front %s — drone names are unique across fronts (hc-hive --front %s task …)", name, f.Label(), f.Label())
 	}
 	var text []byte
 	var err error
@@ -213,6 +234,20 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		return Die("cannot read the brief: %s", src)
 	}
 	v := brief.VocabularyFrom(e.Cfg)
+	// The plugins' brief gates see the brief as written, its boundary blocks named, not expanded.
+	in := plugin.BriefIn{Drone: name, Front: e.Front.Label(), Brief: string(text), Rules: v.Names(text), Meta: plugin.DroneOf(e.Front, name).Meta}
+	if in.Rules == nil {
+		in.Rules = []string{}
+	}
+	gctx, gcancel := e.ctx()
+	verdict := e.Plugins().Gate(gctx, in)
+	gcancel()
+	if verdict.Refusal != "" {
+		return Die("brief refused: %s", verdict.Refusal)
+	}
+	for _, w := range verdict.Warnings {
+		fmt.Fprintf(e.Err, "task: warning — %s\n", w)
+	}
 	expanded, files, err := v.Expand(text, e.Machine.Rules)
 	var refused *brief.RefusedError
 	switch {
@@ -237,9 +272,12 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		return Die("brief refused: could not expand its boundaries")
 	}
 	dir := e.Front.DroneDir(name)
+	// As today's hive: the site's slot file replaces the reporting protocol, the plugins' texts
+	// follow it, and the footer takes both.
 	custom, _ := brief.Slot(e.Machine.Dir, brief.SlotReportProtocol)
-	footer, _ := brief.Slot(e.Machine.Dir, brief.SlotFooter)
-	text = append(text, brief.ReportProtocol(dir, custom)+brief.Footer(footer)...)
+	extra := append(e.pluginText(hiveplugin.SlotReportProtocol, name), verdict.ReportProtocol...)
+	footer := e.slot(hiveplugin.SlotFooter, name)
+	text = append(text, brief.ReportProtocol(dir, custom)+brief.Extra(dir, extra)+brief.Footer(footer)...)
 
 	coord, _, err := e.liveCoord()
 	if err != nil {
@@ -300,11 +338,35 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		os.Remove(staged)
 		return Die("cannot install the brief for %s", name)
 	}
+	assigned := func() {
+		var kv []string
+		tracked := false
+		for _, p := range verdict.Meta {
+			if !coreKey(p[0]) {
+				kv = append(kv, p[0], p[1])
+				tracked = tracked || p[0] == "clickup_task"
+			}
+		}
+		// As today's hive: with ClickUp configured, a brief no gate tied to a task holds none, or
+		// the turn-end sync would report this task's result to the previous task.
+		if _, err := os.Stat(filepath.Join(e.Machine.Dir, "clickup", "config")); err == nil && !tracked {
+			kv = append(kv, "clickup_task", "", "modules", "", "impact", "")
+		}
+		if len(kv) > 0 && drone.SetMeta(e.metaPath(name), kv...) != nil {
+			fmt.Fprintf(e.Err, "task: warning — could not record the plugins' meta keys of %s\n", name)
+		}
+		e.emit(hiveplugin.EventTaskAssigned, name, map[string]any{"brief": filepath.Join(dir, "brief.md"), "title": brief.Title(text)})
+	}
 	if !running {
-		return e.start(name, coord, o, taskPrompt(dir))
+		if err := e.start(name, coord, o, taskPrompt(dir)); err != nil {
+			return err
+		}
+		assigned()
+		return nil
 	}
 	d.Task = brief.Title(text)
 	writeSession(e.metaPath(name), d)
+	assigned()
 	if _, err := mail.Put(e.Front.Mailbox(name), mail.Letter{From: "coord", To: name, Kind: "task",
 		Subject: "new task", Body: taskPrompt(dir)}); err != nil {
 		return Die("task: cannot deliver the task letter to %s: %v", name, err)

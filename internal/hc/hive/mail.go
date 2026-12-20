@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/paths"
 )
 
 // me is who runs the command: the drone of HIVE_DRONE, else the coordinator.
@@ -20,42 +20,75 @@ func (e *Env) me() string {
 	return "coord"
 }
 
-// Send writes a letter to coord, a drone, or all (every drone but the sender, and coord unless
-// the sender is coord). There is no wake-up to deliver: the recipient's ear hears the letter.
+// Send writes a letter to coord, a drone, or all (every drone of the front but the sender, and
+// coord unless the sender is coord), or across fronts to <front>:coord or <front>:<drone>; a bare
+// drone name that lives in another front reaches it there. A letter to another front carries its
+// sender as <front>:<name>, the address a reply goes to. There is no wake-up to deliver: the
+// recipient's ear hears the letter.
 func (e *Env) Send(to, subject, body, kind string) error {
-	from := e.me()
+	return e.send(e.me(), to, subject, body, kind)
+}
+
+func (e *Env) send(from, to, subject, body, kind string) error {
 	if kind == "" {
 		kind = "msg"
 	}
-	var targets []string
+	type target struct {
+		f    paths.Front
+		name string
+	}
+	var targets []target
+	a := mail.ParseAddress(to)
 	switch {
 	case to == "all":
 		for _, n := range e.droneNames() {
 			if n != from {
-				targets = append(targets, n)
+				targets = append(targets, target{e.Front, n})
 			}
 		}
 		if from != "coord" {
-			targets = append(targets, "coord")
+			targets = append(targets, target{e.Front, "coord"})
 		}
+	case a.Explicit:
+		fn := paths.Normalize(a.Front)
+		f := e.Machine.Front(fn)
+		switch {
+		case a.Name == "all":
+			return Die("send: a broadcast stays within its front — not sent to %s", to)
+		case fn != "" && (!paths.ValidFront(fn) || !isDir(f.Dir)):
+			return Die("send: unknown front '%s' — not sent to %s", a.Front, to)
+		case a.Name == "coord":
+		case !mail.ValidMailbox(a.Name) || reservedName(a.Name):
+			return Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
+		default:
+			if _, err := os.Stat(filepath.Join(f.DroneDir(a.Name), "meta.json")); err != nil {
+				return Die("send: front %s has no drone %s — not sent", f.Label(), a.Name)
+			}
+		}
+		targets = []target{{f, a.Name}}
 	case to == "coord":
-		targets = []string{"coord"}
-	case drone.ValidName(to) && !drone.Reserved(to):
-		if d, err := e.drone(to); err != nil || d == nil {
+		targets = []target{{e.Front, "coord"}}
+	case !reservedName(to):
+		f, ok := e.droneFront(to)
+		if !ok {
 			return Die("send: no drone %s", to)
 		}
-		targets = []string{to}
+		targets = []target{{f, to}}
 	default:
-		return Die("send: invalid recipient %q (coord, a drone name or all)", to)
+		return Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
 	}
 	failed := false
 	for _, t := range targets {
-		if _, err := mail.Put(e.Front.Mailbox(t), mail.Letter{From: from, To: t, Kind: kind, Subject: subject, Body: body}); err != nil {
-			fmt.Fprintf(e.Err, "send: %s -> %s failed: %v\n", from, t, err)
+		sender, shown := from, t.name
+		if t.f.Name != e.Front.Name {
+			sender, shown = e.Front.Label()+":"+from, t.f.Label()+":"+t.name
+		}
+		if _, err := mail.Put(t.f.Mailbox(t.name), mail.Letter{From: sender, To: t.name, Kind: kind, Subject: subject, Body: body}); err != nil {
+			fmt.Fprintf(e.Err, "send: %s -> %s failed: %v\n", from, shown, err)
 			failed = true
 			continue
 		}
-		fmt.Fprintf(e.Out, "send: %s -> %s: %s\n", from, t, subject)
+		fmt.Fprintf(e.Out, "send: %s -> %s: %s\n", from, shown, subject)
 	}
 	if failed {
 		return &ExitError{Code: 1}
