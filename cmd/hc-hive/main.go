@@ -53,10 +53,24 @@ func launchFlags(c *cobra.Command, o *hive.LaunchOptions) {
 	c.Flags().Lookup("remote-control").NoOptDefVal = selfName
 }
 
-func remoteName(o *hive.LaunchOptions, self string) {
+// positional checks that exactly want words come before "--" and resolves --remote-control's
+// default name. A bare --remote-control followed by a word leaves that word as an extra positional
+// (the flag's value is optional): it is refused instead of reaching claude as a prompt.
+func positional(c *cobra.Command, args []string, want int, o *hive.LaunchOptions, self string) ([]string, error) {
+	n := c.ArgsLenAtDash()
+	if n < 0 {
+		n = len(args)
+	}
+	if n != want {
+		if n > want && o.RemoteControl == selfName {
+			return nil, &hive.ExitError{Code: 2, Msg: fmt.Sprintf("--remote-control takes its name as --remote-control=NAME; %q is not a %s argument", args[want], c.Name())}
+		}
+		return nil, &hive.ExitError{Code: 2, Msg: fmt.Sprintf("%s wants %d arguments before -- (usage: %s)", c.Name(), want, c.Use)}
+	}
 	if o.RemoteControl == selfName {
 		o.RemoteControl = self
 	}
+	return args[n:], nil
 }
 
 func newRoot() *cobra.Command {
@@ -73,12 +87,14 @@ func newRoot() *cobra.Command {
 		Use:   "coord-start [--model M] [--remote-control[=name]] [-- <claude args>...]",
 		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space)",
 		RunE: func(c *cobra.Command, args []string) error {
+			var err error
+			if co.Extra, err = positional(c, args, 0, &co, hive.CoordName); err != nil {
+				return err
+			}
 			e, err := env()
 			if err != nil {
 				return err
 			}
-			remoteName(&co, hive.CoordName)
-			co.Extra = args
 			return e.CoordStart(co)
 		},
 	}
@@ -90,12 +106,14 @@ func newRoot() *cobra.Command {
 		Short: "give a drone its brief: starts it under the coordinator, or wakes the running one with a letter",
 		Args:  cobra.MinimumNArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
+			var err error
+			if to.Extra, err = positional(c, args, 2, &to.LaunchOptions, args[0]); err != nil {
+				return err
+			}
 			e, err := env()
 			if err != nil {
 				return err
 			}
-			remoteName(&to.LaunchOptions, args[0])
-			to.Extra = args[2:]
 			return e.Task(args[0], args[1], os.Stdin, to)
 		},
 	}

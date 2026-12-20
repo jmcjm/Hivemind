@@ -66,3 +66,24 @@ func TestTaskRefusesBriefs(t *testing.T) {
 		})
 	}
 }
+
+// --remote-control's value is optional, so "--remote-control NAME" would leave NAME as an extra
+// argument that reaches claude as a prompt; it is refused before the core is asked anything.
+func TestRemoteControlNameNeedsEquals(t *testing.T) {
+	for _, args := range [][]string{
+		{"task", "d1", "brief.md", "--remote-control", "foo"},
+		{"coord-start", "--remote-control", "foo"},
+	} {
+		home := t.TempDir()
+		cmd := exec.Command(os.Args[0], args...)
+		cmd.Env = []string{"HC_HIVE_TEST_MAIN=1", "HOME=" + home, "PATH=/usr/bin:/bin",
+			"HC_SOCKET=" + filepath.Join(home, "no-core.sock")}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		ee, ok := err.(*exec.ExitError)
+		if !ok || ee.ExitCode() != 2 || !strings.Contains(stderr.String(), "--remote-control=NAME") {
+			t.Fatalf("%v: %v, stderr %q; want exit 2 naming --remote-control=NAME", args, err, stderr.String())
+		}
+	}
+}

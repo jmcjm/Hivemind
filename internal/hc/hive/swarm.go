@@ -14,6 +14,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
 
 // coordProtocol is the coordinator's system prompt addition. The swarm doctrine itself lives in
@@ -34,7 +35,7 @@ Task report: write it to ` + dir + `/report.md (the brief gives the format). Wit
 Swarm mail (the 'hc-hive' command, it is in PATH):
 - send: hc-hive send <recipient> '<subject>' --body '<text>'   (recipient: coord | drone name | all)
 - read: hc-hive inbox        (your mailbox; consumes messages)
-- swarm: hc-hive status      (who is alive and what they are working on)
+- swarm: hc ls               (who is alive and what they are working on)
 When you see 'HIVE-MAIL' — immediately run 'hc-hive inbox' and handle its contents.
 Report questions and blockers via 'hc-hive send coord' — do not wait idly, nobody watches your terminal.`
 }
@@ -172,6 +173,20 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) e
 	return nil
 }
 
+// taskLetterWaits reports whether drone name's mailbox still holds a task letter.
+func (e *Env) taskLetterWaits(name string) bool {
+	for _, p := range mail.List(e.Front.Mailbox(name)) {
+		l, err := mail.Read(p)
+		if err != nil {
+			continue
+		}
+		if k, ok := l.Get("kind"); ok && k.Kind == pyjson.String && k.Str == "task" {
+			return true
+		}
+	}
+	return false
+}
+
 func mustRead(p string) []byte {
 	b, _ := os.ReadFile(p)
 	return b
@@ -239,6 +254,14 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		t, err := e.Core.Get(ctx, d.Terminal)
 		cancel()
 		running = err == nil && t.Live() && t.Labels[LabelDrone] == name
+		// The current task's report is written at the end of the turn, after task would have
+		// archived report.md and replaced brief.md: a second task now would lose it.
+		if running && t.Status != nil && t.Status.State == "working" {
+			return Die("drone %s is working — a new task now would replace its brief and lose the report of the current one. Wait for its report and retry", name)
+		}
+		if running && e.taskLetterWaits(name) {
+			return Die("drone %s has not read its last task letter yet — a second task would replace that brief before it ran. Wait for its report and retry", name)
+		}
 	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return Die("task: cannot create %s: %v", dir, err)

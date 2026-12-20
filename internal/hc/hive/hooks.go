@@ -45,7 +45,7 @@ func (e *Env) Hook(name string, stdin io.Reader, stderr io.Writer) int {
 	case name == "drone-ear" && role == RoleDrone && drone != "":
 		return e.ear(e.Front.Mailbox(drone), stderr)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
-		e.droneStop(drone)
+		e.droneStop(drone, p.Event == "StopFailure")
 	}
 	return 0
 }
@@ -158,10 +158,10 @@ func procStat(pid int) (comm string, ppid int) {
 	return s[l+1 : r], ppid
 }
 
-// droneStop is the drone's Stop hook: one letter to the coordinator per turn end. A new or changed
-// report makes it loud ("turn ended (report: DONE)"); a turn without one is quiet, so the
-// coordinator is woken by results, not by every turn.
-func (e *Env) droneStop(name string) {
+// droneStop is the drone's Stop and StopFailure hook: one letter to the coordinator per turn end.
+// A new or changed report makes it loud ("turn ended (report: DONE)"); a turn without one is quiet,
+// so the coordinator is woken by results, not by every turn. A failed turn is always loud.
+func (e *Env) droneStop(name string, failed bool) {
 	dir := e.Front.DroneDir(name)
 	report := filepath.Join(dir, "report.md")
 	mark := filepath.Join(dir, ".reported")
@@ -178,6 +178,10 @@ func (e *Env) droneStop(name string) {
 			subject, body = "turn ended (report: "+word+")", "report: "+report
 			tmpfile.Write(mark, ".reported.", []byte(stamp+"\n"), 0o644)
 		}
+	}
+	if failed {
+		// "(report: no report" would make the letter quiet: a failed turn must wake the coordinator.
+		subject = strings.Replace(strings.Replace(subject, "(report: no report", "(no report", 1), "turn ended", "turn failed", 1)
 	}
 	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body})
 }

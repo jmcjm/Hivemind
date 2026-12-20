@@ -32,11 +32,13 @@ func (e *Env) coordHooks() []hookDef {
 	return out
 }
 
-// droneHooks are a drone's: the letter to the coordinator at the end of every turn, and the ear.
+// droneHooks are a drone's: the letter to the coordinator at the end of every turn, a failed one
+// included, and the ear.
 func (e *Env) droneHooks() []hookDef {
 	ear := e.hookCommand("drone-ear")
 	return []hookDef{
 		{"Stop", e.hookCommand("drone-stop"), false, 30},
+		{"StopFailure", e.hookCommand("drone-stop"), false, 30},
 		{"SessionStart", ear, true, earTimeout},
 		{"Stop", ear, true, earTimeout},
 		{"StopFailure", ear, true, earTimeout},
