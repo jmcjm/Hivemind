@@ -181,6 +181,20 @@ func (c *Client) EnsureTag(tag string) error {
 // TagsChange adds and removes tags of a task; a tag it has (or lacks) already is left alone.
 func (c *Client) TagsChange(t *Task, add, del []string) error {
 	have := t.TagNames()
+	var added, removed []string
+	defer func() {
+		if len(added)+len(removed) == 0 {
+			return
+		}
+		c.noteWrite(t.ID, func(r *Row) {
+			for _, g := range added {
+				c.noteTag(r, g, true)
+			}
+			for _, g := range removed {
+				c.noteTag(r, g, false)
+			}
+		})
+	}()
 	for _, g := range add {
 		if g == "" || contains(have, g) {
 			continue
@@ -191,6 +205,7 @@ func (c *Client) TagsChange(t *Task, add, del []string) error {
 		if _, err := c.Call("POST", "/task/"+t.ID+"/tag/"+uri(g), nil); err != nil {
 			return err
 		}
+		added = append(added, g)
 	}
 	for _, g := range del {
 		if g == "" || !contains(have, g) {
@@ -199,6 +214,7 @@ func (c *Client) TagsChange(t *Task, add, del []string) error {
 		if _, err := c.Call("DELETE", "/task/"+t.ID+"/tag/"+uri(g), nil); err != nil {
 			return err
 		}
+		removed = append(removed, g)
 	}
 	return nil
 }
@@ -225,6 +241,9 @@ func (c *Client) SetParent(t *Task, parent string) error {
 	_, err := c.Call("PUT", "/task/"+t.ID, struct {
 		Parent string `json:"parent"`
 	}{parent})
+	if err == nil {
+		c.noteWrite(t.ID, func(r *Row) { r.Parent = parent })
+	}
 	return err
 }
 
@@ -272,6 +291,9 @@ func (c *Client) SetStatus(t *Task, status string) error {
 	_, err := c.Call("PUT", "/task/"+t.ID, struct {
 		Status string `json:"status"`
 	}{status})
+	if err == nil {
+		c.noteWrite(t.ID, func(r *Row) { r.Status = status })
+	}
 	return err
 }
 

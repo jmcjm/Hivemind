@@ -22,11 +22,20 @@ func BriefTask(brief string) string {
 	return ""
 }
 
-// briefKeys are the line keys a brief may use for one value, lower case: the English one and the
-// aliases the config gives (alias_modules = Modules in another language).
+// builtinAliases are the Polish names of the brief's lines, taken with no config, by the config key
+// that adds more of them ('|'-separated as there).
+var builtinAliases = map[string]string{
+	"alias_modules":   "Moduły",
+	"alias_impact":    "Wpływ",
+	"alias_none":      "brak",
+	"alias_collision": "Kolizja sprawdzona",
+}
+
+// briefKeys are the line keys a brief may use for one value, lower case: the English one, the
+// built-in aliases and those the config gives (alias_modules = Modules in another language).
 func (c *Config) briefKeys(canonical, aliasKey string) []string {
 	keys := []string{lowerRunes(canonical)}
-	for _, a := range strings.Split(c.Get(aliasKey), "|") {
+	for _, a := range strings.Split(builtinAliases[aliasKey]+"|"+c.Get(aliasKey), "|") {
 		if a = strings.TrimSpace(a); a != "" {
 			keys = append(keys, lowerRunes(a))
 		}
