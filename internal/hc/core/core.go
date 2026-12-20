@@ -1,0 +1,246 @@
+// Package core is a small client of herdr-core (hc): JSON-RPC 2.0 in plain mode, one request per
+// connection, over the core's Unix socket.
+//
+// It offers only what hc-hive needs: start a terminal, read its facts, list, label and kill
+// terminals, and the core's identity. It has no way to type into a terminal (terminal.send,
+// terminal.keys) on purpose: hc-hive never writes into a prompt.
+package core
+
+import (
+	"bufio"
+	"context"
+	"encoding/json/jsontext"
+	"encoding/json/v2"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+)
+
+// Client talks to one core.
+type Client struct {
+	// Socket is the core's socket path; empty means Locate().
+	Socket string
+	// HC is the hc binary started to bring a stopped core up ("hc" from PATH when empty).
+	HC string
+}
+
+// Locate finds the core's socket the way hc does: HC_SOCKET, else HC_TERMINAL_SOCKET (set in
+// every terminal of a core), else $XDG_RUNTIME_DIR/herdr-core/<HC_SESSION or default>.sock.
+func Locate(getenv func(string) string) string {
+	for _, k := range []string{"HC_SOCKET", "HC_TERMINAL_SOCKET"} {
+		if s := getenv(k); s != "" {
+			return s
+		}
+	}
+	rt := getenv("XDG_RUNTIME_DIR")
+	if rt == "" {
+		rt = filepath.Join(os.TempDir(), fmt.Sprintf("herdr-core-%d", os.Getuid()))
+	}
+	session := getenv("HC_SESSION")
+	if session == "" {
+		session = "default"
+	}
+	return filepath.Join(rt, "herdr-core", session+".sock")
+}
+
+// RPCError is an error the core answered with.
+type RPCError struct {
+	Code    int            `json:"code"`
+	Message string         `json:"message"`
+	Data    jsontext.Value `json:"data,omitempty"`
+}
+
+func (e *RPCError) Error() string {
+	if len(e.Data) > 0 {
+		return fmt.Sprintf("hc: %s %s", e.Message, string(e.Data))
+	}
+	return "hc: " + e.Message
+}
+
+// ErrNoCore is a core that is not running and could not be started.
+var ErrNoCore = errors.New("hc: no core is running")
+
+func (c *Client) socket() string {
+	if c.Socket != "" {
+		return c.Socket
+	}
+	return Locate(os.Getenv)
+}
+
+// Call sends one request and decodes its result into out (nil to ignore it).
+func (c *Client) Call(ctx context.Context, method string, params, out any) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", c.socket())
+	if err != nil {
+		return fmt.Errorf("%w (%s): %v", ErrNoCore, c.socket(), err)
+	}
+	defer conn.Close()
+	if dl, ok := ctx.Deadline(); ok {
+		conn.SetDeadline(dl)
+	}
+	req, err := json.Marshal(struct {
+		JSONRPC string `json:"jsonrpc"`
+		ID      int    `json:"id"`
+		Method  string `json:"method"`
+		Params  any    `json:"params"`
+	}{"2.0", 1, method, params})
+	if err != nil {
+		return err
+	}
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		return err
+	}
+	line, err := bufio.NewReaderSize(conn, 1<<16).ReadBytes('\n')
+	if err != nil {
+		return fmt.Errorf("hc: %s: no answer: %v", method, err)
+	}
+	var resp struct {
+		Result jsontext.Value `json:"result"`
+		Error  *RPCError      `json:"error"`
+	}
+	if err := json.Unmarshal(line, &resp); err != nil {
+		return fmt.Errorf("hc: %s: unreadable answer: %v", method, err)
+	}
+	if resp.Error != nil {
+		return resp.Error
+	}
+	if out == nil || len(resp.Result) == 0 {
+		return nil
+	}
+	return json.Unmarshal(resp.Result, out, json.RejectUnknownMembers(false))
+}
+
+// Up makes sure a core answers, starting one with `hc server start` when none does. The started
+// core inherits this process's environment, HC_SESSION and XDG_RUNTIME_DIR included.
+func (c *Client) Up(ctx context.Context) (Status, error) {
+	st, err := c.Status(ctx)
+	if err == nil || !errors.Is(err, ErrNoCore) {
+		return st, err
+	}
+	hc := c.HC
+	if hc == "" {
+		hc = "hc"
+	}
+	cmd := exec.CommandContext(ctx, hc, "server", "start")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return Status{}, fmt.Errorf("%w: hc server start: %v %s", ErrNoCore, err, out)
+	}
+	for i := 0; i < 50; i++ {
+		if st, err = c.Status(ctx); err == nil {
+			return st, nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	return Status{}, err
+}
+
+// CoreInfo names a core.
+type CoreInfo struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Status is server.status.
+type Status struct {
+	Core    CoreInfo `json:"core"`
+	Version string   `json:"version"`
+	PID     int      `json:"pid"`
+	Live    int      `json:"live"`
+}
+
+// Status asks the core who it is.
+func (c *Client) Status(ctx context.Context) (Status, error) {
+	var st Status
+	err := c.Call(ctx, "server.status", struct{}{}, &st)
+	return st, err
+}
+
+// AgentStatus is what a program reports about itself (OSC 7501): app, state (idle, working,
+// blocked, done …).
+type AgentStatus struct {
+	App   string `json:"app"`
+	State string `json:"state"`
+}
+
+// Terminal is the part of a terminal's facts hc-hive reads.
+type Terminal struct {
+	Address    string            `json:"address"`
+	Name       string            `json:"name"`
+	Argv       []string          `json:"argv"`
+	Cwd        string            `json:"cwd"`
+	Parent     string            `json:"parent"`
+	Labels     map[string]string `json:"labels"`
+	State      string            `json:"state"`
+	Status     *AgentStatus      `json:"status"`
+	Turn       int               `json:"turn"`
+	ExitCode   *int              `json:"exit_code"`
+	FinishedMS *uint64           `json:"finished_ms"`
+}
+
+// Live reports whether the terminal's program still runs.
+func (t Terminal) Live() bool { return t.State == "live" }
+
+// Run is terminal.run as hc-hive uses it: a program with its environment, labels and place in
+// the tree, started without waiting.
+type Run struct {
+	Argv          []string          `json:"argv"`
+	Cwd           string            `json:"cwd,omitempty"`
+	Env           map[string]string `json:"env,omitempty"`
+	Labels        map[string]string `json:"labels,omitempty"`
+	Name          string            `json:"name,omitempty"`
+	Parent        string            `json:"parent,omitempty"`
+	NoParent      bool              `json:"no_parent,omitempty"`
+	OutliveParent bool              `json:"outlive_parent,omitempty"`
+	NoNotify      bool              `json:"no_notify,omitempty"`
+	Keep          bool              `json:"keep,omitempty"`
+	Caller        string            `json:"caller,omitempty"`
+}
+
+// Start runs r and returns the new terminal.
+func (c *Client) Start(ctx context.Context, r Run) (Terminal, error) {
+	var t Terminal
+	err := c.Call(ctx, "terminal.run", struct {
+		Run
+		Wait bool `json:"wait"`
+	}{r, false}, &t)
+	return t, err
+}
+
+// Get reads one terminal, live or finished.
+func (c *Client) Get(ctx context.Context, terminal string) (Terminal, error) {
+	var t Terminal
+	err := c.Call(ctx, "terminal.get", map[string]string{"terminal": terminal}, &t)
+	return t, err
+}
+
+// List returns the terminals carrying all of labels (finished ones too with all).
+func (c *Client) List(ctx context.Context, labels map[string]string, all bool) ([]Terminal, error) {
+	var r struct {
+		Terminals []Terminal `json:"terminals"`
+	}
+	err := c.Call(ctx, "terminal.list", struct {
+		Labels map[string]string `json:"labels,omitempty"`
+		All    bool              `json:"all"`
+	}{labels, all}, &r)
+	return r.Terminals, err
+}
+
+// Kill ends a terminal's program and returns what was observed.
+func (c *Client) Kill(ctx context.Context, terminal string) (Terminal, error) {
+	var t Terminal
+	err := c.Call(ctx, "terminal.kill", map[string]string{"terminal": terminal}, &t)
+	return t, err
+}
+
+// Read returns a terminal's screen plus lines of history, as text.
+func (c *Client) Read(ctx context.Context, terminal string, lines int) (string, error) {
+	var r struct {
+		Text string `json:"text"`
+	}
+	err := c.Call(ctx, "terminal.read", map[string]any{"terminal": terminal, "lines": lines}, &r)
+	return r.Text, err
+}
