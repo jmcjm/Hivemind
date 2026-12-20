@@ -23,7 +23,10 @@ type Session struct {
 	// Argv is the command line without the brief prompt: what a resume starts again, with the
 	// session flags replaced (ResumeArgv).
 	Argv []string `json:"argv"`
-	Cwd  string   `json:"cwd"`
+	// Prompt is the first prompt, the drone's brief pointer: sent again only by a resume that
+	// finds no transcript, because then it never arrived.
+	Prompt string `json:"prompt,omitempty"`
+	Cwd    string `json:"cwd"`
 	// Account is the Claude account a drone runs on, as shown ("default" for ~/.claude).
 	Account string `json:"account,omitempty"`
 	Started string `json:"started"`

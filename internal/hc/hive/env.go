@@ -143,9 +143,15 @@ func newSessionID() string {
 // CLAUDE_CONFIG_DIR is not among them: the coordinator takes the caller's, a drone its account's.
 var passEnv = []string{"PATH", "HIVE_SHARED_DIR", "HIVE_RULES_DIR"}
 
+// resumeTokenThreshold is Claude Code's CLAUDE_CODE_RESUME_TOKEN_THRESHOLD (default 100000): a
+// session at least this long, resumed after 70 idle minutes, stops at a "Resume from summary"
+// dialog that nobody answers after a reboot. Out of reach, a resume always continues the full
+// session; the caller's own value wins.
+const resumeTokenThreshold = "1000000000"
+
 func (e *Env) termEnv(kv ...string) map[string]string {
-	env := map[string]string{"HIVE_DIR": e.Machine.Dir, "HIVE_FRONT": e.Front.Label()}
-	for _, k := range passEnv {
+	env := map[string]string{"HIVE_DIR": e.Machine.Dir, "HIVE_FRONT": e.Front.Label(), "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD": resumeTokenThreshold}
+	for _, k := range append(passEnv, "CLAUDE_CODE_RESUME_TOKEN_THRESHOLD") {
 		if v := e.Getenv(k); v != "" {
 			env[k] = v
 		}

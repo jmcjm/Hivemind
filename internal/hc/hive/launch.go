@@ -20,12 +20,19 @@ type hookDef struct {
 	timeout        int
 }
 
+// resumeHooks report to the core how to resume the session (OSC 7577): when it starts or is
+// resumed, and when a prompt makes the transcript that --resume needs.
+func (e *Env) resumeHooks() []hookDef {
+	r := e.hookCommand("resume")
+	return []hookDef{{"SessionStart", r, false, 10}, {"UserPromptSubmit", r, false, 10}}
+}
+
 // CoordHooks are the coordinator's: its ear on every event that can end or start a stretch of
 // listening (the end of a turn, a failed one, a prompt, a tool call in a long turn, a new or
-// resumed session).
+// resumed session), and the resume report.
 func (e *Env) coordHooks() []hookDef {
 	ear := e.hookCommand("coord-ear")
-	var out []hookDef
+	out := e.resumeHooks()
 	for _, ev := range []string{"SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PostToolUse"} {
 		out = append(out, hookDef{ev, ear, true, earTimeout})
 	}
@@ -33,16 +40,16 @@ func (e *Env) coordHooks() []hookDef {
 }
 
 // droneHooks are a drone's: the letter to the coordinator at the end of every turn, a failed one
-// included, and the ear.
+// included, the ear, and the resume report.
 func (e *Env) droneHooks() []hookDef {
 	ear := e.hookCommand("drone-ear")
-	return []hookDef{
-		{"Stop", e.hookCommand("drone-stop"), false, 30},
-		{"StopFailure", e.hookCommand("drone-stop"), false, 30},
-		{"SessionStart", ear, true, earTimeout},
-		{"Stop", ear, true, earTimeout},
-		{"StopFailure", ear, true, earTimeout},
-	}
+	return append(e.resumeHooks(),
+		hookDef{"Stop", e.hookCommand("drone-stop"), false, 30},
+		hookDef{"StopFailure", e.hookCommand("drone-stop"), false, 30},
+		hookDef{"SessionStart", ear, true, earTimeout},
+		hookDef{"Stop", ear, true, earTimeout},
+		hookDef{"StopFailure", ear, true, earTimeout},
+	)
 }
 
 func (e *Env) hookCommand(name string) string { return shquote.Quote(e.Exe) + " hook " + name }
@@ -67,6 +74,11 @@ func settingsJSON(hooks []hookDef) []byte {
 	return append(out, '\n')
 }
 
+// writePrompt writes a session's system prompt addition to path, for --append-system-prompt-file.
+func writePrompt(path, text string) error {
+	return tmpfile.Write(path, filepath.Base(path)+".", []byte(text+"\n"), 0o644)
+}
+
 // writeSettings writes HIVE_DIR/<role>-settings.json and returns its path. It is rewritten on
 // every start, so a moved hc-hive binary is followed.
 func (e *Env) writeSettings(role string) (string, error) {
@@ -89,15 +101,17 @@ type LaunchOptions struct {
 	Extra []string
 }
 
-// claudeArgv is the command line of a hc-hive session, without the prompt.
-func claudeArgv(settings, sessionID, systemPrompt string, o LaunchOptions) []string {
+// claudeArgv is the command line of a hc-hive session, without the prompt. The system prompt
+// addition is a file: the core refuses a resume command with a control character (a newline) in
+// any word.
+func claudeArgv(settings, sessionID, promptFile string, o LaunchOptions) []string {
 	argv := []string{"claude", "--dangerously-skip-permissions"}
 	if o.Model != "" {
 		argv = append(argv, "--model", o.Model)
 	}
 	argv = append(argv, "--settings", settings)
-	if systemPrompt != "" {
-		argv = append(argv, "--append-system-prompt", systemPrompt)
+	if promptFile != "" {
+		argv = append(argv, "--append-system-prompt-file", promptFile)
 	}
 	argv = append(argv, "--session-id", sessionID)
 	if o.RemoteControl != "" {
@@ -118,8 +132,9 @@ func withPrompt(argv []string, prompt string) []string {
 // ResumeArgv is the command line that brings a session back in its conversation: the recorded
 // argv (which never holds the prompt) with its session flags replaced by --resume <id>, or by
 // --session-id <id> again while no transcript exists. Everything else, --settings,
-// --remote-control and the system prompt included, is kept.
-func ResumeArgv(argv []string, sessionID string, resumable bool) []string {
+// --remote-control and the system prompt included, is kept. The first prompt is sent only in the
+// second case: a session without a transcript never got it.
+func ResumeArgv(argv []string, sessionID, prompt string, resumable bool) []string {
 	var out []string
 	for i := 0; i < len(argv); i++ {
 		switch a := argv[i]; {
@@ -138,5 +153,5 @@ func ResumeArgv(argv []string, sessionID string, resumable bool) []string {
 	if resumable {
 		return append(out, "--resume", sessionID)
 	}
-	return append(out, "--session-id", sessionID)
+	return withPrompt(append(out, "--session-id", sessionID), prompt)
 }

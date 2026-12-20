@@ -112,8 +112,12 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if o.Model == "" {
 		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
 	}
+	prompt := filepath.Join(e.Front.Dir, "coord-prompt.md")
+	if err := writePrompt(prompt, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, ""))); err != nil {
+		return Die("coord-start: cannot write the coordinator's prompt: %v", err)
+	}
 	sid := newSessionID()
-	argv := onAccount(claudeArgv(settings, sid, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), o), e.Getenv("CLAUDE_CONFIG_DIR"))
+	argv := onAccount(claudeArgv(settings, sid, prompt, o), e.Getenv("CLAUDE_CONFIG_DIR"))
 	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), home)
 	space := e.space()
 	t, err := e.Core.Start(ctx, core.Run{
@@ -126,6 +130,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		},
 		Name:     e.coordName(),
 		NoParent: true,
+		Keep:     true, // brought back after a core stop, a crash or a reboot (the resume hook)
 	})
 	if err != nil {
 		return Die("coord-start: %v", err)
@@ -168,8 +173,12 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, account, accDir,
 	if cwd == "" {
 		cwd, _ = os.Getwd()
 	}
+	promptFile := filepath.Join(dir, "prompt.md")
+	if err := writePrompt(promptFile, withSlot(droneProtocol(name, dir, e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name))); err != nil {
+		return Die("task: cannot write the prompt of %s: %v", name, err)
+	}
 	sid := newSessionID()
-	argv := onAccount(claudeArgv(settings, sid, withSlot(droneProtocol(name, dir, e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name)), o.LaunchOptions), accDir)
+	argv := onAccount(claudeArgv(settings, sid, promptFile, o.LaunchOptions), accDir)
 	accounts.EnsureTrusted(e.Machine.Home, accDir, cwd)
 	env := e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone)
 	if accDir != "" {
@@ -184,12 +193,13 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, account, accDir,
 		Parent:        coord.Terminal,
 		OutliveParent: true, // a closed coordinator tab must not end the swarm
 		NoNotify:      true, // hc's notes would be typed into the coordinator's prompt
+		Keep:          true,
 	})
 	if err != nil {
 		return Die("task: %v", err)
 	}
 	s := &Session{Name: name, Role: RoleDrone, Terminal: t.Address, CoreID: coord.CoreID, SessionID: sid,
-		Argv: argv, Cwd: cwd, Account: account, Started: e.Now().Format(time.RFC3339)}
+		Argv: argv, Prompt: prompt, Cwd: cwd, Account: account, Started: e.Now().Format(time.RFC3339)}
 	s.Task = brief.Title(mustRead(filepath.Join(dir, "brief.md")))
 	if old, _ := e.drone(name); old != nil {
 		s.Extra = old.Extra
