@@ -7,17 +7,20 @@ on:
   workflow_dispatch:
 
 jobs:
-  bash:
-    name: suites against the bash hive
+  suites:
+    name: suites against the Go hive
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - name: Tools the suites use
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq jq util-linux procps python3 git zsh
+          sudo apt-get install -y -qq jq util-linux procps python3 git zsh bash-completion
           git config --global user.name "hive tests"
           git config --global user.email "tests@localhost"
-      - name: Every suite (tests/run-all.sh)
+      - name: Every suite against a stage of this checkout (tests/run-all.sh)
         run: tests/run-all.sh
