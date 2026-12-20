@@ -1,7 +1,4 @@
 // Command hive commands a swarm of Claude Code agents in herdr.
-//
-// This is the Go build, being written alongside the bash hive (skill/hive), which stays the
-// shipped tool until the cutover.
 package main
 
 import (
