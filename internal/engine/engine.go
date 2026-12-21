@@ -178,6 +178,8 @@ type LaunchSpec struct {
 	Drone, Front, HiveDir, DroneDir, Cwd, SessionID  string
 	Resume                                           bool
 	Model, Account, AccountDir, SystemPrompt, TmpDir string
+	// Effort is Claude Code's --effort level; empty passes none and Claude Code decides.
+	Effort string
 	// Home is $HOME; SkillDir is where hive's shipped data files are (drone-settings.json).
 	Home, SkillDir  string
 	CoordPane       string

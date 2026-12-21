@@ -102,6 +102,8 @@ func (e *Env) writeSettings(role string) (string, error) {
 // LaunchOptions are a Claude Code start's own choices.
 type LaunchOptions struct {
 	Model string
+	// Effort is Claude Code's --effort level; empty passes none.
+	Effort string
 	// RemoteControl, when set, starts the session with Claude Code's Remote Control under this
 	// name. Always passed with its name: a bare --remote-control would take the brief prompt
 	// that follows it for the name.
@@ -117,6 +119,9 @@ func claudeArgv(settings, sessionID, promptFile string, o LaunchOptions) []strin
 	argv := []string{"claude", "--dangerously-skip-permissions"}
 	if o.Model != "" {
 		argv = append(argv, "--model", o.Model)
+	}
+	if o.Effort != "" {
+		argv = append(argv, "--effort", o.Effort)
 	}
 	argv = append(argv, "--settings", settings)
 	if promptFile != "" {

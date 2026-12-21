@@ -3,6 +3,7 @@ package cli
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -105,5 +106,57 @@ func TestTaskClearsThePreviousClickUpTask(t *testing.T) {
 		if !m.Has(k) || m.Get(k) != "" {
 			t.Errorf("%s after an untracked brief: %s", k, m.JQ())
 		}
+	}
+}
+
+// HIVE_EFFORT reaches a claude drone as --effort and is recorded, so a revive keeps the level the
+// drone was started at; a level Claude Code would not take is refused before anything starts.
+func TestSpawnPassesTheEffort(t *testing.T) {
+	d := swarm(t)
+	os.Remove(filepath.Join(d, "accounts.conf"))
+	effortOf := func(call []string) string {
+		argv := afterDash(call)
+		if i := slices.Index(argv, "--effort"); i >= 0 && i+1 < len(argv) {
+			return argv[i+1]
+		}
+		return ""
+	}
+	t.Setenv("HIVE_EFFORT", "xhigh")
+	if code, out, errs := run(t, "spawn", "delta"); code != 0 {
+		t.Fatalf("spawn: exit %d\n%s%s", code, out, errs)
+	}
+	starts := callsOf(t, "agent", "start", "delta")
+	if len(starts) != 1 || effortOf(starts[0]) != "xhigh" {
+		t.Fatalf("spawn argv %q, want --effort xhigh", starts)
+	}
+	if meta, _ := drone.LoadMeta(filepath.Join(d, "drones/delta/meta.json")); meta.Get("effort") != "xhigh" {
+		t.Errorf("meta effort %q, want xhigh", meta.Get("effort"))
+	}
+	t.Setenv("HIVE_EFFORT", "low")
+	if code, out, errs := run(t, "revive", "delta"); code != 0 {
+		t.Fatalf("revive: exit %d\n%s%s", code, out, errs)
+	}
+	if starts = callsOf(t, "agent", "start", "delta"); len(starts) != 2 || effortOf(starts[1]) != "xhigh" {
+		t.Errorf("revive argv %q, want --effort xhigh", starts)
+	}
+	t.Setenv("HIVE_EFFORT", "turbo")
+	code, _, errs := run(t, "spawn", "echo")
+	if want := "spawn: HIVE_EFFORT='turbo' is not a reasoning effort — low, medium, high, xhigh, max"; code == 0 || !strings.Contains(errs, want) {
+		t.Errorf("exit %d, stderr %q; want a refusal with %q", code, errs, want)
+	}
+	if len(callsOf(t, "agent", "start", "echo")) != 0 {
+		t.Error("a drone with an invalid effort was started")
+	}
+	// A living drone is not closed for a revive that the effort would refuse afterwards.
+	t.Setenv("HIVE_EFFORT", "")
+	if code, out, errs := run(t, "spawn", "foxtrot"); code != 0 {
+		t.Fatalf("spawn: exit %d\n%s%s", code, out, errs)
+	}
+	t.Setenv("HIVE_EFFORT", "turbo")
+	closes := len(callsOf(t, "tab", "close"))
+	code, _, errs = run(t, "revive", "foxtrot")
+	if code == 0 || !strings.Contains(errs, "nothing closed") || len(callsOf(t, "tab", "close")) != closes {
+		t.Errorf("revive with an invalid effort: exit %d, stderr %q, %d tab closes more; want a refusal with nothing closed",
+			code, errs, len(callsOf(t, "tab", "close"))-closes)
 	}
 }

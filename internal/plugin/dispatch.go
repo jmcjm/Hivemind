@@ -32,7 +32,7 @@ type Verdict struct {
 var coreKeys = map[string]bool{
 	"name": true, "pane_id": true, "session_id": true, "transcript_path": true, "cwd": true,
 	"account": true, "tmp": true, "tab_id": true, "home_workspace_id": true, "workspace_id": true,
-	"adopted": true, "engine": true, "model": true, "ctx_limit": true,
+	"adopted": true, "engine": true, "model": true, "effort": true, "ctx_limit": true,
 }
 
 // CoreKey reports whether meta.json key k is hive's own.
