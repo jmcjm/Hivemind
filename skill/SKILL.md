@@ -707,7 +707,10 @@ and the limit.
   drone has not finished) and tells the drone to go on. Without a value the limit rises to the last
   measured context plus 200k. On a drone the guard did not hold it only changes the limit.
 - **You gave it task after task**: that is what the guard is for. Read the handoff, `hive kill` the
-  drone and give the rest to a fresh one, the handoff report as its starting point.
+  drone and give the rest to a fresh one, the handoff report as its starting point. The kill goes in
+  the same turn the successor starts, and so does any drone whose work a new drone takes over: no
+  farewell `hive say`, no keeping it around for the successor's questions, because every turn of a
+  large drone resends its whole context and bills the account for it.
 - **A big task you plan** never needs the interruption: put `Context: large` (no limit) or
   `Context: 900k` in its brief. `hive task` records it; the next task without the line goes back to
   the default, and every task starts the guard afresh.
@@ -796,6 +799,8 @@ The brief is a contract. The drone knows nothing of your conversation with the u
   boundaries through on purpose. Lines in code fences are text, not directives; every other line
   starting with `Rules:` is one, a list item too, so reword a sentence that starts that way.
 - **Concrete paths, repos, tables** — not "fix the service", but the full path.
+- **A successor's brief points at the predecessor's report and the code**, never at the predecessor:
+  no "the author drone is still alive, ask it". It is already killed (see "Drone context").
 - **Required evidence** — test output, query results. Otherwise you get an optimistic
   "done" with nothing behind it.
 - `hive task` appends the reporting protocol itself — do not rewrite it.
