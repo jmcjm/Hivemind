@@ -28,7 +28,9 @@
 #      own terminals and conversations (OSC 7577 resume), with Remote Control, working ears on their
 #      own front's mail (a letter written while the core was down is read once), each front's own
 #      prompt file, and no brief sent again, also for a drone cleared just before the restart; a
-#      letter told to a process that died before reading it is read once after the restart.
+#      letter told to a process that died before reading it is read once after the restart. A
+#      session the core started again counts as running: coord-start leaves it alone, and no drone
+#      is taken for a dead one.
 #   7. control: a prompt typed with hc send is caught by the check that found none above.
 #   8. hc kill of the coordinator leaves its drones (outlive_parent) running.
 #      A coordinator's kept terminal that fell back to a bare shell, labels and all, is no
@@ -43,6 +45,18 @@
 #      brief, creed and board after a compaction), the owner's style card and reminder lines;
 #      today's global coord-start-alarm stays silent in hc-hive sessions, and today's hive run in
 #      the coordinator's environment refuses hc-hive's HIVE_DIR.
+#  10. guards: a drone killed mid-turn sends the coordinator a 'died' letter and reads as killed in
+#      state; revive brings it back in its conversation; a lone SIGKILL of its Claude Code is
+#      revived by itself, once: dying again right after, it is reported instead; revive moves a
+#      drone to another account that sees its transcript, and refuses one that does not or has no
+#      room.
+#  11. inbox --from shows one sender's letters and leaves the rest; --wait waits for one.
+#  12. a letter for a working drone is taken into its running turn after the next tool call,
+#      twice in one turn, and is labelled as swarm mail, not as a hook error.
+#  13. the drone's soft context guard holds the turn end that crosses its limit, and the letter
+#      after it names the limit.
+#  14. a letter a drone leaves unread past HIVE_MAIL_OVERDUE reaches the coordinator as a reminder.
+#  15. a letter for a coordinator that does not run raises a desktop notice.
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -434,6 +448,7 @@ check "a letter for d1 is written while the core is down" sb hc-hive send d1 'wh
 check "a letter for w1 in front web, too" sb env HIVE_FRONT=web hc-hive send w1 'web while down' --body 'sent with the core stopped'
 check "the core starts" sb hc server start
 for t in $SESSIONS; do check "$t comes back in its conversation (--resume)" wait_for 90 back "$t"; done
+check "coord-start takes the restarted coordinator for running" grep -q "runs already in $COORD" <<<"$(sb hc-hive coord-start)"
 check "the coordinator keeps its terminal, so the drones stay nested" same "$(term hive-coord 'd["address"]')" "$COORD"
 check "Remote Control survives: coordinator" grep -q -- '--remote-control hive-coord' <<<"$(fg_argv hive-coord)"
 check "Remote Control survives: d2" grep -q -- '--remote-control d2' <<<"$(fg_argv d2)"
@@ -504,6 +519,7 @@ for t in $SESSIONS; do
 done
 for t in d1 d2 w1; do check "$t got its brief prompt once, across three restarts" test "$(briefs "$(sid_of "$t")")" = 1; done
 check "the API saw no prompt but brief pointers and hook wake-ups" api_untyped
+check "no restarted drone was taken for a dead one" test -z "$(grep -ls '"kind": "died"' "$H/mail/coord/"*.json "$H/mail/.archive/"*.json "$W/mail/coord/"*.json "$W/mail/.archive/"*.json)"
 
 echo "--- 4d. /clear in d1, a letter told but not handled, then a restart before d1's next prompt"
 # /clear makes a new session id whose transcript appears only after the hook ran: the restart must
@@ -737,6 +753,163 @@ guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/wo
 check "the context guard blocks a turn end past 330k" grep -q '"decision": *"block"' <<<"$(guard)"
 check "  once per epoch, its state in the front's directory" test -z "$(guard)" -a -s "$P/.context-guard"
 check "  and never in a drone" test -z "$(sb env HC_HIVE_ROLE=drone HIVE_DRONE=pj hc-hive hook coord-guard <<<'{}')"
+
+echo "=== 10. a drone's end is never unheard; revive brings it back in its conversation"
+check "a coordinator runs" sb hc-hive coord-start
+check "the coordinator settles" wait_for 60 idle hive-coord
+# letter_in <from> <kind> <text>: letters from <from> of <kind> that say <text>, read or not.
+letter_in() { grep -ls "\"from\": \"$1\"" "$H/mail/coord/"*.json "$H/mail/.archive/"*.json 2>/dev/null | xargs -r grep -ls "\"kind\": \"$2\"" | xargs -r grep -ls -- "$3" | wc -l; }
+# read_letter <from> <kind> <text>: such a letter was read by the coordinator.
+read_letter() { [ "$(grep -ls "\"from\": \"$1\"" "$H/mail/.archive/"*.json 2>/dev/null | xargs -r grep -ls "\"kind\": \"$2\"" | xargs -r grep -ls -- "$3" | wc -l)" -ge 1 ]; }
+working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = working ]; }
+killed_flag() { sb hc-hive state --json | json - '[x["killed"] for f in d["fronts"] for x in f["drones"] if x["name"] == "'"$1"'"][0]'; }
+cat >"$SB/work/dk.md" <<EOF
+# Brief dk
+Rules: sandbox
+## Task
+FAKE-RUN: sleep 120
+EOF
+check "task dk, a long turn" sb hc-hive task dk "$SB/work/dk.md"
+check "dk works" wait_for 60 working dk
+check "state: dk is not killed while it runs" test "$(killed_flag dk)" = False
+check "hc kill dk mid-turn, without a report" sb hc kill dk
+check "the coordinator gets a letter that dk died, and reads it" wait_for 60 read_letter dk died 'died without a report: killed'
+check "state tells the kill from a crash" test "$(killed_flag dk)" = True
+dk_old=$(json "$H/drones/dk/meta.json" 'd["terminal"]')
+check "revive dk" sb hc-hive revive dk
+check "dk resumes its session in a new terminal" wait_for 90 back dk
+check "under the coordinator" same "$(term dk 'd["parent"]')" "$(json "$H/coord.json" 'd["terminal"]')"
+check "the coordinator writes to dk" sb hc-hive send dk 'after revive' --body 'go on'
+check "dk reads it" wait_for 60 mailbox_empty dk
+check "dk's conversation survived the kill: the request carried its brief turn" history 'after revive' "drones/dk/brief.md"
+check "one letter for one death" test "$(letter_in dk died 'died without a report')" = 1
+
+echo "--- 10b. a lone SIGKILL of a drone's Claude Code: revived by itself, in its conversation"
+wait_for 60 idle dk
+dk_t=$(term dk 'd["address"]')
+check "kill -9 dk's Claude Code, core and holder alive" kill -9 "$(term dk 'd["pid"]')"
+check "the coordinator is told dk was revived, and reads it" wait_for 90 read_letter dk died "revived in"
+check "dk resumes its session again" wait_for 90 back dk
+check "in a new terminal" test "$(term dk 'd["address"]')" != "$dk_t"
+check "the shell its old terminal fell back to is ended" test "$(term "$dk_t" 'd["state"]')" = finished
+check "no letter that dk died" test "$(letter_in dk died 'died without a report')" = 1
+check "the coordinator writes to dk again" sb hc-hive send dk 'after sigkill' --body 'go on'
+check "dk reads it" wait_for 60 mailbox_empty dk
+check "dk's conversation survived the SIGKILL" history 'after sigkill' "drones/dk/brief.md"
+wait_for 60 idle dk
+dk_t=$(term dk 'd["address"]')
+check "kill -9 dk's Claude Code again, right after the revive" kill -9 "$(term dk 'd["pid"]')"
+check "the coordinator is told dk died again and was not revived" wait_for 90 read_letter dk died 'died again after a revive, not revived'
+check "dk was revived once, and its terminal is left a shell" test "$(letter_in dk died 'revived in'):$(term dk 'd["address"]'):$(term "$dk_t" '(d.get("foreground") or {}).get("name")')" = "1:$dk_t:bash"
+
+echo "--- 10c. revive onto another account, which sees the transcript"
+python3 -I - "$S/usage-cache.json" <<'EOF'
+import json, sys, time
+now = int(time.time())
+week = {"spare": 100, "alt": 10, "default": 5}
+json.dump({"accounts": {n: {"measured_at": now, "session_pct": None, "session_reset": None, "session_reset_text": None,
+                            "week_pct": p, "week_reset": now + 3 * 86400, "week_reset_text": None} for n, p in week.items()}},
+          open(sys.argv[1], "w"))
+EOF
+sb_account share
+mkdir -p "$SB/home/.claude/projects" && ln -s "$SB/home/.claude/projects" "$SB/home/.claude-share/projects"
+brief dr "dr first" "$SB/work/dr.md"
+check "task dr --account share (its projects/ shared with the default account)" sb hc-hive task dr "$SB/work/dr.md" --account share
+check "dr writes its report" wait_for 90 has_file "$H/drones/dr/report.md"
+wait_for 60 idle dr
+dr_t=$(term dr 'd["address"]')
+refused() { # refused <text> <hc-hive args...>
+  local text=$1; shift
+  ! sb hc-hive "$@" 2>"$SB/refusal.txt" && grep -q -- "$text" "$SB/refusal.txt"
+}
+check "a revive onto an account that does not see the session is refused" refused 'does not see session' revive dr --account alt
+check "a revive onto a full account is refused" refused 'has no room' revive dr --account spare
+check "the refusals left dr running where it was" same "$(term dr 'd["address"]')" "$dr_t"
+check "revive dr --account default" sb hc-hive revive dr --account default
+check "dr resumes its session on the default account" wait_for 90 back dr
+check "with no CLAUDE_CONFIG_DIR" test -z "$(envof dr CLAUDE_CONFIG_DIR)"
+check "its meta names the default account" test "$(account_of dr)" = default
+check "the coordinator writes to dr" sb hc-hive send dr 'dr after the move' --body 'go on'
+check "dr reads it" wait_for 60 mailbox_empty dr
+check "dr's conversation came along" history 'dr after the move' "drones/dr/brief.md"
+
+echo "=== 11. inbox: one sender's letters, and waiting for them"
+mkdir -p "$H/drones/dw" && printf '{"name": "dw", "role": "drone"}\n' >"$H/drones/dw/meta.json"
+check "d1 writes to dw" sb env HIVE_DRONE=d1 hc-hive send dw 'from d1 to dw' --body x
+check "the coordinator writes to dw" sb hc-hive send dw 'from coord to dw' --body y
+check "inbox --from coord" sb env HIVE_DRONE=dw hc-hive inbox --from coord >"$SB/inbox.txt"
+check "it shows the coordinator's letter" grep -q 'from coord to dw' "$SB/inbox.txt"
+check "and not d1's" test "$(grep -c 'from d1 to dw' "$SB/inbox.txt")" = 0
+check "d1's letter stays in the mailbox" test "$(ls "$H/mail/dw" | wc -l)" = 1
+(sleep 3; sb hc-hive send dw 'late answer' --body z >/dev/null) &
+late=$!
+waited() { local t0=$SECONDS; sb env HIVE_DRONE=dw hc-hive inbox --from coord --wait=30 >"$SB/inbox.txt" && grep -q 'late answer' "$SB/inbox.txt" && [ $((SECONDS - t0)) -lt 25 ]; }
+check "inbox --from coord --wait returns when the answer lands" waited
+gives_up() { sb env HIVE_DRONE=dw hc-hive inbox --from coord --wait=2 >/dev/null; [ $? = 1 ]; }
+check "inbox --wait exits 1 when nothing came" gives_up
+wait "$late"
+
+echo "=== 12. a letter reaches a working drone after its next tool call, labelled as mail"
+mkdir -p "$H/next" && printf 'FAKE-RUN: sleep 10\n' >"$H/next/brief.md"
+cat >"$SB/work/dm.md" <<EOF
+# Brief dm
+Rules: sandbox
+## Task
+FAKE-RUN: sleep 10
+EOF
+# absorbed <drone> <text>: Claude Code took a wake-up naming text into the turn that was running.
+absorbed() {
+  local f; f=$(find -L "$SB/home" -path '*/projects/*' -name "$(sid_of "$1").jsonl" | head -1)
+  [ -n "$f" ] && python3 -I -c '
+import json, sys
+for l in open(sys.argv[1]):
+    e = json.loads(l)
+    if e.get("type") == "queue-operation" and e.get("reason") == "absorbed_mid_turn" and sys.argv[2] in (e.get("content") or ""):
+        sys.exit(0)
+sys.exit(1)' "$f" "$2"
+}
+check "task dm" sb hc-hive task dm "$SB/work/dm.md"
+check "dm works" wait_for 60 working dm
+sleep 2
+check "a letter for dm while its tool runs" sb hc-hive send dm 'first mid-turn' --body "Read $H/next/brief.md and carry out the task it describes."
+check "dm reads it" wait_for 60 mailbox_empty dm
+check "a second letter while its next tool runs" sb hc-hive send dm 'second mid-turn' --body x
+check "dm reads the second one too" wait_for 60 mailbox_empty dm
+check "the first is taken into the running turn" absorbed dm 'first mid-turn'
+check "the second is taken into the same turn, after the next tool call" absorbed dm 'second mid-turn'
+sb hc read dm --lines 300 >"$SB/dm-screen.txt"
+check "the wake-up is labelled as swarm mail" grep -q 'hc-hive: swarm mail' "$SB/dm-screen.txt"
+check "and not as a hook error" test "$(grep -c 'hook blocking error\|Stop hook feedback' "$SB/dm-screen.txt")" = 0
+
+echo "=== 13. the drone's soft context guard holds the turn end that crosses its limit"
+printf 'HIVE_DRONE_WARN_TOKENS=5\n' >"$H/hive.conf"
+cat >"$SB/work/dx.md" <<EOF
+# Brief dx
+Rules: sandbox
+## Task
+FAKE-RUN: true
+EOF
+api_saw() { grep -q "$1" "$SB_API_LOG"; }
+check "task dx" sb hc-hive task dx "$SB/work/dx.md"
+check "dx's turn end is held: the model is asked for a handoff" wait_for 90 api_saw 'Context limit 0k'
+limit_letter() { [ "$(letter_in dx done 'context limit 0k')" = 1 ]; }
+check "the letter that follows names the limit" wait_for 60 limit_letter
+: >"$H/hive.conf"
+
+echo "=== 14. mail a drone does not read reaches the coordinator as a reminder"
+printf 'HIVE_MAIL_OVERDUE=3\n' >"$H/hive.conf"
+check "a letter makes the coordinator's ear start again, with the setting" sb env HIVE_DRONE=d1 hc-hive send coord 'nudge' --body x
+check "the coordinator is told that dw has not read d1's letter" wait_for 60 read_letter hc-hive stranded 'dw has not read 1 letter'
+check "told once" test "$(letter_in hc-hive stranded 'dw has not read')" = 1
+: >"$H/hive.conf"
+
+echo "=== 15. a letter for a coordinator that does not run raises a desktop notice"
+printf '#!/bin/sh\necho "$*" >>%s/notify.log\n' "$SB" >"$SB/bin/notify-send" && chmod +x "$SB/bin/notify-send"
+check "with the coordinator running, a letter to it" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'heard' --body x
+check "raises no notice" test ! -e "$SB/notify.log"
+check "hc kill hive-coord" sb hc kill hive-coord
+check "a drone writes to the coordinator" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'nobody home' --body x
+check "a desktop notice names the letter" grep -q 'nobody home' "$SB/notify.log"
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

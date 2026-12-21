@@ -1,0 +1,261 @@
+package hive
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/hc/core"
+	"github.com/jmcjm/Hivemind/internal/mail"
+	"github.com/jmcjm/Hivemind/internal/tmpfile"
+)
+
+// KindDied is the letter a drone's death sends the coordinator: always loud.
+const KindDied = "died"
+
+// watchDrones runs beside the coordinator's ear for as long as it listens: it follows the core's
+// events for the front's drones and, after each end or restart of one (and once at the start,
+// for what happened while nobody listened), looks at them all. A drone whose terminal ended
+// without a report for its brief sends the coordinator a letter; a drone whose Claude died alone
+// (the kept terminal fell back to a shell) is revived in its conversation. Each terminal is
+// handled once (.ended in its drone directory), whichever ear sees it.
+func (e *Env) watchDrones(ctx context.Context, busy *sync.Mutex) {
+	q := *e
+	q.Out, q.Err = io.Discard, io.Discard
+	labels := map[string]string{LabelFront: e.Front.Label(), LabelRole: RoleDrone}
+	// Events carry the news; a slow look catches what an event found not ready yet.
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(time.Minute):
+				busy.Lock()
+				q.reconcile(ctx)
+				busy.Unlock()
+			}
+		}
+	}()
+	for ctx.Err() == nil {
+		q.Core.Subscribe(ctx, labels, func(ev core.Event) {
+			if ev.Method == "missed" || ev.Type == "finished" || ev.Type == "restarted" {
+				busy.Lock()
+				defer busy.Unlock()
+				q.reconcile(ctx)
+			}
+			if ev.Type == "restarted" {
+				// The fallback shell shows its foreground only a moment after the event.
+				time.AfterFunc(3*time.Second, func() {
+					busy.Lock()
+					defer busy.Unlock()
+					q.reconcile(ctx)
+				})
+			}
+		})
+		select {
+		case <-ctx.Done():
+		case <-time.After(2 * time.Second): // the core restarts: subscribe again
+		}
+	}
+}
+
+func (e *Env) reconcile(ctx context.Context) {
+	st, err := e.Core.Status(ctx)
+	if err != nil {
+		return
+	}
+	ts, err := e.Core.List(ctx, map[string]string{LabelFront: e.Front.Label(), LabelRole: RoleDrone}, true)
+	if err != nil {
+		return
+	}
+	byAddr := map[string]core.Terminal{}
+	for _, t := range ts {
+		byAddr[t.Address] = t
+	}
+	since := e.watchSince()
+	for _, name := range e.droneNames() {
+		d, _ := e.drone(name)
+		if d == nil || d.CoreID != st.Core.ID || d.Terminal == "" || e.ended(name) == d.Terminal {
+			continue
+		}
+		t, ok := byAddr[d.Terminal]
+		if !ok || t.Labels[LabelDrone] != name {
+			continue
+		}
+		switch {
+		case !t.Live():
+			e.markEnded(name, t.Address)
+			if t.FinishedMS != nil && int64(*t.FinishedMS) < since || reported(e.Front.DroneDir(name)) {
+				continue
+			}
+			e.died(name, deathOf(t), "")
+		case bareShell(t):
+			// A coordinator just started may not be recorded yet: the next look revives it.
+			if _, _, err := e.liveCoord(); err != nil {
+				continue
+			}
+			// The lost event says which signal; by the restart it is gone from the record.
+			why := "its Claude Code died alone (killed by a signal, the OOM killer?)"
+			e.markEnded(name, t.Address)
+			// A session that dies on every resume (out of memory on its transcript) would be
+			// revived without end, a letter each time.
+			again := time.Duration(e.Cfg.Secs("HIVE_REVIVE_AGAIN", 600)) * time.Second
+			if fi, err := os.Stat(e.revivedPath(name)); err == nil && e.Now().Sub(fi.ModTime()) < again {
+				mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
+					Subject: "died again after a revive, not revived: " + why,
+					Body:    fmt.Sprintf("It was revived by itself less than %s ago and its Claude Code died alone again; its terminal %s is a plain shell now. By hand: hc-hive revive %s", again.Round(time.Minute), t.Address, name)})
+				continue
+			}
+			tmpfile.Write(e.revivedPath(name), ".revived.", []byte(t.Address+"\n"), 0o644)
+			if err := e.Revive(name, ReviveOptions{stay: true}); err != nil {
+				e.died(name, why, fmt.Sprintf("Reviving it failed (%v); its terminal %s is a plain shell now. Retry: hc-hive revive %s", err, t.Address, name))
+				continue
+			}
+			nd, _ := e.drone(name)
+			at := ""
+			if nd != nil {
+				at = nd.Terminal
+			}
+			note := "it reported before, nothing is lost."
+			if !reported(e.Front.DroneDir(name)) {
+				note = "it has no report for its brief yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
+			}
+			mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
+				Subject: "revived in " + at + ", in its conversation: " + why,
+				Body:    "The core's terminal fell back to a shell; hc-hive ended it and resumed the session in a new terminal. " + note})
+		}
+	}
+}
+
+// died is the letter of a drone that ended without a report for its brief.
+func (e *Env) died(name, why, extra string) {
+	body := "Its brief: " + filepath.Join(e.Front.DroneDir(name), "brief.md") + "\n"
+	if extra != "" {
+		body += extra
+	} else {
+		body += "Its conversation is kept: hc-hive revive " + name + " brings it back in it; hc-hive task " + name + " <brief> starts it afresh."
+	}
+	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
+		Subject: "died without a report: " + why, Body: body})
+}
+
+// deathOf says in words why a finished terminal ended.
+func deathOf(t core.Terminal) string {
+	code := ""
+	if t.ExitCode != nil {
+		code = ", exit " + strconv.Itoa(*t.ExitCode)
+	}
+	switch t.Reason {
+	case "killed":
+		return "killed (hc kill, or the app)" + code
+	case "exited":
+		return "its Claude Code exited" + code
+	case "holder_lost":
+		return "its holder process died"
+	case "":
+		return "its terminal ended" + code
+	}
+	return t.Reason + code
+}
+
+func (e *Env) endedPath(name string) string { return filepath.Join(e.Front.DroneDir(name), ".ended") }
+
+// revivedPath is the mark of the drone's last automatic revive: its age is what counts.
+func (e *Env) revivedPath(name string) string {
+	return filepath.Join(e.Front.DroneDir(name), ".revived")
+}
+
+// ended is the drone's terminal whose end was handled last.
+func (e *Env) ended(name string) string {
+	return strings.TrimSpace(string(mustRead(e.endedPath(name))))
+}
+
+func (e *Env) markEnded(name, terminal string) {
+	tmpfile.Write(e.endedPath(name), ".ended.", []byte(terminal+"\n"), 0o644)
+}
+
+// watchSince is when the front was first watched (unix ms): a drone that ended before that, on a
+// hive from before the watch, is old news and sends no letter.
+func (e *Env) watchSince() int64 {
+	p := filepath.Join(e.Front.Dir, ".watch-since")
+	if n, err := strconv.ParseInt(strings.TrimSpace(string(mustRead(p))), 10, 64); err == nil {
+		return n
+	}
+	now := e.Now().UnixMilli()
+	tmpfile.Write(p, ".watch-since.", []byte(strconv.FormatInt(now, 10)+"\n"), 0o644)
+	return now
+}
+
+// strandedMail tells the coordinator about letters a drone has not read for HIVE_MAIL_OVERDUE
+// (default 30 minutes): a letter to a drone that is gone or stuck would wait unseen. Each letter
+// is told once (.reminded in the drone's mailbox).
+func (e *Env) strandedMail() {
+	overdue := time.Duration(e.Cfg.Secs("HIVE_MAIL_OVERDUE", 1800)) * time.Second
+	now := e.Now()
+	for _, name := range e.droneNames() {
+		box := e.Front.Mailbox(name)
+		mark := filepath.Join(box, ".reminded")
+		told := map[string]bool{}
+		for _, l := range strings.Split(string(mustRead(mark)), "\n") {
+			told[l] = l != ""
+		}
+		var keep, items []string
+		for _, en := range mail.Classify(mail.List(box), false) {
+			b := filepath.Base(en.Path)
+			fi, err := os.Stat(en.Path)
+			if err != nil {
+				continue
+			}
+			if told[b] {
+				keep = append(keep, b)
+			} else if now.Sub(fi.ModTime()) >= overdue {
+				keep, items = append(keep, b), append(items, cut(en.Item, 80))
+			}
+		}
+		if len(items) == 0 {
+			if len(told) > 0 && len(keep) < len(told) {
+				tmpfile.Write(mark, ".reminded.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
+			}
+			continue
+		}
+		if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: "hc-hive", To: "coord", Kind: "stranded",
+			Subject: fmt.Sprintf("%s has not read %d letter(s) for %s: %s", name, len(items), overdue.Round(time.Minute), strings.Join(items, "; ")),
+			Body:    "Is it alive and listening? hc get " + name + "; its mailbox: " + box}); err == nil {
+			tmpfile.Write(mark, ".reminded.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
+		}
+	}
+}
+
+// unheard is the desktop notice for a letter to a coordinator that does not run: nobody would
+// hear it. At most one per HIVE_UNHEARD_RENOTIFY (default 10 minutes) per front.
+func (e *Env) unheard(from, subject string) {
+	if _, _, err := e.liveCoord(); err == nil {
+		return
+	}
+	mark := filepath.Join(e.Front.Dir, ".unheard-notice")
+	if fi, err := os.Stat(mark); err == nil && e.Now().Sub(fi.ModTime()) < time.Duration(e.Cfg.Secs("HIVE_UNHEARD_RENOTIFY", 600))*time.Second {
+		return
+	}
+	tmpfile.Write(mark, ".unheard-notice.", []byte(from+": "+subject+"\n"), 0o644)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	exec.CommandContext(ctx, "notify-send", "-a", "hc-hive", "hc-hive: no coordinator hears front "+e.Front.Label(),
+		cut(from+": "+subject, 200)+" — start one with hc-hive coord-start").Run()
+}
+
+// reported: report.md exists and is not older than brief.md (no brief: any report counts).
+func reported(dir string) bool {
+	r, err := os.Stat(filepath.Join(dir, "report.md"))
+	if err != nil {
+		return false
+	}
+	b, err := os.Stat(filepath.Join(dir, "brief.md"))
+	return err != nil || !r.ModTime().Before(b.ModTime())
+}

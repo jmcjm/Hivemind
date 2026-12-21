@@ -20,11 +20,20 @@ type hookDef struct {
 	timeout        int
 }
 
+// What Claude Code shows for an ear's wake-up: the line in the terminal (its default, "Stop hook
+// feedback", reads as an error of the event that armed the ear) and the prefix of the reminder the
+// model gets.
+const (
+	earSummary = "hc-hive: swarm mail"
+	earMessage = "Swarm mail arrived (hc-hive), not an error of this hook:"
+)
+
 // resumeHooks report to the core how to resume the session (OSC 7577): when it starts or is
-// resumed, and when a prompt makes the transcript that --resume needs.
+// resumed, when a prompt makes the transcript that --resume needs, and at a turn's end: a turn a
+// hook woke submits no prompt, and --session-id is refused once the session has a transcript.
 func (e *Env) resumeHooks() []hookDef {
 	r := e.hookCommand("resume")
-	return []hookDef{{"SessionStart", r, false, 10}, {"UserPromptSubmit", r, false, 10}}
+	return []hookDef{{"SessionStart", r, false, 10}, {"UserPromptSubmit", r, false, 10}, {"Stop", r, false, 10}}
 }
 
 // CoordHooks are the coordinator's: its ear on every event that can end or start a stretch of
@@ -45,16 +54,18 @@ func (e *Env) coordHooks() []hookDef {
 }
 
 // droneHooks are a drone's: the letter to the coordinator at the end of every turn, a failed one
-// included, the ear, and the resume report.
+// included, the ear on the same events as the coordinator's (a tool call re-arms it mid-turn, so
+// a letter is told after the next tool call, not at the turn's end), and the resume report.
 func (e *Env) droneHooks() []hookDef {
 	ear := e.hookCommand("drone-ear")
-	return append(e.resumeHooks(),
+	out := append(e.resumeHooks(),
 		hookDef{"Stop", e.hookCommand("drone-stop"), false, 30},
 		hookDef{"StopFailure", e.hookCommand("drone-stop"), false, 30},
-		hookDef{"SessionStart", ear, true, earTimeout},
-		hookDef{"Stop", ear, true, earTimeout},
-		hookDef{"StopFailure", ear, true, earTimeout},
 	)
+	for _, ev := range []string{"SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PostToolUse"} {
+		out = append(out, hookDef{ev, ear, true, earTimeout})
+	}
+	return out
 }
 
 func (e *Env) hookCommand(name string) string { return shquote.Quote(e.Exe) + " hook " + name }
@@ -62,10 +73,12 @@ func (e *Env) hookCommand(name string) string { return shquote.Quote(e.Exe) + " 
 // settingsJSON is a Claude Code settings file: the hooks, beside the settings in top.
 func settingsJSON(top map[string]any, hooks []hookDef) []byte {
 	type hook struct {
-		Type        string `json:"type"`
-		Command     string `json:"command"`
-		AsyncRewake bool   `json:"asyncRewake,omitempty"`
-		Timeout     int    `json:"timeout"`
+		Type          string `json:"type"`
+		Command       string `json:"command"`
+		AsyncRewake   bool   `json:"asyncRewake,omitempty"`
+		RewakeSummary string `json:"rewakeSummary,omitempty"`
+		RewakeMessage string `json:"rewakeMessage,omitempty"`
+		Timeout       int    `json:"timeout"`
 	}
 	type group struct {
 		Matcher string `json:"matcher"`
@@ -73,7 +86,11 @@ func settingsJSON(top map[string]any, hooks []hookDef) []byte {
 	}
 	byEvent := map[string][]group{}
 	for _, h := range hooks {
-		byEvent[h.event] = append(byEvent[h.event], group{"*", []hook{{"command", h.command, h.async, h.timeout}}})
+		hk := hook{Type: "command", Command: h.command, AsyncRewake: h.async, Timeout: h.timeout}
+		if h.async {
+			hk.RewakeSummary, hk.RewakeMessage = earSummary, earMessage
+		}
+		byEvent[h.event] = append(byEvent[h.event], group{"*", []hook{hk}})
 	}
 	doc := map[string]any{"hooks": byEvent}
 	for k, v := range top {

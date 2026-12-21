@@ -168,18 +168,39 @@ func newRoot() *cobra.Command {
 	send.Flags().StringVar(&body, "body", "", "the letter's text")
 	send.Flags().StringVar(&kind, "kind", "msg", "the letter's kind (msg, decision …)")
 
+	var from string
+	var wait int
 	inbox := &cobra.Command{
-		Use:   "inbox",
-		Short: "read your letters (the coordinator's, or HIVE_DRONE's); they move to mail/.archive",
+		Use:   "inbox [--from SENDER] [--wait[=SECONDS]]",
+		Short: "read your letters (the coordinator's, or HIVE_DRONE's); the ones shown move to mail/.archive",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			e, err := env(c, false)
 			if err != nil {
 				return err
 			}
-			return e.Inbox()
+			return e.Inbox(from, time.Duration(wait)*time.Second)
 		},
 	}
+	inbox.Flags().StringVar(&from, "from", "", "only letters from this sender (coord, a drone, <front>:<name>); the others stay unread")
+	inbox.Flags().IntVar(&wait, "wait", 0, "wait up to this many seconds for a letter (default 600 with a bare --wait); exit 1 when none came")
+	inbox.Flags().Lookup("wait").NoOptDefVal = "600"
+
+	var ro hive.ReviveOptions
+	revive := &cobra.Command{
+		Use:   "revive <drone> [--account NAME] [--force]",
+		Short: "bring a drone back in its conversation, in a new terminal under the coordinator (after hc kill, a crash, or to another account)",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Revive(args[0], ro)
+		},
+	}
+	revive.Flags().StringVar(&ro.Account, "account", "", "the Claude account to go on on (it must see the session: a shared projects/)")
+	revive.Flags().BoolVar(&ro.Force, "force", false, "revive on a named account that has no room")
 
 	hook := &cobra.Command{
 		Use:    "hook <coord-ear|drone-ear|drone-stop|resume>",
@@ -285,7 +306,7 @@ func newRoot() *cobra.Command {
 	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
-	root.AddCommand(coordStart, task, send, inbox, gateCmd, hook, ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, ver, state, pluginCmd)
 	completions(root)
 	return root
 }

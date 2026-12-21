@@ -2,7 +2,7 @@
 // connection, over the core's Unix socket.
 //
 // It offers only what hc-hive needs: start a terminal, read its facts, list, label and kill
-// terminals, and the core's identity. It has no way to type into a terminal (terminal.send,
+// terminals, follow their events, and the core's identity. It has no way to type into a terminal (terminal.send,
 // terminal.keys) on purpose: hc-hive never writes into a prompt.
 package core
 
@@ -187,11 +187,15 @@ type Terminal struct {
 	Turn       int               `json:"turn"`
 	PID        *int              `json:"pid"`
 	ExitCode   *int              `json:"exit_code"`
+	Signal     *int              `json:"signal"`
 	FinishedMS *uint64           `json:"finished_ms"`
 	// Foreground is the program at the terminal's front. Argv is what the terminal was started
 	// with last: after a core restart that is the shell a kept terminal comes back as, and the
 	// resumed program runs as its foreground.
 	Foreground *Foreground `json:"foreground"`
+	// Reason is why the program ended (exited, killed, holder_lost …), or "signaled" while a
+	// kept terminal waits for its new program.
+	Reason string `json:"reason"`
 }
 
 // Foreground is the program a terminal's keys go to.
@@ -273,4 +277,61 @@ func (c *Client) Read(ctx context.Context, terminal string, lines int) (string, 
 	}
 	err := c.Call(ctx, "terminal.read", map[string]any{"terminal": terminal, "lines": lines}, &r)
 	return r.Text, err
+}
+
+// Event is one notification of events.subscribe: an event (Type set), a heartbeat, or missed
+// (Method "missed": events were dropped, take a fresh look).
+type Event struct {
+	Method   string `json:"-"`
+	Seq      uint64 `json:"seq"`
+	Type     string `json:"type"`
+	Terminal string `json:"terminal"`
+}
+
+// Subscribe follows the events of the terminals carrying all of labels until ctx ends or the
+// core goes away, calling on for each notification; the first call is a "missed" one, standing
+// for the snapshot the subscription starts from.
+func (c *Client) Subscribe(ctx context.Context, labels map[string]string, on func(Event)) error {
+	var d net.Dialer
+	conn, err := d.DialContext(ctx, "unix", c.socket())
+	if err != nil {
+		return fmt.Errorf("%w (%s): %v", ErrNoCore, c.socket(), err)
+	}
+	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	req, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "events.subscribe",
+		"params": map[string]any{"labels": labels}})
+	if _, err := conn.Write(append(req, '\n')); err != nil {
+		return err
+	}
+	r := bufio.NewReaderSize(conn, 1<<20)
+	first := true
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil {
+			return err
+		}
+		var msg struct {
+			Method string         `json:"method"`
+			Params jsontext.Value `json:"params"`
+			Error  *RPCError      `json:"error"`
+		}
+		if json.Unmarshal(line, &msg, json.RejectUnknownMembers(false)) != nil {
+			continue
+		}
+		if msg.Error != nil {
+			return msg.Error
+		}
+		if first {
+			first = false
+			on(Event{Method: "missed"})
+			continue
+		}
+		ev := Event{Method: msg.Method}
+		if len(msg.Params) > 0 {
+			json.Unmarshal(msg.Params, &ev, json.RejectUnknownMembers(false))
+		}
+		on(ev)
+	}
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -89,6 +90,9 @@ func (e *Env) send(from, to, subject, body, kind string) error {
 			continue
 		}
 		fmt.Fprintf(e.Out, "send: %s -> %s: %s\n", from, shown, subject)
+		if t.name == "coord" && t.f.Name == e.Front.Name {
+			e.unheard(from, subject)
+		}
 	}
 	if failed {
 		return &ExitError{Code: 1}
@@ -96,17 +100,41 @@ func (e *Env) send(from, to, subject, body, kind string) error {
 	return nil
 }
 
-// Inbox lists the caller's letters and moves the ones shown to mail/.archive.
-func (e *Env) Inbox() error {
+// Inbox lists the caller's letters and moves the ones shown to mail/.archive. With from, only
+// that sender's letters are shown, and the others stay for a later inbox; with wait, it waits
+// that long for one to come, and exits 1 when none did.
+func (e *Env) Inbox(from string, wait time.Duration) error {
 	who := e.me()
 	box := e.Front.Mailbox(who)
 	os.MkdirAll(box, 0o777)
-	letters, err := mail.ListErr(box)
-	if err != nil {
-		return Die("inbox (%s): cannot read the mailbox: %v", who, err)
+	until := e.Now().Add(wait)
+	var letters []string
+	for {
+		all, err := mail.ListErr(box)
+		if err != nil {
+			return Die("inbox (%s): cannot read the mailbox: %v", who, err)
+		}
+		letters = letters[:0]
+		for _, p := range all {
+			if from == "" || senderOf(p) == from {
+				letters = append(letters, p)
+			}
+		}
+		if len(letters) > 0 || !e.Now().Before(until) {
+			break
+		}
+		time.Sleep(time.Second)
 	}
 	if len(letters) == 0 {
-		fmt.Fprintf(e.Out, "inbox (%s): empty\n", who)
+		what := "empty"
+		if from != "" {
+			what = "nothing from " + from
+		}
+		if wait > 0 {
+			fmt.Fprintf(e.Out, "inbox (%s): %s after waiting %s\n", who, what, wait)
+			return &ExitError{Code: 1}
+		}
+		fmt.Fprintf(e.Out, "inbox (%s): %s\n", who, what)
 		return nil
 	}
 	arch := e.Front.MailArchive
@@ -129,4 +157,13 @@ func (e *Env) Inbox() error {
 		return Die("inbox (%s): could not archive %s — it will be listed again", who, strings.Join(failed, " "))
 	}
 	return nil
+}
+
+// senderOf is a letter's from, "" when it cannot be read.
+func senderOf(p string) string {
+	l, err := mail.Read(p)
+	if err != nil {
+		return ""
+	}
+	return mail.Flat(l.Get("from"))
 }

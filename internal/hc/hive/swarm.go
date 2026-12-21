@@ -39,6 +39,7 @@ On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <dr
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
 A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one. The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
+A drone that ends without a report sends you a 'died' letter; one whose Claude died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
 Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
 }
 
@@ -55,7 +56,8 @@ Task report: write it to ` + dir + `/report.md (the brief gives the format). Wit
 
 Swarm mail (the 'hc-hive' command, it is in PATH):
 - send: hc-hive send <recipient> '<subject>' --body '<text>'   (recipient: coord | drone name | all)
-- read: hc-hive inbox        (your mailbox; consumes messages)
+- read: hc-hive inbox        (your mailbox; consumes what it shows)
+- wait for an answer: hc-hive inbox --from coord --wait   (only coord's letters, up to 10 min; the others stay)
 - swarm: hc ls               (who is alive and what they are working on)
 When you see 'HIVE-MAIL' — immediately run 'hc-hive inbox' and handle its contents.
 Report questions and blockers via 'hc-hive send coord' — do not wait idly, nobody watches your terminal.
