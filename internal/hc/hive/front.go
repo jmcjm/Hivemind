@@ -81,9 +81,32 @@ func (e *Env) droneFront(name string) (paths.Front, bool) {
 	return paths.Front{}, false
 }
 
-// reservedName reports a name a drone may not take: hive's own, or a coordinator's terminal name.
-func reservedName(name string) bool {
-	return !drone.ValidName(name) || drone.Reserved(name) || name == CoordName || strings.HasPrefix(name, CoordName+"-")
+// reservedName reports a name a drone may not take.
+func reservedName(name string) bool { return nameProblem(name) != "" }
+
+// nameProblem says why a drone may not take name, or "" when it may. A drone's name is also its
+// terminal name, so hc's own name rule (herdr-core addr::check_name) applies on top of hive's.
+func nameProblem(name string) string {
+	switch {
+	case !drone.ValidName(name):
+		return "use 1-32 of a-z 0-9 - _, starting with a letter"
+	case drone.Reserved(name):
+		return "coord, all and lock are hive's own addresses"
+	case name == CoordName || strings.HasPrefix(name, CoordName+"-"):
+		return "it is a coordinator's terminal name"
+	case idShaped(name):
+		return "hc refuses names shaped like its terminal ids (t, a digit 1-9, then only digits and the consonants bcdfghjkmnpqrstvwxyz, as t1 or t2b)"
+	}
+	return ""
+}
+
+// idShaped mirrors herdr-core's terminals::id_shaped.
+func idShaped(name string) bool {
+	rest, ok := strings.CutPrefix(name, "t")
+	if !ok || rest == "" || rest[0] < '1' || rest[0] > '9' {
+		return false
+	}
+	return strings.Trim(rest, "0123456789bcdfghjkmnpqrstvwxyz") == ""
 }
 
 func isDir(p string) bool {

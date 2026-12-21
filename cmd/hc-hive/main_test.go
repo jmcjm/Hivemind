@@ -18,20 +18,27 @@ func TestMain(m *testing.M) {
 }
 
 // A brief is refused before anything changes, as today's hive refuses it: without boundaries,
-// or naming a block that does not exist. Refusals come before the core is asked anything, so
+// or naming a block that does not exist; so is a drone name hc would refuse as a terminal name.
+// The brief is a file, or its own text. Refusals come before the core is asked anything, so
 // these run with no core at all.
 func TestTaskRefusesBriefs(t *testing.T) {
 	cases := []struct {
 		name, brief, env string
+		drone, arg       string // default d1, and the brief's file
 		code             int
 		stderr           string
 	}{
-		{"no boundaries", "# Brief\nDo the thing.\n", "", 1,
+		{"no boundaries", "# Brief\nDo the thing.\n", "", "", "", 1,
 			"brief has no boundaries — add a line 'Rules: <blocks>' (blocks in RULES: repo sandbox ) or a '## Boundaries' section (HIVE_NO_RULES=1 to skip on purpose)"},
-		{"unknown block", "# Brief\nRules: repo nosuch\nDo the thing.\n", "", 1, "brief refused: "},
-		{"boundaries section passes the check", "# Brief\n## Boundaries\n- none\nDo it.\n", "", 1, "no coordinator: start one with hc-hive coord-start"},
-		{"named blocks pass the check", "# Brief\nRules: repo\nDo it.\n", "", 1, "no coordinator: start one with hc-hive coord-start"},
-		{"HIVE_NO_RULES=1 skips it on purpose", "# Brief\nDo it.\n", "HIVE_NO_RULES=1", 1, "no coordinator: start one with hc-hive coord-start"},
+		{"unknown block", "# Brief\nRules: repo nosuch\nDo the thing.\n", "", "", "", 1, "brief refused: "},
+		{"boundaries section passes the check", "# Brief\n## Boundaries\n- none\nDo it.\n", "", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
+		{"named blocks pass the check", "# Brief\nRules: repo\nDo it.\n", "", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
+		{"HIVE_NO_RULES=1 skips it on purpose", "# Brief\nDo it.\n", "HIVE_NO_RULES=1", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
+		{"a brief given as text", "", "", "", "# Brief\nRules: repo\nDo it.\n", 1, "no coordinator: start one with hc-hive coord-start"},
+		{"a mistyped path is not a brief", "", "HIVE_NO_RULES=1", "", "breif.md", 1, "cannot read the brief: breif.md is not a file"},
+		{"a name shaped like an hc terminal id", "# Brief\nRules: repo\nDo it.\n", "", "t1", "", 1, `invalid drone name "t1": hc refuses names shaped like its terminal ids`},
+		{"an id shape with consonants", "# Brief\nRules: repo\nDo it.\n", "", "t2b", "", 1, `invalid drone name "t2b"`},
+		{"hc takes t3po", "# Brief\nRules: repo\nDo it.\n", "", "t3po", "", 1, "no coordinator: start one with hc-hive coord-start"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -43,7 +50,14 @@ func TestTaskRefusesBriefs(t *testing.T) {
 			}
 			src := filepath.Join(home, "brief.md")
 			os.WriteFile(src, []byte(c.brief), 0o666)
-			cmd := exec.Command(os.Args[0], "task", "d1", src)
+			drone, arg := c.drone, c.arg
+			if drone == "" {
+				drone = "d1"
+			}
+			if arg == "" {
+				arg = src
+			}
+			cmd := exec.Command(os.Args[0], "task", drone, arg)
 			cmd.Env = []string{"HC_HIVE_TEST_MAIN=1", "HOME=" + home, "PATH=/usr/bin:/bin",
 				"HC_SOCKET=" + filepath.Join(home, "no-core.sock")}
 			if c.env != "" {
@@ -60,8 +74,8 @@ func TestTaskRefusesBriefs(t *testing.T) {
 			if code != c.code || !strings.Contains(got, c.stderr) {
 				t.Fatalf("exit %d, stderr %q; want exit %d with %q", code, got, c.code, c.stderr)
 			}
-			if _, err := os.Stat(filepath.Join(home, ".hc-hive", "drones", "d1", "brief.md")); err == nil {
-				t.Fatalf("a refused task installed a brief")
+			if _, err := os.Stat(filepath.Join(home, ".hc-hive", "drones", drone)); err == nil {
+				t.Fatalf("a refused task left drones/%s behind", drone)
 			}
 		})
 	}
