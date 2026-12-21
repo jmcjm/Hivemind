@@ -14,8 +14,9 @@
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
 #      prompt, and the recorded argv a resume starts from keeps it.
-#   4. fronts: a second front's coordinator runs beside the first, in its own app space; its
-#      drones nest under it, its mail stays in its front, hc's label filter lists only its own
+#   4. fronts: a second front's coordinator runs beside the first, in a second tab of the app's
+#      one hive space; its drones nest under it, its mail stays in its front, hc's label filter
+#      lists only its own
 #      terminals, drone names are unique across fronts, and a letter crosses fronts as
 #      <front>:coord.
 #   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
@@ -142,7 +143,7 @@ sb hc ls --table | tee "$SB/ls.txt"
 check "both drones are children of the coordinator" test "$(sb hc ls --json | json - '",".join(t["name"] for t in d["terminals"] if t.get("parent") == "'"$COORD"'")')" = "d1,d2"
 check "drones outlive the coordinator and send it no hc notes" test "$(term d1 '(d["die_with_parent"], d["notify"])')" = "(False, False)"
 check "drones carry the hive labels" test "$(term d2 'd["labels"]["hive.role"]+" "+d["labels"]["hive.drone"]')" = "drone d2"
-check "the coordinator is placed in the app's hive space and pinned" test "$(term hive-coord 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.pinned"]')" = "hive 1"
+check "the coordinator is placed in a tab of its own in the app's hive space, pinned" test "$(term hive-coord 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]')" = "hive hive-coord 1"
 check "the reports went to the coordinator as letters" test "$(grep -l 'turn ended (report: DONE)' "$H/mail/.archive/"*-d[12].json | wc -l)" -ge 2
 
 echo "=== 1b. a second task reaches the running drone by letter"
@@ -266,7 +267,7 @@ check "the web coordinator settles" wait_for 60 idle hive-coord-web
 check "the default coordinator still runs, the same terminal" same "$(term hive-coord 'd["address"]')" "$COORD"
 WCOORD=$(json "$W/coord.json" 'd["terminal"]')
 check "the web coordinator has a terminal of its own" test -n "$WCOORD" -a "$WCOORD" != "$COORD"
-check "it is placed in its own app space and labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["hive.front"]')" = "hive-web web"
+check "it is a second tab of the one hive space, pinned, labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]+" "+d["labels"]["hive.front"]')" = "hive hive-coord-web 1 web"
 check "a second coord-start --front web leaves it alone" grep -q "runs already in $WCOORD" <<<"$(sb hc-hive --front web coord-start)"
 check "task w1 in front web" sb hc-hive --front web task w1 "$SB/work/w1.md"
 check "w1 writes its report" wait_for 90 has_file "$W/drones/w1/report.md"

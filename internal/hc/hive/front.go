@@ -58,13 +58,9 @@ func (e *Env) coordHome() string {
 	return filepath.Join(e.Machine.CoordHome, e.Front.Name)
 }
 
-// space is the Herdr app space the front's coordinator is placed in.
-func (e *Env) space() string {
-	if e.Front.Name == "" {
-		return "hive"
-	}
-	return "hive-" + e.Front.Name
-}
+// space is the Herdr app space every front's coordinator is placed in, each in a tab of its own
+// named after its terminal, so the app's agent list shows all coordinators with their drones.
+const space = "hive"
 
 // droneFront is the front a drone of that name lives in; drone names are unique across fronts,
 // because they are also terminal names in one core.
