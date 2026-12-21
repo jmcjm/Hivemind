@@ -35,6 +35,7 @@ func coordProtocol(front string) string {
 Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
+A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one. The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
 Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
 }
@@ -55,7 +56,8 @@ Swarm mail (the 'hc-hive' command, it is in PATH):
 - read: hc-hive inbox        (your mailbox; consumes messages)
 - swarm: hc ls               (who is alive and what they are working on)
 When you see 'HIVE-MAIL' — immediately run 'hc-hive inbox' and handle its contents.
-Report questions and blockers via 'hc-hive send coord' — do not wait idly, nobody watches your terminal.`
+Report questions and blockers via 'hc-hive send coord' — do not wait idly, nobody watches your terminal.
+Full test gates and heavy builds: 'hc-hive gate enter '<what, ~N min>'' and 'hc-hive gate release' (one queue with today's hive; where a brief says 'hive gate', use 'hc-hive gate').`
 }
 
 // taskPrompt is the one line that points a drone at its brief.
@@ -111,13 +113,13 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
 	}
 	sid := newSessionID()
-	argv := claudeArgv(settings, sid, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), o)
+	argv := onAccount(claudeArgv(settings, sid, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), o), e.Getenv("CLAUDE_CONFIG_DIR"))
 	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), home)
 	space := e.space()
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv: argv,
 		Cwd:  home,
-		Env:  e.termEnv(RoleEnv, RoleCoord),
+		Env:  e.termEnv(RoleEnv, RoleCoord, "CLAUDE_CONFIG_DIR", e.Getenv("CLAUDE_CONFIG_DIR")),
 		Labels: map[string]string{
 			LabelRole: RoleCoord, LabelFront: e.Front.Label(), LabelSession: sid,
 			"herdr.space": space, "herdr.tab": space + "-coord", "herdr.pinned": "1",
@@ -141,10 +143,14 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 type TaskOptions struct {
 	LaunchOptions
 	Cwd string
+	// Account is the Claude account to start on ("" lets accounts.conf pick, "default" is ~/.claude).
+	Account string
+	// Force starts on a named account that has no room.
+	Force bool
 }
 
 // start runs drone name as a child of the coordinator, on its brief as the first prompt.
-func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) error {
+func (e *Env) start(name string, coord *Session, o TaskOptions, account, accDir, prompt string) error {
 	ctx, cancel := e.ctx()
 	defer cancel()
 	dir := e.Front.DroneDir(name)
@@ -163,12 +169,16 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) e
 		cwd, _ = os.Getwd()
 	}
 	sid := newSessionID()
-	argv := claudeArgv(settings, sid, withSlot(droneProtocol(name, dir, e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name)), o.LaunchOptions)
-	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), cwd)
+	argv := onAccount(claudeArgv(settings, sid, withSlot(droneProtocol(name, dir, e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name)), o.LaunchOptions), accDir)
+	accounts.EnsureTrusted(e.Machine.Home, accDir, cwd)
+	env := e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone)
+	if accDir != "" {
+		env["CLAUDE_CONFIG_DIR"] = accDir
+	}
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv:          withPrompt(argv, prompt),
 		Cwd:           cwd,
-		Env:           e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone),
+		Env:           env,
 		Labels:        map[string]string{LabelRole: RoleDrone, LabelDrone: name, LabelFront: e.Front.Label(), LabelSession: sid},
 		Name:          name,
 		Parent:        coord.Terminal,
@@ -179,7 +189,7 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) e
 		return Die("task: %v", err)
 	}
 	s := &Session{Name: name, Role: RoleDrone, Terminal: t.Address, CoreID: coord.CoreID, SessionID: sid,
-		Argv: argv, Cwd: cwd, Started: e.Now().Format(time.RFC3339)}
+		Argv: argv, Cwd: cwd, Account: account, Started: e.Now().Format(time.RFC3339)}
 	s.Task = brief.Title(mustRead(filepath.Join(dir, "brief.md")))
 	if old, _ := e.drone(name); old != nil {
 		s.Extra = old.Extra
@@ -187,8 +197,8 @@ func (e *Env) start(name string, coord *Session, o TaskOptions, prompt string) e
 	if err := writeSession(e.metaPath(name), s); err != nil {
 		return Die("task: cannot record drone %s: %v", name, err)
 	}
-	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s\n", name, t.Address, coord.Terminal)
-	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": false, "engine": "claude", "cwd": cwd, "account": ""})
+	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s (account %s)\n", name, t.Address, coord.Terminal, account)
+	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": false, "engine": "claude", "cwd": cwd, "account": account})
 	return nil
 }
 
@@ -222,6 +232,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	}
 	if f, ok := e.droneFront(name); ok && f.Name != e.Front.Name {
 		return Die("task: drone %s belongs to front %s — drone names are unique across fronts (hc-hive --front %s task …)", name, f.Label(), f.Label())
+	}
+	if dir, ok := e.tuiDrone(name); ok {
+		return Die("task: drone name %s is taken by today's hive (%s) — the shared gate tells drones apart by name; pick another", name, dir)
 	}
 	var text []byte
 	var err error
@@ -319,6 +332,15 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if running && e.taskLetterWaits(name) {
 			return Die("drone %s has not read its last task letter yet — a second task would replace that brief before it ran. Wait for its report and retry", name)
 		}
+		if running && o.Account != "" && accounts.Label(normalAccount(o.Account)) != accounts.Label(normalAccount(d.Account)) {
+			return Die("task: drone %s runs on account %s; --account applies only to a drone being started (hc kill %s first) — nothing changed", name, accounts.Label(normalAccount(d.Account)), name)
+		}
+	}
+	var account, accDir string
+	if !running {
+		if account, accDir, err = e.pickAccount(name, o); err != nil {
+			return err
+		}
 	}
 	// The previous report is kept beside, not deleted: it is often the input to the next task.
 	report := filepath.Join(dir, "report.md")
@@ -358,7 +380,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		e.emit(hiveplugin.EventTaskAssigned, name, map[string]any{"brief": filepath.Join(dir, "brief.md"), "title": brief.Title(text)})
 	}
 	if !running {
-		if err := e.start(name, coord, o, taskPrompt(dir)); err != nil {
+		if err := e.start(name, coord, o, account, accDir, taskPrompt(dir)); err != nil {
 			return err
 		}
 		assigned()

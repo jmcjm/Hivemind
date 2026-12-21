@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -115,7 +116,9 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 }
 
 // Up makes sure a core answers, starting one with `hc server start` when none does. The started
-// core inherits this process's environment, HC_SESSION and XDG_RUNTIME_DIR included.
+// core inherits this process's environment, HC_SESSION and XDG_RUNTIME_DIR included, but not
+// CLAUDE_CONFIG_DIR: every terminal gets the core's environment under its own, and a caller's
+// Claude account would become the account of every terminal that names none.
 func (c *Client) Up(ctx context.Context) (Status, error) {
 	st, err := c.Status(ctx)
 	if err == nil || !errors.Is(err, ErrNoCore) {
@@ -126,6 +129,11 @@ func (c *Client) Up(ctx context.Context) (Status, error) {
 		hc = "hc"
 	}
 	cmd := exec.CommandContext(ctx, hc, "server", "start")
+	for _, kv := range os.Environ() {
+		if !strings.HasPrefix(kv, "CLAUDE_CONFIG_DIR=") {
+			cmd.Env = append(cmd.Env, kv)
+		}
+	}
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return Status{}, fmt.Errorf("%w: hc server start: %v %s", ErrNoCore, err, out)
 	}

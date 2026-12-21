@@ -6,6 +6,7 @@ name: hc-hive
 # plugin the suite runs against it).
 # The paths are cmd/hc-hive and every package it imports, plus the ClickUp plugin and its fake
 # that the suite runs against hc-hive (go list -deps ./cmd/hc-hive ./cmd/hive-clickup ./tests/clickup/fakecu).
+# Also internal/cli: the suite runs today's 'hive gate' against hc-hive's on the shared gate.
 on:
   push:
     branches: [main]
@@ -22,9 +23,11 @@ on:
       - "internal/alert/**"
       - "internal/archive/**"
       - "internal/brief/**"
+      - "internal/cli/**"
       - "internal/config/**"
       - "internal/drone/**"
       - "internal/engine/**"
+      - "internal/gate/**"
       - "internal/herdr/**"
       - "internal/lock/**"
       - "internal/mail/**"
@@ -52,9 +55,11 @@ on:
       - "internal/alert/**"
       - "internal/archive/**"
       - "internal/brief/**"
+      - "internal/cli/**"
       - "internal/config/**"
       - "internal/drone/**"
       - "internal/engine/**"
+      - "internal/gate/**"
       - "internal/herdr/**"
       - "internal/lock/**"
       - "internal/mail/**"
