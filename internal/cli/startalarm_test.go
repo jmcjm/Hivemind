@@ -25,6 +25,7 @@ func TestCoordStartAlarm(t *testing.T) {
 		{name: "coord-start environment", cwd: "coord/web",
 			env: map[string]string{"CLAUDE_CODE_AUTO_COMPACT_WINDOW": "400000", "HIVE_COORD_WARN_TOKENS": "330000", "HIVE_FRONT": "web"}},
 		{name: "drone", cwd: "coord/web", env: map[string]string{"HIVE_DRONE": "d1"}},
+		{name: "hc-hive coordinator", cwd: "coord", env: map[string]string{"HC_HIVE_ROLE": "coordinator"}},
 		{name: "unrelated session", cwd: "/srv/project"},
 		{name: "home of no front", cwd: "coord/nope"},
 	}
