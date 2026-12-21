@@ -1,0 +1,18 @@
+{
+  "place": "none",
+  "title": "Hive",
+  "overlay": {
+    "width": 400,
+    "height": 560
+  },
+  "palette": [
+    {
+      "title": "Hive panel",
+      "command": "mod.open",
+      "args": {
+        "name": "hive"
+      },
+      "words": "swarm drones gate accounts mail"
+    }
+  ]
+}
