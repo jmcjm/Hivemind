@@ -191,23 +191,33 @@ const maxShown = 12
 
 // creedInject is the SessionStart hook for a rebuilt context (compact, resume, clear, fork): the
 // creed, then a board read from disk and the core now, so the state in it is not recollection.
+// A new session gets the board alone, and only beside drones in flight: a coordinator the core
+// started again is new, and knows nothing of the swarm under it.
 func (e *Env) creedInject(source string, stdout io.Writer) {
-	switch source {
-	case "compact", "resume", "clear", "fork":
-	default:
-		return
-	}
 	var w strings.Builder
 	pr := func(format string, a ...any) { fmt.Fprintf(&w, format, a...) }
-	pr("=== HC-HIVE: coordinator discipline restored (SessionStart: %s) ===\n\n", source)
-	if e.Front.Name != "" {
-		pr("You coordinate front '%s': its drones, its mail. Other fronts have coordinators of their own.\n\n", e.Front.Name)
-	}
-	pr("The context you are reading was rebuilt. The rules below are re-stated because they are the\n")
-	pr("operating discipline of this session, and the board under them was read from %s just now.\n\n", e.Front.Dir)
-	w.WriteString(strings.TrimRight(coordCreed, "\n") + "\n")
-	if more := e.slot(hiveplugin.SlotCreed, ""); more != "" {
-		w.WriteString("\n" + more + "\n")
+	switch source {
+	case "compact", "resume", "clear", "fork":
+		pr("=== HC-HIVE: coordinator discipline restored (SessionStart: %s) ===\n\n", source)
+		if e.Front.Name != "" {
+			pr("You coordinate front '%s': its drones, its mail. Other fronts have coordinators of their own.\n\n", e.Front.Name)
+		}
+		pr("The context you are reading was rebuilt. The rules below are re-stated because they are the\n")
+		pr("operating discipline of this session, and the board under them was read from %s just now.\n\n", e.Front.Dir)
+		w.WriteString(strings.TrimRight(coordCreed, "\n") + "\n")
+		if more := e.slot(hiveplugin.SlotCreed, ""); more != "" {
+			w.WriteString("\n" + more + "\n")
+		}
+	case "startup":
+		if _, total := e.inflight(); total == 0 {
+			return
+		}
+		pr("=== HC-HIVE: this coordinator session is new, the swarm of front '%s' is not ===\n\n", e.Front.Label())
+		pr("Drones started by an earlier coordinator session (before a restart of the core, or of the\n")
+		pr("coordinator) run under you. You remember nothing of them: the board below was read from\n")
+		pr("%s just now, each drone's task is its brief.md, and its last word is in your mail.\n", e.Front.Dir)
+	default:
+		return
 	}
 	pr("\n--- Board (%s) ---\n", e.Now().Format("2006-01-02 15:04"))
 	if n := len(mail.List(e.Front.Mailbox("coord"))); n > 0 {
@@ -232,7 +242,7 @@ func (e *Env) creedInject(source string, stdout io.Writer) {
 	if cfgDir == "" {
 		cfgDir = filepath.Join(e.Machine.Home, ".claude")
 	}
-	if owner := filepath.Join(cfgDir, "CLAUDE.md"); regularFile(owner) {
+	if owner := filepath.Join(cfgDir, "CLAUDE.md"); source != "startup" && regularFile(owner) {
 		pr("\n--- The owner's instructions (creed rule %s) ---\n", ownerRule)
 		pr("Read `%s` in full now, first of all: it outranks everything above.\n", owner)
 	}

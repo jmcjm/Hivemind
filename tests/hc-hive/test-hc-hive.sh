@@ -42,7 +42,8 @@
 #      start the core refuses leaves no drone directory; a caller's or a core's CLAUDE_CONFIG_DIR
 #      never reaches a default-account drone.
 #   8. the coordinator: its settings (auto-compaction, window, idle floor, context guard, PreCompact
-#      brief, creed and board after a compaction), the owner's style card and reminder lines;
+#      brief, creed and board after a compaction, the board alone for a new session beside drones
+#      in flight), the owner's style card and reminder lines;
 #      today's global coord-start-alarm stays silent in hc-hive sessions, and today's hive run in
 #      the coordinator's environment refuses hc-hive's HIVE_DIR.
 #  10. guards: a drone killed mid-turn sends the coordinator a 'died' letter and reads as killed in
@@ -741,12 +742,15 @@ check "  while today's hive works on its own HIVE_DIR" gate_rc 0 tui_hive hive g
 coord_hook() { # coord_hook <hook> <payload>: an hc-hive hook as the par coordinator runs it
   local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" hc-hive hook "$1" <<<"$2"
 }
+check "a new session with no drone in flight gets no board" test -z "$(coord_hook coord-creed '{"session_id":"s","source":"startup"}')"
 mkdir -p "$P/drones/pj" && printf '# Brief pj\nRules: sandbox\n## Task\nnothing yet\n' >"$P/drones/pj/brief.md"
 coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
 check "after a compaction the creed comes back, written for hc-hive" grep -q 'Never type into a drone' "$SB/creed.out"
 check "  with a board naming the drone in flight" grep -q '^  pj ' "$SB/creed.out"
 check "  and no herdr or hive command in it" test "$(grep -cE "herdr([^-]|$)|'hive |\`hive |(^|[^-])hive (inbox|status|task)" "$SB/creed.out")" = 0
-check "  and nothing on a fresh start" test -z "$(coord_hook coord-creed '{"session_id":"s","source":"startup"}')"
+coord_hook coord-creed '{"session_id":"s","source":"startup","hook_event_name":"SessionStart"}' >"$SB/board.out"
+check "a new session beside a drone in flight gets the board" grep -q '^  pj ' "$SB/board.out"
+check "  without the creed" test "$(grep -c 'Never type into a drone' "$SB/board.out")" = 0
 check "the PreCompact brief names the front and hc-hive" grep -q "front 'par' of hc-hive" <<<"$(coord_hook coord-compact '{"session_id":"s"}')"
 python3 -I -c 'import json; print(json.dumps({"type":"assistant","message":{"model":"m","usage":{"input_tokens":10,"cache_read_input_tokens":340000,"cache_creation_input_tokens":0}}}))' >"$SB/work/big.jsonl"
 guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/work/big.jsonl"'","hook_event_name":"Stop"}'; }
