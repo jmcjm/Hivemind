@@ -105,6 +105,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", home, err)
 	}
+	e.markDir()
 	settings, err := e.writeSettings(RoleCoord)
 	if err != nil {
 		return Die("coord-start: cannot write the coordinator's settings: %v", err)
@@ -112,21 +113,24 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if o.Model == "" {
 		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
 	}
+	text, err := e.coordPrompt()
+	if err != nil {
+		return err
+	}
 	prompt := filepath.Join(e.Front.Dir, "coord-prompt.md")
-	if err := writePrompt(prompt, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, ""))); err != nil {
+	if err := writePrompt(prompt, text); err != nil {
 		return Die("coord-start: cannot write the coordinator's prompt: %v", err)
 	}
 	sid := newSessionID()
 	argv := onAccount(claudeArgv(settings, sid, prompt, o), e.Getenv("CLAUDE_CONFIG_DIR"))
 	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), home)
-	space := e.space()
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv: argv,
 		Cwd:  home,
 		Env:  e.termEnv(RoleEnv, RoleCoord, "CLAUDE_CONFIG_DIR", e.Getenv("CLAUDE_CONFIG_DIR")),
 		Labels: map[string]string{
 			LabelRole: RoleCoord, LabelFront: e.Front.Label(), LabelSession: sid,
-			"herdr.space": space, "herdr.tab": space + "-coord", "herdr.pinned": "1",
+			"herdr.space": space, "herdr.tab": e.coordName(), "herdr.pinned": "1",
 		},
 		Name:     e.coordName(),
 		NoParent: true,
@@ -140,7 +144,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err := writeSession(e.coordPath(), s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v", err)
 	}
-	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (session %s, space %s)\n", e.Front.Label(), t.Address, home, sid, space)
+	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (session %s, space %s, tab %s)\n", e.Front.Label(), t.Address, home, sid, space, e.coordName())
 	return nil
 }
 

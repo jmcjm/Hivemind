@@ -14,8 +14,9 @@
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
 #      prompt, and the recorded argv a resume starts from keeps it.
-#   4. fronts: a second front's coordinator runs beside the first, in its own app space; its
-#      drones nest under it, its mail stays in its front, hc's label filter lists only its own
+#   4. fronts: a second front's coordinator runs beside the first, in a second tab of the app's
+#      one hive space; its drones nest under it, its mail stays in its front, hc's label filter
+#      lists only its own
 #      terminals, drone names are unique across fronts, and a letter crosses fronts as
 #      <front>:coord.
 #   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
@@ -35,6 +36,10 @@
 #      hive blocks an hc-hive drone and the reverse; a drone name today's hive uses is refused; a
 #      start the core refuses leaves no drone directory; a caller's or a core's CLAUDE_CONFIG_DIR
 #      never reaches a default-account drone.
+#   8. the coordinator: its settings (auto-compaction, window, idle floor, context guard, PreCompact
+#      brief, creed and board after a compaction), the owner's style card and reminder lines;
+#      today's global coord-start-alarm stays silent in hc-hive sessions, and today's hive run in
+#      the coordinator's environment refuses hc-hive's HIVE_DIR.
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -78,6 +83,17 @@ cleanup() {
 trap cleanup EXIT
 sb_up "$CACHE/bin" "$BUILD/hc-hive" || { echo "the sandbox does not come up" >&2; exit 2; }
 H=$SB/hc-hive
+# Today's hive's global SessionStart hook, as an install puts it into ~/.claude/settings.json, with
+# its output kept; and the environment the hooks of front par's coordinator get (section 8).
+python3 -I - "$SB/claude/settings.json" "$BUILD/hive" "$SB" <<'PYEOF'
+import json, shlex, sys
+path, hive, sb = sys.argv[1:]
+d = json.load(open(path))
+cmds = [shlex.quote(hive) + " hook coord-start-alarm >>" + shlex.quote(sb + "/alarm.log"),
+        '[ "$HIVE_FRONT" != par ] || env >' + shlex.quote(sb + "/par-env.txt")]
+d["hooks"] = {"SessionStart": [{"matcher": "*", "hooks": [{"type": "command", "command": c, "timeout": 10} for c in cmds]}]}
+json.dump(d, open(path, "w"))
+PYEOF
 
 # json <file|-> <python expression over d>: one value of a JSON document.
 json() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]) if sys.argv[1]!="-" else sys.stdin); print(eval(sys.argv[2]))' "$@"; }
@@ -127,7 +143,7 @@ sb hc ls --table | tee "$SB/ls.txt"
 check "both drones are children of the coordinator" test "$(sb hc ls --json | json - '",".join(t["name"] for t in d["terminals"] if t.get("parent") == "'"$COORD"'")')" = "d1,d2"
 check "drones outlive the coordinator and send it no hc notes" test "$(term d1 '(d["die_with_parent"], d["notify"])')" = "(False, False)"
 check "drones carry the hive labels" test "$(term d2 'd["labels"]["hive.role"]+" "+d["labels"]["hive.drone"]')" = "drone d2"
-check "the coordinator is placed in the app's hive space and pinned" test "$(term hive-coord 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.pinned"]')" = "hive 1"
+check "the coordinator is placed in a tab of its own in the app's hive space, pinned" test "$(term hive-coord 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]')" = "hive hive-coord 1"
 check "the reports went to the coordinator as letters" test "$(grep -l 'turn ended (report: DONE)' "$H/mail/.archive/"*-d[12].json | wc -l)" -ge 2
 
 echo "=== 1b. a second task reaches the running drone by letter"
@@ -251,7 +267,7 @@ check "the web coordinator settles" wait_for 60 idle hive-coord-web
 check "the default coordinator still runs, the same terminal" same "$(term hive-coord 'd["address"]')" "$COORD"
 WCOORD=$(json "$W/coord.json" 'd["terminal"]')
 check "the web coordinator has a terminal of its own" test -n "$WCOORD" -a "$WCOORD" != "$COORD"
-check "it is placed in its own app space and labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["hive.front"]')" = "hive-web web"
+check "it is a second tab of the one hive space, pinned, labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]+" "+d["labels"]["hive.front"]')" = "hive hive-coord-web 1 web"
 check "a second coord-start --front web leaves it alone" grep -q "runs already in $WCOORD" <<<"$(sb hc-hive --front web coord-start)"
 check "task w1 in front web" sb hc-hive --front web task w1 "$SB/work/w1.md"
 check "w1 writes its report" wait_for 90 has_file "$W/drones/w1/report.md"
@@ -604,6 +620,65 @@ check "coord-start on it" sb hc-hive coord-start
 envbrief df "$SB/work/df.md"
 check "task df --account default" sb hc-hive task df "$SB/work/df.md" --account default
 check "df runs with no CLAUDE_CONFIG_DIR, whatever the core carries" wait_for 90 grep -qx 'cfg=unset' "$H/drones/df/report.md"
+
+echo "=== 8. the coordinator's settings, style and reminders; today's hive stays out"
+P=$H/fronts/par
+mkdir -p "$S/coord" "$H/coord"
+printf 'STYLE-CARD line one\nSTYLE-CARD-RULE on a later line\n' >"$S/coord/style.md" # today's home: the shared fallback
+printf '  PROMPT-REMINDER-LINE keep it short  \nsecond line is ignored\n' >"$H/coord/prompt-reminder.txt"
+printf 'MAIL-REMINDER-LINE\n' >"$S/coord/mail-reminder.txt"
+check "coord-start --front par" sb hc-hive --front par coord-start
+check "the par coordinator settles" wait_for 60 idle hive-coord-par
+settings_of() {
+  json "$H/coordinator-settings.json" '(d["autoCompactEnabled"], d["autoCompactWindow"], d["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"], d["env"]["CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS"], d["env"]["HIVE_COORD_WARN_TOKENS"], sorted(e for e, gs in d["hooks"].items() for g in gs for h in g["hooks"] if " hook coord-" in h["command"] and "coord-ear" not in h["command"]))'
+}
+check "its settings carry auto-compaction, the 400k window, the idle floor and the coordinator hooks" \
+  test "$(settings_of)" = "(True, 400000, '400000', '330000', '330000', ['PreCompact', 'SessionStart', 'Stop', 'UserPromptSubmit'])"
+check "its hooks run with the guard's threshold" wait_for 10 grep -qx 'HIVE_COORD_WARN_TOKENS=330000' "$SB/par-env.txt"
+check "  with the 400k window" grep -qx 'CLAUDE_CODE_AUTO_COMPACT_WINDOW=400000' "$SB/par-env.txt"
+check "  with the idle-compaction floor" grep -qx 'CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS=330000' "$SB/par-env.txt"
+check "  and with hc-hive's marker" grep -qx 'HC_HIVE_ROLE=coordinator' "$SB/par-env.txt"
+# style_in_prompt: the system prompt file its argv names ends with the style card, lines intact.
+style_in_prompt() { term hive-coord-par 'open(d["argv"][d["argv"].index("--append-system-prompt-file")+1]).read().endswith("STYLE-CARD line one\nSTYLE-CARD-RULE on a later line\n") and not any("\n" in a for a in d["argv"])'; }
+check "the style card from today's coordinator home is in its system prompt file, lines intact" test "$(style_in_prompt)" = True
+# in_coord <text>: the par coordinator's transcript holds text (the stand-in API's log cuts long texts).
+in_coord() {
+  local f
+  f=$(find -L "$SB/home" -path '*/projects/*' -name "$(json "$P/coord.json" 'd["session_id"]').jsonl" | head -1)
+  [ -n "$f" ] && grep -qF -- "$1" "$f"
+}
+tp=$(turn hive-coord-par)
+sb hc send hive-coord-par "PAR-TYPED-HELLO" >/dev/null
+check "a typed message gets its turn" wait_for 60 turn_above hive-coord-par "$tp"
+check "the prompt reminder rode along with it, trimmed, first line only" in_coord 'UserPromptSubmit hook additional context: PROMPT-REMINDER-LINE keep it short\n'
+tp=$(turn hive-coord-par)
+check "a letter to the par coordinator" sb env HIVE_DRONE=px HIVE_FRONT=par hc-hive send coord 'hello par' --body x
+check "the coordinator is woken" wait_for 60 turn_above hive-coord-par "$tp"
+check "its HIVE-MAIL line carries the mail reminder" in_coord 'hello par — run: hc-hive inbox — MAIL-REMINDER-LINE'
+check "today's coord-start-alarm stayed silent in every hc-hive session of this suite" test ! -s "$SB/alarm.log"
+[ -s "$SB/alarm.log" ] && sed 's/^/      /' "$SB/alarm.log"
+# Today's hive run in the coordinator's terminal: its environment, today's hive on PATH.
+coord_env() { grep -E '^(HOME|HIVE_DIR|HIVE_FRONT|HC_HIVE_ROLE|HIVE_SHARED_DIR)=' "$SB/par-env.txt"; }
+hive_in_coord() { local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" "PATH=$SB/tui-bin:$SB/bin:/usr/bin:/bin" hive status; }
+refused_in_coord() { ! hive_in_coord >"$SB/hs.out" 2>&1 && grep -q "is hc-hive's data directory" "$SB/hs.out"; }
+check "today's 'hive status' in the coordinator's environment refuses hc-hive's HIVE_DIR" refused_in_coord
+check "  and lists none of hc-hive's drones" test "$(grep -cw 'd1\|w1\|p1' "$SB/hs.out")" = 0
+check "  while today's hive works on its own HIVE_DIR" gate_rc 0 tui_hive hive gate status
+coord_hook() { # coord_hook <hook> <payload>: an hc-hive hook as the par coordinator runs it
+  local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" hc-hive hook "$1" <<<"$2"
+}
+mkdir -p "$P/drones/pj" && printf '# Brief pj\nRules: sandbox\n## Task\nnothing yet\n' >"$P/drones/pj/brief.md"
+coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
+check "after a compaction the creed comes back, written for hc-hive" grep -q 'Never type into a drone' "$SB/creed.out"
+check "  with a board naming the drone in flight" grep -q '^  pj ' "$SB/creed.out"
+check "  and no herdr or hive command in it" test "$(grep -cE "herdr([^-]|$)|'hive |\`hive |(^|[^-])hive (inbox|status|task)" "$SB/creed.out")" = 0
+check "  and nothing on a fresh start" test -z "$(coord_hook coord-creed '{"session_id":"s","source":"startup"}')"
+check "the PreCompact brief names the front and hc-hive" grep -q "front 'par' of hc-hive" <<<"$(coord_hook coord-compact '{"session_id":"s"}')"
+python3 -I -c 'import json; print(json.dumps({"type":"assistant","message":{"model":"m","usage":{"input_tokens":10,"cache_read_input_tokens":340000,"cache_creation_input_tokens":0}}}))' >"$SB/work/big.jsonl"
+guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/work/big.jsonl"'","hook_event_name":"Stop"}'; }
+check "the context guard blocks a turn end past 330k" grep -q '"decision": *"block"' <<<"$(guard)"
+check "  once per epoch, its state in the front's directory" test -z "$(guard)" -a -s "$P/.context-guard"
+check "  and never in a drone" test -z "$(sb env HC_HIVE_ROLE=drone HIVE_DRONE=pj hc-hive hook coord-guard <<<'{}')"
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

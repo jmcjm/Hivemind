@@ -37,7 +37,14 @@ func readPayload(r io.Reader) payload {
 
 // Hook runs one hook and returns its exit code. Every hook acts only in a session hc-hive started
 // (HC_HIVE_ROLE), and never for a subagent.
-func (e *Env) Hook(name string, args []string, stdin io.Reader, stderr io.Writer) int {
+func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	coord := e.Getenv(RoleEnv) == RoleCoord && e.Getenv("HIVE_DRONE") == ""
+	if name == "coord-guard" { // reads its payload itself, subagents included
+		if coord {
+			return e.contextGuard(stdin, stdout)
+		}
+		return 0
+	}
 	p := readPayload(stdin)
 	if p.AgentID != "" {
 		return 0
@@ -49,6 +56,12 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stderr io.Writer
 	switch {
 	case name == "coord-ear" && role == RoleCoord && drone == "":
 		return e.ear(e.Front.Mailbox("coord"), forget, stderr)
+	case name == "coord-prompt" && coord:
+		e.promptReminder(stdout)
+	case name == "coord-compact" && coord:
+		e.compactBrief(stdout)
+	case name == "coord-creed" && coord:
+		e.creedInject(p.Source, stdout)
 	case name == "drone-ear" && role == RoleDrone && drone != "":
 		return e.ear(e.Front.Mailbox(drone), forget, stderr)
 	case name == "resume" && (role == RoleCoord && drone == "" || role == RoleDrone && drone != ""):
@@ -111,7 +124,13 @@ func (e *Env) ear(box string, forget bool, stderr io.Writer) int {
 				}
 			}
 			tmpfile.Write(toldPath, ".ear.told.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
-			fmt.Fprintln(stderr, earLine(fresh))
+			line := earLine(fresh)
+			if box == e.Front.Mailbox("coord") {
+				if r := e.siteLine("mail-reminder.txt"); r != "" {
+					line += " — " + r
+				}
+			}
+			fmt.Fprintln(stderr, line)
 			return 2
 		}
 		if syscall.Kill(owner, 0) != nil {

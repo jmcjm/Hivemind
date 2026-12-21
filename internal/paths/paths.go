@@ -18,6 +18,13 @@ import (
 // DefaultLabel is how the default front is named on the command line and in output.
 const DefaultLabel = "default"
 
+// HCHiveMarker is the file hc-hive keeps in its data directory. hc-hive passes that directory to
+// its sessions as HIVE_DIR, so a hive command run there would otherwise act on hc-hive's data.
+const HCHiveMarker = ".hc-hive-dir"
+
+// HCHiveRoleEnv is set in every session hc-hive starts (coordinator or drone).
+const HCHiveRoleEnv = "HC_HIVE_ROLE"
+
 var frontRE = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,15}$`)
 
 // ValidFront reports whether name may name a front: [a-z][a-z0-9_-]{0,15}, not "default".

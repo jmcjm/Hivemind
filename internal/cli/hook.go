@@ -8,6 +8,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/hooks"
+	"github.com/jmcjm/Hivemind/internal/paths"
 )
 
 // hookCmd is `hive hook <name> [args]`: the Claude Code hooks of the swarm. Settings files and the
@@ -28,6 +29,10 @@ func hookCmd(app *App) *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 || args[0] == "" {
 				return &ExitError{Code: 1, Msg: "usage: hive hook <name> [args] — hooks: " + strings.Join(hooks.Names(), ", ")}
+			}
+			// hc-hive sessions carry hooks of their own; the global ones are today's hive's.
+			if v, _ := app.Config.Env(paths.HCHiveRoleEnv); v != "" {
+				return nil
 			}
 			exe, _ := os.Executable()
 			e := &hooks.Env{

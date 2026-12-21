@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 
@@ -113,6 +114,9 @@ func needsSetup(cmd *cobra.Command) bool {
 func (app *App) setup(cmd *cobra.Command, _ []string) error {
 	if !needsSetup(cmd) {
 		return nil
+	}
+	if _, err := os.Stat(filepath.Join(app.Config.Dir, paths.HCHiveMarker)); err == nil {
+		return fmt.Errorf("HIVE_DIR %s is hc-hive's data directory (inherited from an hc-hive session): use hc-hive here, or unset HIVE_DIR to reach this hive", app.Config.Dir)
 	}
 	if _, err := exec.LookPath("herdr"); err != nil {
 		return errors.New("herdr not found in PATH")

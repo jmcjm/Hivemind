@@ -126,6 +126,20 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// An hc-hive session passes hc-hive's data directory as HIVE_DIR: hive refuses it rather than act
+// on hc-hive's drones and mail.
+func TestHCHiveDirRefused(t *testing.T) {
+	d := swarm(t)
+	os.WriteFile(filepath.Join(d, ".hc-hive-dir"), nil, 0o644)
+	code, out, errs := run(t, "send", "beta", "s", "--body", "b")
+	if code != 1 || !strings.Contains(errs, "is hc-hive's data directory") {
+		t.Fatalf("hive send in hc-hive's directory: exit %d, stdout %q, stderr %q", code, out, errs)
+	}
+	if letters, _ := filepath.Glob(filepath.Join(d, "mail/beta/*.json")); len(letters) != 0 {
+		t.Fatalf("a letter was written into hc-hive's directory: %v", letters)
+	}
+}
+
 func TestFrontExported(t *testing.T) {
 	swarm(t)
 	run(t, "--front", "web", "status")
