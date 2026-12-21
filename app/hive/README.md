@@ -17,7 +17,7 @@ TUI hive (`~/.herdr-hive`).
   - TUI drones come from their files only (`.killed`, `report.md`): their live status would need
     `hive state --json`, which asks the TUI about every pane and takes seconds.
   - Finished drones stay listed for two hours; killed ones are counted on one line.
-- **Gate**: open windows (a who whose last `gate.log` record is ENTER) against
+- **Gate** (right under Accounts): open windows (a who whose last `gate.log` record is ENTER) against
   `HIVE_GATE_CAPACITY` from `hive.conf`, and the queue from `gate.queue`.
 
 It reloads when a coordinator mailbox or an hc-hive drone folder changes, when a drone terminal

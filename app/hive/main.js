@@ -305,6 +305,21 @@ export default class Hive extends View {
       }
     }
 
+    // Gate
+    const g = D.gate;
+    const full = g.open.length >= D.capacity;
+    body.child(head("GATE", div().text_size(11).text_color(full ? t.blocked : t.dim).child(`${g.open.length}/${D.capacity} open`)));
+    for (const w of g.open) {
+      body.child(row(`g-${w.who}`)
+        .child(dot(t.working))
+        .child(div().w(96).flex_none().truncate().text_color(t.foreground).child(w.who))
+        .child(div().flex_1().truncate().text_color(t.muted).child(w.desc))
+        .child(div().text_color(t.dim).child(Number.isFinite(w.at) ? ago(now() - w.at) : "")));
+    }
+    body.child(row("g-queue").child(div().flex_1().truncate().text_color(t.dim).child(
+      g.queue.length ? `queue: ${g.queue.map((q, i) => `${i + 1}. ${q.name}${q.inside ? " (in)" : ""}`).join("  ")}` : "queue empty")));
+
+
     // Fronts
     const fronts = [...D.hcFronts, ...D.tuiFronts];
     for (const f of fronts) {
@@ -340,20 +355,6 @@ export default class Hive extends View {
       }
       if (killed) body.child(row(`killed-${f.kind}-${f.name}`).child(div().text_color(t.dim).child(`${killed} killed in the last ${RECENT_S / 3600}h`)));
     }
-
-    // Gate
-    const g = D.gate;
-    const full = g.open.length >= D.capacity;
-    body.child(head("GATE", div().text_size(11).text_color(full ? t.blocked : t.dim).child(`${g.open.length}/${D.capacity} open`)));
-    for (const w of g.open) {
-      body.child(row(`g-${w.who}`)
-        .child(dot(t.working))
-        .child(div().w(96).flex_none().truncate().text_color(t.foreground).child(w.who))
-        .child(div().flex_1().truncate().text_color(t.muted).child(w.desc))
-        .child(div().text_color(t.dim).child(Number.isFinite(w.at) ? ago(now() - w.at) : "")));
-    }
-    body.child(row("g-queue").child(div().flex_1().truncate().text_color(t.dim).child(
-      g.queue.length ? `queue: ${g.queue.map((q, i) => `${i + 1}. ${q.name}${q.inside ? " (in)" : ""}`).join("  ")}` : "queue empty")));
 
     for (const [i, e] of D.errors.entries()) body.child(row(`err-${i}`).child(div().truncate().text_color(t.blocked).child(e)));
     body.child(div().h(10));
