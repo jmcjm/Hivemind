@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/engine/claude"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -246,8 +247,14 @@ func (app *App) coordStart(cmd *cobra.Command, dry bool, extra []string) error {
 	if pane == "" {
 		return &ExitError{Code: 1, Msg: "coord-start: run it in the herdr pane that is to host the coordinator (no current pane)"}
 	}
-	argv := []string{"claude", "--dangerously-skip-permissions", "--model", app.Config.String("HIVE_COORD_MODEL", "opus"),
-		"--settings", settings}
+	argv := []string{"claude", "--dangerously-skip-permissions", "--model", app.Config.String("HIVE_COORD_MODEL", "opus")}
+	if effort := app.Config.String("HIVE_COORD_EFFORT", ""); effort != "" {
+		if err := claude.CheckEffort("HIVE_COORD_EFFORT", effort); err != nil {
+			return &ExitError{Code: 1, Msg: "coord-start: " + err.Error()}
+		}
+		argv = append(argv, "--effort", effort)
+	}
+	argv = append(argv, "--settings", settings)
 	// A file named on purpose and missing is a typo, not a choice to start without a card.
 	if s, _ := app.Config.Get("HIVE_COORD_STYLE"); s != "" {
 		if fi, err := os.Stat(s); err != nil || !fi.Mode().IsRegular() {

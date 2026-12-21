@@ -20,6 +20,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
+	"github.com/jmcjm/Hivemind/internal/engine/claude"
 	"github.com/jmcjm/Hivemind/internal/herdr"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -150,6 +151,19 @@ func (e *Env) modelOf(eng engine.Engine, o Options, old *drone.Meta) (string, er
 	return e.Cfg.String("HIVE_"+strings.ToUpper(eng.Name())+"_MODEL", ""), nil
 }
 
+// effortOf is the reasoning effort a claude drone runs at, "" for none: HIVE_EFFORT, and for a
+// resumed drone the one it was started with. Drones of other engines have none.
+func (e *Env) effortOf(eng engine.Engine, o Options, old *drone.Meta) (string, error) {
+	if eng.Name() != engine.Default {
+		return "", nil
+	}
+	what, v := "HIVE_EFFORT", e.Cfg.String("HIVE_EFFORT", "")
+	if o.Resume && old != nil && old.Get("effort") != "" {
+		what, v = "the effort in "+drone.MetaPath(e.Front.Front, o.Name), old.Get("effort")
+	}
+	return v, claude.CheckEffort(what, v)
+}
+
 // Spawn starts a drone, or resumes one (Resume), and prints the spawn lines:
 //
 //	spawn: <name>  ws=<ws>[ tab=<tab>] pane=<pane> model=<m> account=<acc> cwd=<cwd>
@@ -198,6 +212,10 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	model, err := e.modelOf(eng, o, old)
 	if err != nil {
 		return err
+	}
+	effort, err := e.effortOf(eng, o, old)
+	if err != nil {
+		return Die("spawn: %s — nothing started", err)
 	}
 	resume, sid := o.Resume, ""
 	if resume && old != nil {
@@ -395,7 +413,7 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 	tools := e.droneTools(ctx, name)
 	spec := engine.LaunchSpec{
 		Drone: name, Front: f.Label(), HiveDir: m.Dir, DroneDir: dir, Cwd: o.Cwd, SessionID: sid,
-		Resume: resume, Model: model, Account: account, AccountDir: accDir,
+		Resume: resume, Model: model, Effort: effort, Account: account, AccountDir: accDir,
 		SystemPrompt: brief.DroneProtocol(name, dir, f.Name, extra), TmpDir: tmp,
 		Home: m.Home, SkillDir: e.SkillDir, CoordPane: coord, DisallowedTools: tools,
 		HiveBin: hiveBin(), Conf: e.Cfg.Get,
@@ -484,6 +502,9 @@ func (e *Env) Spawn(ctx context.Context, o Options) error {
 		if model != "" {
 			meta.Set("model", model)
 		}
+	}
+	if effort != "" {
+		meta.Set("effort", effort)
 	}
 	if tab != "" {
 		meta.Set("tab_id", tab, "home_workspace_id", ws)

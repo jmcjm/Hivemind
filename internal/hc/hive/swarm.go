@@ -13,6 +13,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/brief"
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine/claude"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
@@ -90,10 +91,21 @@ func (e *Env) liveCoord() (*Session, core.Terminal, error) {
 	return c, t, nil
 }
 
+// effort is the reasoning effort setting key names, "" for none, refused when Claude Code would
+// not take it.
+func (e *Env) effort(key string) (string, error) {
+	v := e.Cfg.String(key, "")
+	return v, claude.CheckEffort(key, v)
+}
+
 // CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of
 // the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
 // alone.
 func (e *Env) CoordStart(o LaunchOptions) error {
+	var err error
+	if o.Effort, err = e.effort("HIVE_COORD_EFFORT"); err != nil {
+		return Die("coord-start: %v — nothing started", err)
+	}
 	ctx, cancel := e.ctx()
 	defer cancel()
 	st, err := e.Core.Up(ctx)
@@ -344,6 +356,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	text, err := readBrief(src, stdin)
 	if err != nil {
 		return err
+	}
+	if o.Effort, err = e.effort("HIVE_EFFORT"); err != nil {
+		return Die("task: %v — nothing changed", err)
 	}
 	v := brief.VocabularyFrom(e.Cfg)
 	// The plugins' brief gates see the brief as written, its boundary blocks named, not expanded.

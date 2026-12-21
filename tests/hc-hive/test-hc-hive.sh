@@ -13,7 +13,8 @@
 #   2. drafts: a person's half-typed text in the coordinator's and in a drone's prompt survives a
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
-#      prompt, and the recorded argv a resume starts from keeps it.
+#      prompt, and the recorded argv a resume starts from keeps it. So does --effort, from
+#      HIVE_EFFORT (drones) and HIVE_COORD_EFFORT (the coordinator).
 #   4. fronts: a second front's coordinator runs beside the first, in a second tab of the app's
 #      one hive space; its drones nest under it, its mail stays in its front, hc's label filter
 #      lists only its own
@@ -127,13 +128,13 @@ printf -- '- Work only inside the sandbox.\n' >"$SB/herdr-hive/rules/sandbox.md"
 cd "$SB/work" || exit 2
 
 echo "=== 1. swarm: coordinator, two nested drones, brief -> report -> mail -> wake-up"
-check "coord-start" sb hc-hive coord-start --remote-control
+check "coord-start" sb env HIVE_COORD_EFFORT=high hc-hive coord-start --remote-control
 check "the coordinator settles" wait_for 60 idle hive-coord
 COORD=$(json "$H/coord.json" 'd["terminal"]')
 brief d1 "d1 first" "$SB/work/d1.md"
 brief d2 "d2 first" "$SB/work/d2.md"
 check "task d1 starts the drone" sb hc-hive task d1 "$SB/work/d1.md"
-check "task d2 starts the drone" sb hc-hive task d2 "$SB/work/d2.md" --remote-control
+check "task d2 starts the drone" sb env HIVE_EFFORT=medium hc-hive task d2 "$SB/work/d2.md" --remote-control
 check "d1 writes its report" wait_for 90 has_file "$H/drones/d1/report.md"
 check "d2 writes its report" wait_for 90 has_file "$H/drones/d2/report.md"
 check "the coordinator is woken and answers d1" wait_for 90 acked d1
@@ -245,10 +246,27 @@ check "d1's draft is still in its composer" grep -q 'DRAFT-D1 half typed' <<<"$(
 echo "      composers now: coordinator '$(composer hive-coord)', d1 '$(composer d1)'"
 check "no draft reached the API" test "$(grep -c 'DRAFT-' "$SB_API_LOG")" = 0
 
+refused_effort() {
+  ! sb env HIVE_EFFORT=turbo hc-hive task d9 "$SB/work/d2.md" 2>"$SB/refusal.txt" &&
+    grep -q "HIVE_EFFORT='turbo' is not a reasoning effort — low, medium, high, xhigh, max" "$SB/refusal.txt" && [ ! -e "$H/drones/d9" ]
+}
+
 echo "=== 3. --remote-control passes through"
 check "the coordinator runs with --remote-control hive-coord" test "$(term hive-coord '" ".join(d["argv"])' | grep -c -- '--remote-control hive-coord')" = 1
 check "d2 runs with --remote-control d2 before its prompt" test "$(term d2 'd["argv"][d["argv"].index("--remote-control")+1]+" "+d["argv"][-2]')" = "d2 --"
 check "d2's recorded argv (what a resume starts) keeps it and holds no prompt" test "$(json "$H/drones/d2/meta.json" '("--remote-control" in d["argv"], "--" in d["argv"])')" = "(True, False)"
+
+echo "=== 3b. HIVE_EFFORT and HIVE_COORD_EFFORT pass through as --effort"
+effort() { python3 -I -c 'import sys; a=sys.argv[1:]; print(a[a.index("--effort")+1] if "--effort" in a else "none")' "$@"; }
+mapfile -t argv < <(term hive-coord '"\n".join(d["argv"])')
+check "the coordinator runs with --effort high" test "$(effort "${argv[@]}")" = high
+mapfile -t argv < <(term d2 '"\n".join(d["argv"][:d["argv"].index("--")])')
+check "d2 runs with --effort medium" test "$(effort "${argv[@]}")" = medium
+mapfile -t argv < <(json "$H/drones/d2/meta.json" '"\n".join(d["argv"])')
+check "d2's recorded argv (what a resume starts) keeps it" test "$(effort "${argv[@]}")" = medium
+mapfile -t argv < <(term d1 '"\n".join(d["argv"][:d["argv"].index("--")])')
+check "d1, started with no HIVE_EFFORT, has no --effort" test "$(effort "${argv[@]}")" = none
+check "an effort Claude Code would not take is refused before a drone starts" refused_effort
 
 echo "=== 4. fronts: a second front beside the default one"
 W=$H/fronts/web
@@ -419,6 +437,7 @@ for t in $SESSIONS; do check "$t comes back in its conversation (--resume)" wait
 check "the coordinator keeps its terminal, so the drones stay nested" same "$(term hive-coord 'd["address"]')" "$COORD"
 check "Remote Control survives: coordinator" grep -q -- '--remote-control hive-coord' <<<"$(fg_argv hive-coord)"
 check "Remote Control survives: d2" grep -q -- '--remote-control d2' <<<"$(fg_argv d2)"
+check "the resumed coordinator and d2 keep their --effort" test "$(fg_argv hive-coord | grep -c -- ' --effort high ')$(fg_argv d2 | grep -c -- ' --effort medium ')" = 11
 check "no brief prompt in a resumed command line" test "$(for t in d1 d2 w1; do fg_argv "$t"; done | grep -c 'brief.md')" = 0
 check "each front's coordinator resumes with its own prompt file" test "$(fg_argv hive-coord | grep -c -- "--append-system-prompt-file $H/coord-prompt.md ")$(fg_argv hive-coord-web | grep -c -- "--append-system-prompt-file $W/coord-prompt.md ")" = 11
 check "the web coordinator's prompt file names its front" grep -q web "$W/coord-prompt.md"

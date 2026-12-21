@@ -14,6 +14,7 @@ and `HIVE_DRONE` describe a process, not the machine, so the file cannot set the
 | Setting | Default | What it does |
 |---|---|---|
 | `HIVE_MODEL` | `opus` | model of Claude Code drones |
+| `HIVE_EFFORT` | unset | reasoning effort of Claude Code drones, passed as `--effort`: `low`, `medium`, `high`, `xhigh` or `max`. Unset or empty passes no flag and Claude Code decides (its own `effortLevel` setting). Recorded in the drone's `meta.json`, so a revived drone keeps the effort it was started at; one started with none takes the current `HIVE_EFFORT` at revive. Any other value is refused at spawn. `hc-hive` reads it too |
 | `HIVE_ACCOUNT` | the default account | Claude Code account of new drones (`~/.claude-<name>`); `accounts.conf` picks one otherwise |
 | `HIVE_ENGINE` | `claude` | engine of new drones: `claude`, `opencode`, `codex` ([engines](engines.md)) |
 | `HIVE_DRONE_LAYOUT` | `tab` | `workspace` gives every drone a workspace of its own |
@@ -23,6 +24,7 @@ and `HIVE_DRONE` describe a process, not the machine, so the file cannot set the
 | `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit |
 | `HIVE_COORD_DIR` | `~/.herdr-hive/coord` | the coordinator's home |
 | `HIVE_COORD_MODEL` | `opus` | the coordinator's model |
+| `HIVE_COORD_EFFORT` | unset | the coordinator's reasoning effort, as `HIVE_EFFORT` (`hive coord-start` and `hc-hive coord-start`) |
 | `HIVE_COORD_GUARD_MSG` | built in | the context guard's text; `{k}` is the context in thousands. Name the place you keep coordinator state |
 | `HIVE_COORD_GUARD_NOTIFY` | on | `0` keeps the guard off the desktop |
 | `HIVE_WATCH_ALL` | off | `1` makes quiet letters loud again |

@@ -58,6 +58,8 @@ Each drone's temp files and scratchpad live on disk in `~/.herdr-hive/tmp/<name>
 Archives of removed drones: `~/.herdr-hive/archive/<label>-<date>.tar.gz` (unpack with
 `tar xzf <archive> -C ~/.herdr-hive` to get a drone and its mailbox back).
 Model: `opus` (overridable via `HIVE_MODEL`).
+Reasoning effort: Claude Code's own default, unless `HIVE_EFFORT` (`low`, `medium`, `high`, `xhigh`, `max`) names one:
+it goes to the drone as `--effort` and into `meta.json` as `effort`, so a revive keeps it. An unknown level is refused at spawn.
 
 ## Architecture
 
@@ -604,7 +606,8 @@ what replaced each:
 **`hive coord-start [--dry-run] [-- <claude args>]`** — run it in a plain shell pane of herdr. It
 registers that pane as the coordinator's (like `hive coord`), enters `$HIVE_COORD_DIR`
 (`~/.herdr-hive/coord`) and execs `claude --dangerously-skip-permissions --model opus --settings
-~/.claude/skills/hivemind/coord-settings.json` (`HIVE_COORD_MODEL` picks another model). In the new
+~/.claude/skills/hivemind/coord-settings.json` (`HIVE_COORD_MODEL` picks another model,
+`HIVE_COORD_EFFORT` adds `--effort <level>`). In the new
 session: read back your saved state, `hive status`, `hive inbox`.
 **Restarting the coordinator goes through `coord-start` too**: `hive coord-start -- --continue` (or
 `-- --resume <session id>`). A bare `claude --resume` in `~/.herdr-hive/coord` comes back without

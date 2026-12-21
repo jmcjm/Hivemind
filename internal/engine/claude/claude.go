@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
@@ -42,6 +43,18 @@ func (Engine) NewSessionID() (string, error) {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16]), nil
 }
 
+// Efforts are the levels Claude Code's --effort takes.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// CheckEffort refuses a reasoning effort Claude Code would not take; what names where v came from.
+// Empty is no effort at all: the flag is left out and Claude Code decides.
+func CheckEffort(what, v string) error {
+	if v == "" || slices.Contains(Efforts, v) {
+		return nil
+	}
+	return fmt.Errorf("%s='%s' is not a reasoning effort — %s (empty leaves it to Claude Code)", what, v, strings.Join(Efforts, ", "))
+}
+
 // ValidateMeta accepts a drone of this engine; Claude Code takes the session ids hive recorded.
 func (Engine) ValidateMeta(m *drone.Meta) error {
 	if e := m.Get("engine"); e != "" && e != "claude" {
@@ -67,8 +80,11 @@ func (Engine) Prepare(_ context.Context, s engine.LaunchSpec) error {
 // files go to its own directory on disk: CLAUDE_CODE_TMPDIR for Claude Code's own, TMPDIR for
 // every tool it runs (/tmp is tmpfs, and a swarm's builds once filled RAM).
 func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
-	argv := []string{"--dangerously-skip-permissions", "--model", s.Model,
-		"--settings", filepath.Join(s.SkillDir, "drone-settings.json")}
+	argv := []string{"--dangerously-skip-permissions", "--model", s.Model}
+	if s.Effort != "" {
+		argv = append(argv, "--effort", s.Effort)
+	}
+	argv = append(argv, "--settings", filepath.Join(s.SkillDir, "drone-settings.json"))
 	if len(s.DisallowedTools) > 0 {
 		argv = append(argv, "--disallowedTools", strings.Join(s.DisallowedTools, ","))
 	}
