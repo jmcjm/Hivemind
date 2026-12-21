@@ -106,7 +106,6 @@ func newRoot() *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
-	root.CompletionOptions.DisableDefaultCmd = true
 	root.PersistentFlags().StringVar(&front, "front", "", "the front to act on (default: HIVE_FRONT, else the default front)")
 
 	var co hive.LaunchOptions
@@ -287,6 +286,7 @@ func newRoot() *cobra.Command {
 	pluginCmd.AddCommand(pluginRun)
 
 	root.AddCommand(coordStart, task, send, inbox, gateCmd, hook, ver, state, pluginCmd)
+	completions(root)
 	return root
 }
 
@@ -294,7 +294,7 @@ func newRoot() *cobra.Command {
 // only when the first word is not a built-in command: a built-in one is never shadowed, and a
 // built-in command runs no plugin process. A plugin command runs with HIVE_FRONT set to the
 // front --front names, so its own hc-hive calls act on it; --front itself is taken out of the
-// arguments it gets, which are the args returned.
+// arguments it gets, which are the args returned. A Tab (cobra's __complete request) asks no plugin.
 func addPluginCommands(root *cobra.Command, args []string) []string {
 	w, fr, frSet, at := "", "", false, 0
 	for i := 0; i < len(args); i++ {
@@ -313,7 +313,7 @@ func addPluginCommands(root *cobra.Command, args []string) []string {
 		w, at = a, i
 		break
 	}
-	if w == "" || w == "help" {
+	if w == "" || w == "help" || w == cobra.ShellCompRequestCmd || w == cobra.ShellCompNoDescRequestCmd {
 		return args
 	}
 	for _, c := range root.Commands() {

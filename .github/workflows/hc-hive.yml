@@ -38,6 +38,7 @@ on:
       - "internal/tmpfile/**"
       - "internal/usage/**"
       - "tests/hc-hive/**"
+      - "tests/completion/tab.zsh"
       - ".github/workflows/hc-hive.yml"
       - "go.mod"
       - "go.sum"
@@ -70,6 +71,7 @@ on:
       - "internal/tmpfile/**"
       - "internal/usage/**"
       - "tests/hc-hive/**"
+      - "tests/completion/tab.zsh"
       - ".github/workflows/hc-hive.yml"
       - "go.mod"
       - "go.sum"
@@ -87,6 +89,8 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: zsh (the completion test presses a real Tab in it)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
       - name: unit tests
         run: go test -count=1 ./cmd/hc-hive ./internal/hc/...
       - name: static binary
