@@ -216,6 +216,38 @@ func (e *Env) taskLetterWaits(name string) bool {
 	return false
 }
 
+// readBrief reads task's brief argument: stdin for "-", else the file it names, else the argument
+// itself as the brief's text. Only an argument with whitespace is taken as text: a mistyped path
+// is one word, and must not become a brief (HIVE_NO_RULES=1 would even start a drone on it).
+func readBrief(src string, stdin io.Reader) ([]byte, error) {
+	if src == "-" {
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, Die("cannot read the brief from stdin: %v", err)
+		}
+		return b, nil
+	}
+	if fi, err := os.Stat(src); err == nil && fi.Mode().IsRegular() {
+		b, err := os.ReadFile(src)
+		if err != nil {
+			return nil, Die("cannot read the brief: %s: %v", src, err)
+		}
+		return b, nil
+	}
+	if strings.ContainsAny(src, " \t\n") {
+		return []byte(src), nil
+	}
+	return nil, Die("cannot read the brief: %s is not a file (a brief given as text is more than one word; '-' reads stdin)", src)
+}
+
+// droneRuns reports whether a live terminal of drone name runs on the core.
+func (e *Env) droneRuns(name string) bool {
+	ctx, cancel := e.ctx()
+	defer cancel()
+	t, err := e.Core.Get(ctx, name)
+	return err == nil && t.Live() && t.Labels[LabelDrone] == name
+}
+
 func mustRead(p string) []byte {
 	b, _ := os.ReadFile(p)
 	return b
@@ -227,8 +259,8 @@ func mustRead(p string) []byte {
 // way nothing is typed into a prompt. A brief without boundaries is refused as today's hive
 // refuses it, before anything changes.
 func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
-	if reservedName(name) {
-		return Die("task: invalid drone name %q", name)
+	if why := nameProblem(name); why != "" {
+		return Die("task: invalid drone name %q: %s — nothing changed", name, why)
 	}
 	if f, ok := e.droneFront(name); ok && f.Name != e.Front.Name {
 		return Die("task: drone %s belongs to front %s — drone names are unique across fronts (hc-hive --front %s task …)", name, f.Label(), f.Label())
@@ -236,15 +268,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	if dir, ok := e.tuiDrone(name); ok {
 		return Die("task: drone name %s is taken by today's hive (%s) — the shared gate tells drones apart by name; pick another", name, dir)
 	}
-	var text []byte
-	var err error
-	if src == "-" {
-		text, err = io.ReadAll(stdin)
-	} else {
-		text, err = os.ReadFile(src)
-	}
+	text, err := readBrief(src, stdin)
 	if err != nil {
-		return Die("cannot read the brief: %s", src)
+		return err
 	}
 	v := brief.VocabularyFrom(e.Cfg)
 	// The plugins' brief gates see the brief as written, its boundary blocks named, not expanded.
@@ -296,6 +322,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	if err != nil {
 		return err
 	}
+	fresh := !isDir(dir)
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return Die("task: cannot create %s: %v", dir, err)
 	}
@@ -309,6 +336,16 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		return Die("another task for drone %s is being given right now. Wait for its report and retry", name)
 	}
 	defer unlock()
+	// A drone this call failed to start leaves nothing behind, unless its terminal came up anyway
+	// (it reads brief.md from here). Runs before unlock, so no other task sees the directory go.
+	started := false
+	if fresh {
+		defer func() {
+			if !started && !e.droneRuns(name) {
+				os.RemoveAll(dir)
+			}
+		}()
+	}
 	d, err := e.drone(name)
 	if err != nil {
 		return Die("task: cannot read the meta of %s: %v", name, err)
@@ -383,6 +420,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if err := e.start(name, coord, o, account, accDir, taskPrompt(dir)); err != nil {
 			return err
 		}
+		started = true
 		assigned()
 		return nil
 	}

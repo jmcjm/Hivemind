@@ -26,7 +26,8 @@
 #      accounts.conf, or on the one --account names; only a named account puts CLAUDE_CONFIG_DIR
 #      into its environment; a full account is refused. A gate window held by a drone of today's
 #      hive blocks an hc-hive drone and the reverse; a drone name today's hive uses is refused; a
-#      caller's or a core's CLAUDE_CONFIG_DIR never reaches a default-account drone.
+#      start the core refuses leaves no drone directory; a caller's or a core's CLAUDE_CONFIG_DIR
+#      never reaches a default-account drone.
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -422,6 +423,13 @@ brief tuidrone "never" "$SB/work/tuidrone.md"
 name_refused() { ! sb hc-hive task tuidrone "$SB/work/tuidrone.md" 2>"$SB/refusal.txt" && grep -q "taken by today's hive" "$SB/refusal.txt"; }
 check "a drone name today's hive uses is refused" name_refused
 check "nothing was started for it" test ! -e "$H/drones/tuidrone/meta.json"
+
+# A start the core refuses leaves no drone behind: a terminal that is no drone holds the name.
+check "a terminal that is no drone takes the name squat" sb hc run --bg --no-notify --name squat sleep 600
+brief squat "never" "$SB/work/squat.md"
+check "task squat fails on the core" test "$(sb hc-hive task squat "$SB/work/squat.md" >/dev/null 2>&1; echo $?)" != 0
+check "the failed start left no drone directory" test ! -e "$H/drones/squat"
+sb hc kill squat >/dev/null 2>&1
 
 # The core gives every terminal its environment under the terminal's own: a caller's account must
 # not reach it, and a default-account drone must not take one a core carries anyway.

@@ -129,9 +129,13 @@ func newRoot() *cobra.Command {
 
 	var to hive.TaskOptions
 	task := &cobra.Command{
-		Use:   "task <drone> <brief|-> [--cwd DIR] [--account NAME [--force]] [--model M] [--remote-control[=name]] [-- <claude args>...]",
+		Use:   "task <drone> <brief file|-|brief text> [--cwd DIR] [--account NAME [--force]] [--model M] [--remote-control[=name]] [-- <claude args>...]",
 		Short: "give a drone its brief: starts it under the coordinator, or wakes the running one with a letter",
-		Args:  cobra.MinimumNArgs(2),
+		Long: "Give a drone its brief: starts it under the coordinator, or wakes the running one with a letter.\n\n" +
+			"The brief is a file path, '-' for stdin, or the brief's own text (an argument with whitespace that\n" +
+			"is not a file). A drone name is also its hc terminal name: 1-32 of a-z 0-9 - _ starting with a\n" +
+			"letter, not coord/all/lock, and not shaped like an hc terminal id (t1, t2b).",
+		Args: cobra.MinimumNArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			var err error
 			if to.Extra, err = positional(c, args, 2, &to.LaunchOptions, args[0]); err != nil {
