@@ -1,6 +1,8 @@
 package hive
 
 import (
+	"bytes"
+	"context"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -9,10 +11,12 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/hooks"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
@@ -28,9 +32,8 @@ type payload struct {
 	TranscriptPath string `json:"transcript_path"`
 }
 
-func readPayload(r io.Reader) payload {
+func readPayload(b []byte) payload {
 	var p payload
-	b, _ := io.ReadAll(io.LimitReader(r, 1<<20))
 	json.Unmarshal(b, &p, json.RejectUnknownMembers(false))
 	return p
 }
@@ -45,7 +48,8 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 		}
 		return 0
 	}
-	p := readPayload(stdin)
+	raw, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
+	p := readPayload(raw)
 	if p.AgentID != "" {
 		return 0
 	}
@@ -55,7 +59,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	forget := p.Event == "SessionStart" && (p.Source == "startup" || p.Source == "resume")
 	switch {
 	case name == "coord-ear" && role == RoleCoord && drone == "":
-		return e.ear(e.Front.Mailbox("coord"), forget, stderr)
+		return e.ear(e.Front.Mailbox("coord"), forget, true, stderr)
 	case name == "coord-prompt" && coord:
 		e.promptReminder(stdout)
 	case name == "coord-compact" && coord:
@@ -63,11 +67,11 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	case name == "coord-creed" && coord:
 		e.creedInject(p.Source, stdout)
 	case name == "drone-ear" && role == RoleDrone && drone != "":
-		return e.ear(e.Front.Mailbox(drone), forget, stderr)
+		return e.ear(e.Front.Mailbox(drone), forget, false, stderr)
 	case name == "resume" && (role == RoleCoord && drone == "" || role == RoleDrone && drone != ""):
 		e.resumeReport(p)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
-		e.droneStop(drone, p.Event == "StopFailure")
+		e.droneStop(drone, p.Event == "StopFailure", raw, stdout)
 	case name == "drone-turn" && role == RoleDrone && drone != "":
 		e.droneTurn(drone, args)
 	}
@@ -79,8 +83,9 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 // Code wakes the session with that line, idle or mid-turn, and the prompt is never touched. One
 // ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
 // the Claude Code it listens for. forget (a new or resumed process) drops the list of letters
-// already told.
-func (e *Env) ear(box string, forget bool, stderr io.Writer) int {
+// already told. The coordinator's ear also watches the front's drones (watchDrones) and their
+// unread mail (strandedMail) while it listens.
+func (e *Env) ear(box string, forget, coord bool, stderr io.Writer) int {
 	owner := hookOwner()
 	if owner <= 1 {
 		return 0
@@ -104,7 +109,19 @@ func (e *Env) ear(box string, forget bool, stderr io.Writer) int {
 			told[l] = true
 		}
 	}
+	var lastStranded time.Time
+	// Held while the watch acts on a drone: the ear does not leave halfway through a revive.
+	var busy sync.Mutex
+	if coord {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		go e.watchDrones(ctx, &busy)
+	}
 	for {
+		if coord && time.Since(lastStranded) >= 5*time.Second {
+			lastStranded = time.Now()
+			e.strandedMail()
+		}
 		var fresh []mail.Entry
 		for _, en := range mail.Classify(mail.List(box), false) {
 			if en.Loud && !told[filepath.Base(en.Path)] {
@@ -124,12 +141,16 @@ func (e *Env) ear(box string, forget bool, stderr io.Writer) int {
 				}
 			}
 			tmpfile.Write(toldPath, ".ear.told.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
+			if len(fresh) == 0 { // read meanwhile: nothing to tell
+				continue
+			}
 			line := earLine(fresh)
-			if box == e.Front.Mailbox("coord") {
+			if coord {
 				if r := e.siteLine("mail-reminder.txt"); r != "" {
 					line += " — " + r
 				}
 			}
+			busy.Lock()
 			fmt.Fprintln(stderr, line)
 			return 2
 		}
@@ -218,8 +239,20 @@ func procStat(pid int) (comm string, ppid int) {
 // droneStop is the drone's Stop and StopFailure hook: one letter to the coordinator per turn end.
 // A new or changed report makes it loud ("turn ended (report: DONE)"); a turn without one is quiet,
 // so the coordinator is woken by results, not by every turn. A failed turn is always loud.
-func (e *Env) droneStop(name string, failed bool) {
+// Over its soft context limit for the first time (today's hive's guard, unchanged), the turn end
+// is held instead, so the drone writes a handoff: no letter for that stop, the turn goes on.
+func (e *Env) droneStop(name string, failed bool, raw []byte, stdout io.Writer) {
 	dir := e.Front.DroneDir(name)
+	if !failed {
+		var held strings.Builder
+		ctx, cancel := e.ctx()
+		hooks.Run(ctx, &hooks.Env{Cfg: e.Cfg, Stdin: bytes.NewReader(raw), Stdout: &held, Stderr: io.Discard}, "drone-context-guard", []string{dir})
+		cancel()
+		if held.Len() > 0 {
+			io.WriteString(stdout, held.String())
+			return
+		}
+	}
 	report := filepath.Join(dir, "report.md")
 	mark := filepath.Join(dir, ".reported")
 	subject, body := "turn ended (report: no report)", ""
@@ -236,6 +269,7 @@ func (e *Env) droneStop(name string, failed bool) {
 			tmpfile.Write(mark, ".reported.", []byte(stamp+"\n"), 0o644)
 		}
 	}
+	subject = withContextNote(dir, subject)
 	if failed {
 		// "(report: no report" would make the letter quiet: a failed turn must wake the coordinator.
 		subject = strings.Replace(strings.Replace(subject, "(report: no report", "(no report", 1), "turn ended", "turn failed", 1)
@@ -246,8 +280,12 @@ func (e *Env) droneStop(name string, failed bool) {
 	if e.Plugins().Subscribed(hiveplugin.EventTurnEnded) && e.followUp("drone-turn", subject, body) {
 		return
 	}
-	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body})
+	if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body}); err == nil && !quietTurn(subject) {
+		e.unheard(name, subject)
+	}
 }
+
+func quietTurn(subject string) bool { return strings.Contains(subject, "(report: no report") }
 
 // followUp starts `hc-hive hook <name> args…` in a session of its own, with the hook's
 // environment, and reports whether it started.
@@ -283,5 +321,47 @@ func (e *Env) droneTurn(name string, args []string) {
 			subject += " (" + n + ")"
 		}
 	}
-	mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body})
+	if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body}); err == nil && !quietTurn(subject) {
+		e.unheard(name, subject)
+	}
+}
+
+// withContextNote names the context limit in a turn letter once the guard has warned: the held
+// turn's handoff ("context limit 600k (context ~612k): handoff (report: BLOCKED)"), or beside the
+// report of a drone that had reported before the limit. As today's hive's drone letters say it.
+func withContextNote(dir, subject string) string {
+	var st struct {
+		Tokens   int64 `json:"tokens"`
+		WarnedAt *any  `json:"warned_at"`
+		Pending  bool  `json:"pending"`
+		Held     *bool `json:"held"`
+	}
+	path := filepath.Join(dir, ".ctx-guard")
+	if json.Unmarshal(mustRead(path), &st, json.RejectUnknownMembers(false)) != nil || !st.Pending || st.WarnedAt == nil {
+		return subject
+	}
+	limit, ok := (*st.WarnedAt).(float64)
+	if !ok {
+		return subject
+	}
+	what := fmt.Sprintf("context limit %dk (context ~%dk)", int64(limit)/1000, st.Tokens/1000)
+	has := !strings.Contains(subject, "(report: no report")
+	if has {
+		// Told once: the next letter is the plain one.
+		var m map[string]any
+		if json.Unmarshal(mustRead(path), &m) == nil {
+			m["pending"] = false
+			if b, err := json.Marshal(m); err == nil {
+				tmpfile.Write(path, ".ctx-guard.", b, 0o644)
+			}
+		}
+	}
+	rest, _ := strings.CutPrefix(subject, "turn ended ")
+	switch {
+	case st.Held != nil && !*st.Held:
+		return subject + ", " + what
+	case has:
+		return what + ": handoff " + rest
+	}
+	return what + ": no handoff report yet"
 }

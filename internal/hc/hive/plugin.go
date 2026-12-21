@@ -119,24 +119,29 @@ func (h *host) Config(section string) (map[string]string, error) {
 // did not, every drone reads as dead and a plugin must not act on that.
 func (e *Env) State(ctx context.Context) hiveplugin.Swarm {
 	s := hiveplugin.Swarm{Protocol: hiveplugin.Protocol, Dir: e.Machine.Dir, Fronts: []hiveplugin.FrontState{}}
-	byAddr := map[string]string{}
+	byAddr := map[string]core.Terminal{}
 	coreID := ""
 	if st, err := e.Core.Status(ctx); err == nil {
 		coreID = st.Core.ID
-		if ts, err := e.Core.List(ctx, nil, false); err == nil {
+		// Finished terminals too: how a drone's ended tells a kill from a crash.
+		if ts, err := e.Core.List(ctx, nil, true); err == nil {
 			s.HerdrReachable = true
 			for _, t := range ts {
-				byAddr[t.Address] = state(t)
+				byAddr[t.Address] = t
 			}
 		}
 	}
 	// A terminal address names a terminal only on the core that gave it.
-	status := func(sess *Session) string {
+	term := func(sess *Session) (core.Terminal, bool) {
 		if sess == nil || sess.CoreID != coreID {
-			return "dead"
+			return core.Terminal{}, false
 		}
-		if st, ok := byAddr[sess.Terminal]; ok {
-			return st
+		t, ok := byAddr[sess.Terminal]
+		return t, ok
+	}
+	status := func(sess *Session) string {
+		if t, ok := term(sess); ok {
+			return state(t)
 		}
 		return "dead"
 	}
@@ -152,6 +157,9 @@ func (e *Env) State(ctx context.Context) hiveplugin.Swarm {
 				continue
 			}
 			ds := hiveplugin.DroneState{Drone: plugin.DroneOf(f, n), Status: status(sess), Report: plugin.ReportOf(f, n)}
+			if t, ok := term(sess); ok && !t.Live() && t.Reason == "killed" {
+				ds.Killed = true
+			}
 			bp := filepath.Join(f.DroneDir(n), "brief.md")
 			if fi, err := os.Stat(bp); err == nil {
 				ds.Brief = &hiveplugin.File{Path: bp, Mtime: fi.ModTime().Unix(), Title: brief.Title(mustRead(bp))}

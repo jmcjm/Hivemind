@@ -4,7 +4,7 @@
 It plays the model just enough for a real Claude Code to run a swarm offline:
   - a prompt "Read <dir>/brief.md and carry out ..." gets one Bash call running the brief's
     `FAKE-RUN: <command>` lines;
-  - a prompt holding "HIVE-MAIL" gets one Bash call `hc-hive inbox`; a coordinator (its system
+  - a prompt or a mid-turn wake-up holding "HIVE-MAIL" gets one Bash call `hc-hive inbox`; a coordinator (its system
     prompt names the hc-hive coordinator) then answers every drone whose report letter it read
     with `hc-hive send <drone> ack`, and a drone runs the brief a task letter points it at;
   - anything else, and every turn after its tool calls, ends with a short text.
@@ -27,6 +27,7 @@ BRIEF = re.compile(r"Read (\S+/brief\.md) and carry out the task it describes")
 # A drone's report letter as hc-hive inbox lists it:
 #   ── <ts>  from: <drone>  [finished]
 #      turn ended (report: DONE)
+WAKE = re.compile(r"HIVE-MAIL[^\n]*")
 REPORTED = re.compile(r"from: ([a-z0-9][a-z0-9_-]*)  \[finished\]\n\s+turn ended \(report: (DONE|BLOCKED|FAILED)")
 
 
@@ -53,14 +54,21 @@ def system_text(req):
 def openers(messages):
     """Every prompt and hook wake-up of the conversation, in order. Claude Code merges user
     content and puts tool results before text, so where a wake-up sits says nothing about when it
-    came: the server remembers how many it has acted on instead."""
+    came: the server remembers how many it has acted on instead. A wake-up that lands mid-turn
+    comes after the next tool result as a message of role system, which grows with each further
+    wake-up of that turn: each of its HIVE-MAIL lines is one."""
     out = []
     for m in messages:
-        if m.get("role") != "user":
+        role = m.get("role")
+        if role not in ("user", "system"):
             continue
         c = m.get("content")
         for b in [{"type": "text", "text": c}] if isinstance(c, str) else c or []:
             t = b.get("text", "") if b.get("type") == "text" else ""
+            if role == "system":
+                # One trailing message carries every wake-up of the turn so far.
+                out.extend(WAKE.findall(t))
+                continue
             if t and (not t.startswith("<system-reminder>") or "HIVE-MAIL" in t):
                 out.append(t)
     return out
@@ -75,8 +83,8 @@ def tool_result(messages, tool_id):
     return None
 
 
-# Per conversation (keyed by its system prompt, one session each in a test): how many openers were
-# acted on, and the tool call whose result is awaited.
+# Per conversation (keyed by its system prompt and session id): how many openers were acted on, and
+# the tool call whose result is awaited.
 STATE = {}
 LOCK = threading.Lock()
 
@@ -89,7 +97,13 @@ def brief_commands(path):
         return []
 
 
-def decide(req):
+def conversation(req, session):
+    """A conversation's key: its system prompt and Claude Code's session id (kept by a resume), so
+    a second coordinator of the same front does not inherit the first one's state."""
+    return hashlib.sha256((system_text(req) + "\0" + (session or "")).encode()).hexdigest()
+
+
+def decide(req, session=""):
     """The next action: ("bash", command, kind) or ("text", reply, None)."""
     messages = req.get("messages", [])
     tools = {t.get("name") for t in req.get("tools") or []}
@@ -97,7 +111,7 @@ def decide(req):
         return ("text", "FAKE-REPLY", None)
     system = system_text(req)
     coordinator = "hc-hive coordinator" in system
-    key = hashlib.sha256(system.encode()).hexdigest()
+    key = conversation(req, session)
     with LOCK:
         st = STATE.setdefault(key, {"handled": 0, "pending": None})
         ops = openers(messages)
@@ -161,18 +175,22 @@ class Handler(BaseHTTPRequestHandler):
             self.record({"method": "POST"})
             return self.reply(404, b'{"type":"error","error":{"type":"not_found_error","message":"fake"}}')
         messages = req.get("messages", [])
-        user_texts = []
+        user_texts, system_texts = [], []
         for m in messages:
             if m.get("role") == "user":
                 user_texts.extend(t for t in texts_of(m.get("content")) if t)
-        action, arg, kind = decide(req)
+            elif m.get("role") == "system":
+                system_texts.extend(t for t in texts_of(m.get("content")) if t)
+        session = self.headers.get("X-Claude-Code-Session-Id", "")
+        action, arg, kind = decide(req, session)
         tool_id = "toolu_fake%d" % int(time.time() * 1e6)
         if action == "bash":
             with LOCK:
-                STATE[hashlib.sha256(system_text(req).encode()).hexdigest()]["pending"] = {"id": tool_id, "kind": kind}
+                STATE[conversation(req, session)]["pending"] = {"id": tool_id, "kind": kind}
         self.record({"method": "POST", "model": req.get("model"), "tools": bool(req.get("tools")),
                      "system_has_coordinator": "hc-hive coordinator" in system_text(req),
-                     "user_texts": [t[:400] for t in user_texts], "action": action, "arg": arg[:400],
+                     "user_texts": [t[:400] for t in user_texts], "system_texts": [t[:400] for t in system_texts], "wakes": [w for t in system_texts for w in WAKE.findall(t)],
+                     "action": action, "arg": arg[:400],
                      "shape": [[m.get("role"), [b.get("type") for b in m.get("content")] if isinstance(m.get("content"), list) else "str"] for m in messages]})
         model = req.get("model", "fake")
         usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
