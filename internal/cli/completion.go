@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"os"
 	"path/filepath"
 	"sort"
@@ -9,6 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/paths"
 )
 
@@ -49,34 +49,6 @@ func DroneNames(f paths.Front) []string {
 	return names
 }
 
-// AccountNames lists the accounts a spawn may take: "default", every `account <name>` line of
-// accounts.conf, and every ~/.claude-<name>/ holding a .credentials.json; sorted, unique.
-func AccountNames(m paths.Machine) []string {
-	seen := map[string]bool{"default": true}
-	if f, err := os.Open(m.AccountsConf); err == nil {
-		sc := bufio.NewScanner(f)
-		for sc.Scan() {
-			if w := strings.Fields(sc.Text()); len(w) >= 2 && w[0] == "account" {
-				seen[w[1]] = true
-			}
-		}
-		f.Close()
-	}
-	if dirs, err := filepath.Glob(filepath.Join(m.Home, ".claude-*")); err == nil {
-		for _, d := range dirs {
-			if fi, err := os.Stat(filepath.Join(d, ".credentials.json")); err == nil && !fi.IsDir() {
-				seen[strings.TrimPrefix(filepath.Base(d), ".claude-")] = true
-			}
-		}
-	}
-	out := make([]string, 0, len(seen))
-	for n := range seen {
-		out = append(out, n)
-	}
-	sort.Strings(out)
-	return out
-}
-
 func words(ws ...string) []cobra.Completion {
 	out := make([]cobra.Completion, len(ws))
 	for i, w := range ws {
@@ -100,7 +72,7 @@ func namedFronts(app *App, cmd *cobra.Command) ([]cobra.Completion, cobra.ShellC
 }
 
 func accountCandidates(app *App, cmd *cobra.Command) ([]cobra.Completion, cobra.ShellCompDirective) {
-	return words(AccountNames(app.completionFront(cmd).Machine)...), noFiles
+	return words(accounts.Names(app.completionFront(cmd).Machine)...), noFiles
 }
 
 // boxes: the mailboxes of the front, coord first.

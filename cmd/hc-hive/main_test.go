@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -100,4 +101,134 @@ func TestRemoteControlNameNeedsEquals(t *testing.T) {
 			t.Fatalf("%v: %v, stderr %q; want exit 2 naming --remote-control=NAME", args, err, stderr.String())
 		}
 	}
+}
+
+// Tab completion, asked the way the generated scripts ask it ('hc-hive __complete <words>'), and
+// once through a real Tab in a zsh that loaded the script of 'hc-hive completion zsh'. Drones,
+// fronts and accounts come from the files; there is no core, and a Tab creates nothing.
+func TestCompletion(t *testing.T) {
+	home := t.TempDir()
+	for _, f := range []string{
+		".hc-hive/drones/kafka/meta.json",
+		".hc-hive/drones/kestrel/meta.json",
+		".hc-hive/drones/unborn/brief.md", // no meta.json: not a drone
+		".hc-hive/fronts/ops/drones/owl/meta.json",
+		".claude-alt/.credentials.json",
+		"work/brief-one.md",
+	} {
+		os.MkdirAll(filepath.Join(home, filepath.Dir(f)), 0o777)
+		os.WriteFile(filepath.Join(home, f), []byte("{}\n"), 0o666)
+	}
+	os.MkdirAll(filepath.Join(home, ".herdr-hive"), 0o777)
+	os.WriteFile(filepath.Join(home, ".herdr-hive", "accounts.conf"), []byte("account work max20\n"), 0o666)
+	env := []string{"HC_HIVE_TEST_MAIN=1", "HOME=" + home, "PATH=/usr/bin:/bin",
+		"HC_SOCKET=" + filepath.Join(home, "no-core.sock")}
+
+	// tree is every path under HIVE_DIR with its mode, size and modification time.
+	tree := func() string {
+		var b strings.Builder
+		filepath.Walk(filepath.Join(home, ".hc-hive"), func(p string, fi os.FileInfo, err error) error {
+			if err == nil {
+				fmt.Fprintf(&b, "%s %v %d %d\n", p, fi.Mode(), fi.Size(), fi.ModTime().UnixNano())
+			}
+			return nil
+		})
+		return b.String()
+	}
+	before := tree()
+
+	// tab returns the candidates and cobra's directive (0 completes file names, 4 does not).
+	tab := func(t *testing.T, extra string, line ...string) (string, string) {
+		cmd := exec.Command(os.Args[0], append([]string{"__complete"}, line...)...)
+		cmd.Env = env
+		if extra != "" {
+			cmd.Env = append(cmd.Env, extra)
+		}
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatalf("__complete %q: %v", line, err)
+		}
+		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+		var ws []string
+		for _, l := range lines[:len(lines)-1] {
+			w, _, _ := strings.Cut(l, "\t")
+			ws = append(ws, w)
+		}
+		return strings.Join(ws, " "), lines[len(lines)-1]
+	}
+	cases := []struct {
+		name, env string
+		line      []string
+		want      string
+		directive string // default ":4"
+	}{
+		{name: "commands", line: []string{"c"}, want: "completion coord-start"},
+		{name: "task: a drone of the default front", line: []string{"task", ""}, want: "kafka kestrel"},
+		{name: "task: then the brief file", line: []string{"task", "kafka", ""}, want: "", directive: ":0"},
+		{name: "--front before the command", line: []string{"--front", "ops", "task", ""}, want: "owl"},
+		{name: "--front after the command", line: []string{"task", "--front", "ops", ""}, want: "owl"},
+		{name: "HIVE_FRONT", env: "HIVE_FRONT=ops", line: []string{"task", ""}, want: "owl"},
+		{name: "a missing front has no drones", line: []string{"--front", "gone", "task", ""}, want: ""},
+		{name: "fronts for --front", line: []string{"--front", ""}, want: "default ops"},
+		{name: "send targets", line: []string{"send", ""}, want: "coord all kafka kestrel ops:coord"},
+		{name: "send targets in a front", line: []string{"--front", "ops", "send", ""}, want: "coord all owl default:coord"},
+		{name: "send: the subject is free text", line: []string{"send", "coord", ""}, want: ""},
+		{name: "accounts", line: []string{"task", "kafka", "b.md", "--account", ""}, want: "alt default work"},
+		{name: "--cwd is a directory", line: []string{"task", "--cwd", ""}, want: "", directive: ":16"},
+		{name: "flags", line: []string{"task", "--"}, want: "--front --account --cwd --force --help --model --remote-control"},
+		{name: "gate", line: []string{"gate", ""}, want: "enter release status queue force-release"},
+		{name: "gate queue", line: []string{"gate", "queue", ""}, want: "list set pop clear"},
+		{name: "gate queue set", line: []string{"gate", "queue", "set", "kafka", ""}, want: "kafka kestrel"},
+		{name: "gate force-release", line: []string{"gate", "force-release", ""}, want: "kafka kestrel"},
+		{name: "plugin", line: []string{"plugin", ""}, want: "run"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if c.directive == "" {
+				c.directive = ":4"
+			}
+			if got, dir := tab(t, c.env, c.line...); got != c.want || dir != c.directive {
+				t.Errorf("Tab after %q: %q %s, want %q %s", c.line, got, dir, c.want, c.directive)
+			}
+		})
+	}
+	if after := tree(); after != before {
+		t.Errorf("completion changed HIVE_DIR:\nbefore:\n%safter:\n%s", before, after)
+	}
+
+	t.Run("a real Tab in zsh", func(t *testing.T) {
+		zsh, err := exec.LookPath("zsh")
+		if err != nil {
+			t.Skip("zsh is not installed")
+		}
+		self, _ := filepath.Abs(os.Args[0])
+		bin, fpath := filepath.Join(home, "bin"), filepath.Join(home, "fpath")
+		os.MkdirAll(bin, 0o777)
+		os.MkdirAll(fpath, 0o777)
+		os.WriteFile(filepath.Join(bin, "hc-hive"), []byte("#!/bin/sh\nHC_HIVE_TEST_MAIN=1 exec '"+self+"' \"$@\"\n"), 0o777)
+		zenv := append(os.Environ(), "HOME="+home, "PATH="+bin+":"+os.Getenv("PATH"), "HIVE_DIR=", "HIVE_FRONT=", "HIVE_SHARED_DIR=")
+		gen := exec.Command(filepath.Join(bin, "hc-hive"), "completion", "zsh")
+		gen.Env = zenv
+		script, err := gen.Output()
+		if err != nil {
+			t.Fatalf("hc-hive completion zsh: %v", err)
+		}
+		os.WriteFile(filepath.Join(fpath, "_hc-hive"), script, 0o666)
+		tabZsh, _ := filepath.Abs("../../tests/completion/tab.zsh")
+		for line, want := range map[string]string{
+			"hc-hive ta":                 "hc-hive task",
+			"hc-hive task kaf":           "hc-hive task kafka",
+			"hc-hive --front ops task ":  "hc-hive --front ops task owl",
+			"hc-hive task kafka bri":     "hc-hive task kafka brief-one.md",
+			"hc-hive task kafka b --acc": "hc-hive task kafka b --account",
+		} {
+			cmd := exec.Command("timeout", "20", zsh, "-f", tabZsh, fpath, line)
+			cmd.Env = zenv
+			cmd.Dir = filepath.Join(home, "work")
+			out, _ := cmd.CombinedOutput()
+			if !strings.Contains(string(out), "BUF:"+want+":END") {
+				t.Errorf("%q + Tab: want %q, the terminal showed:\n%s", line, want, out)
+			}
+		}
+	})
 }

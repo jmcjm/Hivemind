@@ -69,6 +69,16 @@ type Env struct {
 // Load builds the environment from the process: HIVE_DIR defaults to ~/.hc-hive, not to today's
 // ~/.herdr-hive, and the boundary blocks come from the shared directory.
 func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
+	e, err := LoadReadOnly(getenv, out, errw)
+	if err != nil {
+		return nil, err
+	}
+	e.markDir()
+	return e, nil
+}
+
+// LoadReadOnly is Load that writes nothing, not even the marker in HIVE_DIR: what a Tab runs with.
+func LoadReadOnly(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 	lookup := func(k string) (string, bool) {
 		v := getenv(k)
 		if k == "HIVE_DIR" && v == "" {
@@ -103,7 +113,7 @@ func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 			exe = real
 		}
 	}
-	e := &Env{
+	return &Env{
 		Cfg:       cfg,
 		Machine:   m,
 		Shared:    paths.NewMachine(sharedCfg),
@@ -115,9 +125,7 @@ func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 		Out:       out,
 		Err:       errw,
 		Now:       time.Now,
-	}
-	e.markDir()
-	return e, nil
+	}, nil
 }
 
 // ExitError ends a command with a message and an exit code.
