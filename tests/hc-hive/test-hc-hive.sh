@@ -30,6 +30,8 @@
 #      letter told to a process that died before reading it is read once after the restart.
 #   7. control: a prompt typed with hc send is caught by the check that found none above.
 #   8. hc kill of the coordinator leaves its drones (outlive_parent) running.
+#      A coordinator's kept terminal that fell back to a bare shell, labels and all, is no
+#      coordinator: coord-start typed into that very shell starts a fresh one beside it.
 #   9. accounts and gate, shared with today's hive: a new drone lands on the account with room in
 #      accounts.conf, or on the one --account names; only a named account puts CLAUDE_CONFIG_DIR
 #      into its environment; a full account is refused. A gate window held by a drone of today's
@@ -520,8 +522,45 @@ check "the coordinator is finished, not resumed" wait_for 15 finished "$COORD"
 sleep 3
 check "its drones (outlive_parent) run on in the same processes" test "$(SESSIONS="d1 d2" pids)" = "$before"
 
-echo "=== 9. accounts and gate, shared with today's hive"
+echo "=== 8b. coord-start typed into the shell a lost coordinator's terminal fell back to"
+# A kept terminal whose Claude Code is lost with no session to resume comes back as a bare shell
+# that still carries the coordinator's labels (a reboot leaves it so too). It is no coordinator:
+# coord-start starts a fresh one, and must not end the shell it was typed into.
 check "a new coordinator after the kill" sb hc-hive coord-start
+STALE=$(json "$H/coord.json" 'd["terminal"]')
+sid_stale=$(json "$H/coord.json" 'd["session_id"]')
+fg_name() { term "$1" '(d.get("foreground") or {}).get("name") or ""'; }
+role() { term "$1" 'd["labels"].get("hive.role", "")'; }
+check "it settles" wait_for 60 idle "$STALE"
+check "kill -9 its Claude Code alone" kill -9 "$(term "$STALE" 'd["pid"]')"
+bare_shell() { [ "$(fg_name "$1")" = bash ]; }
+check "its terminal falls back to a shell, still labelled coordinator" wait_for 30 bare_shell "$STALE"
+check "the label is still there" same "$(role "$STALE")" coordinator
+sb hc send "$STALE" 'hc-hive coord-start' >/dev/null
+fresh() { local t; t=$(json "$H/coord.json" 'd["terminal"]') && [ "$t" != "$STALE" ] && [ "$(fg_name "$t")" = claude ] && idle "$t"; }
+check "coord-start typed into that shell starts a coordinator in a terminal of its own" wait_for 60 fresh
+check "in a new conversation, not the lost one" test "$(json "$H/coord.json" '(d["session_id"] != sys.argv[3], "--resume" in d["argv"])' "$sid_stale")" = "(True, False)"
+check "the shell it was typed into lives on, a coordinator no more" same "$(term "$STALE" 'd["state"]'):$(fg_name "$STALE"):$(role "$STALE")" "live:bash:"
+# A coordinator on its way back after a core start is no fallback shell: for as long as the
+# shell's rc files take, its terminal's foreground is not Claude Code yet. Under bash it is the
+# core's resume step, under zsh whatever command the rc runs.
+FRESH=$(json "$H/coord.json" 'd["terminal"]')
+resuming() { local n; n=$(fg_name "$FRESH") && [ -n "$n" ] && [ "$n" != claude ]; }
+resumed() { same "$(json "$H/coord.json" 'd["terminal"]')" "$FRESH" && [ "$(fg_name "$FRESH")" = claude ] && idle "$FRESH"; }
+for sh in bash zsh; do
+  sleep 10 # the core's rapid-loss guard: a program resumed less than 10 s ago is not resumed again
+  printf 'shell = ["%s"]\n' "$(command -v "$sh")" >"$SB/home/.config/herdr-core/config.toml"
+  echo 'sleep 6' >"$SB/home/.${sh}rc"
+  sb hc server stop >/dev/null
+  check "$sh: the core starts, with a slow shell rc" sb hc server start
+  check "$sh: the coordinator's terminal is on its way back, Claude Code not there yet" wait_for 15 resuming
+  check "$sh: coord-start from elsewhere leaves a coordinator that is being resumed alone" grep -q 'runs already' <<<"$(sb hc-hive coord-start 2>&1)"
+  rm -f "$SB/home/.${sh}rc"
+  check "$sh: it comes back in its own terminal" wait_for 60 resumed
+done
+printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
+
+echo "=== 9. accounts and gate, shared with today's hive"
 S=$SB/herdr-hive
 sb_account alt
 sb_account spare

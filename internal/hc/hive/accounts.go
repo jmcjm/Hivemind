@@ -3,8 +3,10 @@ package hive
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/hc/core"
 )
 
 // accountsEngine is today's hive's accounts machinery on the shared files: accounts.conf, the
@@ -66,6 +68,38 @@ func onAccount(argv []string, configDir string) []string {
 		return argv
 	}
 	return append([]string{"env", "-u", "CLAUDE_CONFIG_DIR"}, argv...)
+}
+
+// offAccount is argv without the env -u CLAUDE_CONFIG_DIR that onAccount puts before the default
+// account's claude.
+func offAccount(argv []string) []string {
+	if len(argv) > 3 && slices.Equal(argv[:3], []string{"env", "-u", "CLAUDE_CONFIG_DIR"}) {
+		return argv[3:]
+	}
+	return argv
+}
+
+// runsClaude reports whether a command line is a Claude Code.
+func runsClaude(argv []string) bool {
+	argv = offAccount(argv)
+	return len(argv) > 0 && filepath.Base(argv[0]) == "claude"
+}
+
+// claudeIn reports whether a Claude Code is t's program or its foreground. A resumed Claude Code
+// is the foreground of the shell a kept terminal came back as, so the terminal's own argv does
+// not tell.
+func claudeIn(t core.Terminal) bool {
+	return runsClaude(t.Argv) || t.Foreground != nil && runsClaude(t.Foreground.Argv)
+}
+
+// bareShell reports whether t is the bare shell a kept terminal falls back to when its program
+// died alone or could not be resumed: the terminal's own process sits at the front, under the
+// terminal's own command line. A terminal on its way back after a core start is none: it shows no
+// foreground at first, and then, for as long as the shell's rc files take, the core's resume step
+// (the shell under another command line) or whatever command the rc runs (another process).
+func bareShell(t core.Terminal) bool {
+	fg := t.Foreground
+	return !claudeIn(t) && fg != nil && t.PID != nil && fg.PID == *t.PID && slices.Equal(fg.Argv, t.Argv)
 }
 
 func normalAccount(a string) string {

@@ -185,8 +185,20 @@ type Terminal struct {
 	State      string            `json:"state"`
 	Status     *AgentStatus      `json:"status"`
 	Turn       int               `json:"turn"`
+	PID        *int              `json:"pid"`
 	ExitCode   *int              `json:"exit_code"`
 	FinishedMS *uint64           `json:"finished_ms"`
+	// Foreground is the program at the terminal's front. Argv is what the terminal was started
+	// with last: after a core restart that is the shell a kept terminal comes back as, and the
+	// resumed program runs as its foreground.
+	Foreground *Foreground `json:"foreground"`
+}
+
+// Foreground is the program a terminal's keys go to.
+type Foreground struct {
+	Argv []string `json:"argv"`
+	Name string   `json:"name"`
+	PID  int      `json:"pid"`
 }
 
 // Live reports whether the terminal's program still runs.
@@ -242,6 +254,16 @@ func (c *Client) Kill(ctx context.Context, terminal string) (Terminal, error) {
 	var t Terminal
 	err := c.Call(ctx, "terminal.kill", map[string]string{"terminal": terminal}, &t)
 	return t, err
+}
+
+// Label sets labels on a terminal; an empty value removes one.
+func (c *Client) Label(ctx context.Context, terminal string, labels map[string]string) error {
+	return c.Call(ctx, "terminal.label", map[string]any{"terminal": terminal, "labels": labels}, nil)
+}
+
+// Keep sets whether a live terminal is brought back after a loss.
+func (c *Client) Keep(ctx context.Context, terminal string, keep bool) error {
+	return c.Call(ctx, "terminal.keep", map[string]any{"terminal": terminal, "keep": keep}, nil)
 }
 
 // Read returns a terminal's screen plus lines of history, as text.
