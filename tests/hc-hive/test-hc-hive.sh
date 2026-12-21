@@ -21,8 +21,15 @@
 #   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
 #      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
 #      sync job reading hc-hive's state, and its ct command.
-#   6. control: a prompt typed with hc send is caught by the check that found none above.
-#   7. accounts and gate, shared with today's hive: a new drone lands on the account with room in
+#   6. restarts: after hc server stop/start, a SIGKILL of the core, and a SIGKILL of the core, its
+#      holders and every Claude Code, both fronts' coordinators and their drones come back in their
+#      own terminals and conversations (OSC 7577 resume), with Remote Control, working ears on their
+#      own front's mail (a letter written while the core was down is read once), each front's own
+#      prompt file, and no brief sent again, also for a drone cleared just before the restart; a
+#      letter told to a process that died before reading it is read once after the restart.
+#   7. control: a prompt typed with hc send is caught by the check that found none above.
+#   8. hc kill of the coordinator leaves its drones (outlive_parent) running.
+#   9. accounts and gate, shared with today's hive: a new drone lands on the account with room in
 #      accounts.conf, or on the one --account names; only a named account puts CLAUDE_CONFIG_DIR
 #      into its environment; a full account is refused. A gate window held by a drone of today's
 #      hive blocks an hc-hive drone and the reverse; a drone name today's hive uses is refused; a
@@ -342,12 +349,163 @@ check "a plugin's letter reaches the coordinator of the front it names" sb env H
 check "in that front's mailbox" wait_for 30 grep -qs 'SLACK: sandbox' "$W/mail/coord/"*-slack-watch.json "$W/mail/.archive/"*-slack-watch.json
 rm -f "$H/hive.conf"
 
-echo "=== 6. control: the transcript check catches typing"
+echo "=== 6. restarts: the coordinator and the drones come back in their conversations"
+# Each session's terminal relaunches the recorded argv with --resume <id> (the OSC 7577 hook):
+# same terminal, same conversation, Remote Control kept, the brief never sent again, the ear armed.
+# meta_of <terminal>: its session record; w1 and hive-coord-web live in front web.
+meta_of() {
+  case $1 in
+    hive-coord) echo "$H/coord.json" ;; hive-coord-web) echo "$W/coord.json" ;;
+    w1) echo "$W/drones/w1/meta.json" ;; *) echo "$H/drones/$1/meta.json" ;;
+  esac
+}
+sid_of() { json "$(meta_of "$1")" 'd["session_id"]'; }
+fg_argv() { term "$1" '" ".join((d.get("foreground") or {}).get("argv") or [])'; }
+# back <terminal>: Claude Code runs again with --resume <its session>, and has settled.
+back() { local sid; sid=$(sid_of "$1") && [ -n "$sid" ] && [[ " $(fg_argv "$1") " == *" --resume $sid "* ]] && idle "$1"; }
+SESSIONS="hive-coord d1 d2 hive-coord-web w1" # d3 was killed in section 5
+pids() { local t; for t in $SESSIONS; do term "$t" 'd["pid"]'; done | tr '\n' ' '; }
+all_back() { local t; for t in $SESSIONS; do back "$t" || return 1; done; }
+# archived <subject>: how many archived letters carry this subject.
+archived() { grep -ls "\"subject\": \"$1\"" "$H/mail/.archive/"*.json "$W/mail/.archive/"*.json 2>/dev/null | wc -l; }
+read_once() { [ "$(archived "$1")" = 1 ]; }
+# wakes <terminal> <text>: hook wake-ups in its transcript that name text.
+wakes() {
+  local f; f=$(find "$SB/claude/projects" -name "$(sid_of "$1").jsonl" | head -1)
+  [ -n "$f" ] || { echo 0; return; }
+  python3 -I - "$f" "$2" <<'EOF'
+import json, sys
+n = 0
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    if e.get("type") == "user" and "HIVE-MAIL" in line and sys.argv[2] in line and (e.get("origin") or {}).get("kind") != "human":
+        n += 1
+print(n)
+EOF
+}
+# history <text> <earlier>: a request that carried text also carried the earlier prompt.
+history() { python3 -I -c '
+import json, sys
+for l in open(sys.argv[1]):
+    u = json.loads(l).get("user_texts") or []
+    if any(sys.argv[2] in t for t in u) and any(sys.argv[3] in t for t in u):
+        sys.exit(0)
+sys.exit(1)' "$SB_API_LOG" "$1" "$2"; }
+
+echo "--- 4a. hc server stop, a letter while it is down, hc server start"
+check "the core stops" sb hc server stop
+check "a letter for d1 is written while the core is down" sb hc-hive send d1 'while down' --body 'sent with the core stopped'
+check "a letter for w1 in front web, too" sb env HIVE_FRONT=web hc-hive send w1 'web while down' --body 'sent with the core stopped'
+check "the core starts" sb hc server start
+for t in $SESSIONS; do check "$t comes back in its conversation (--resume)" wait_for 90 back "$t"; done
+check "the coordinator keeps its terminal, so the drones stay nested" same "$(term hive-coord 'd["address"]')" "$COORD"
+check "Remote Control survives: coordinator" grep -q -- '--remote-control hive-coord' <<<"$(fg_argv hive-coord)"
+check "Remote Control survives: d2" grep -q -- '--remote-control d2' <<<"$(fg_argv d2)"
+check "no brief prompt in a resumed command line" test "$(for t in d1 d2 w1; do fg_argv "$t"; done | grep -c 'brief.md')" = 0
+check "each front's coordinator resumes with its own prompt file" test "$(fg_argv hive-coord | grep -c -- "--append-system-prompt-file $H/coord-prompt.md ")$(fg_argv hive-coord-web | grep -c -- "--append-system-prompt-file $W/coord-prompt.md ")" = 11
+check "the web coordinator's prompt file names its front" grep -q web "$W/coord-prompt.md"
+check "d1's ear hears the letter sent while it was down" wait_for 60 mailbox_empty d1
+check "the letter is read once" test "$(archived 'while down')" = 1
+check "d1 is woken for it once" test "$(wakes d1 'while down')" = 1
+check "d1's conversation survived: the request carried its brief turn" history 'while down' "drones/d1/brief.md"
+check "w1's ear, on front web's mail, hears its letter" wait_for 60 mailbox_empty_in "$W" w1
+check "w1 reads it once, woken once" test "$(archived 'web while down') $(wakes w1 'web while down')" = "1 1"
+
+echo "--- 4b. SIGKILL of the core alone: the holder keeps every session, the new core adopts them"
+before=$(pids)
+check "kill -9 the core" kill -9 "$(sb hc server status | json - 'd["pid"]')"
+sleep 1
+check "the core starts" sb hc server start
+same_pids() { [ "$(pids)" = "$1" ]; }
+check "no session was restarted" wait_for 30 same_pids "$before"
+
+echo "--- 4c. SIGKILL of the core, its holders and every Claude Code (a crash, or a reboot)"
+# A resumed program lost within 10 s of its start is not resumed again (the core's rapid-loss
+# guard): give the sessions resumed in 4a that long.
+sleep 10
+victims="$(sb hc server status | json - '" ".join(str(p) for p in [d["pid"]] + [h["pid"] for h in d["holders"]])') $before"
+check "kill -9 core, holders and sessions" kill -9 $victims
+sleep 1
+check "the core starts" sb hc server start
+check "every session comes back in its conversation" wait_for 120 all_back
+# envof <terminal> <name>: a variable of the program the terminal runs now.
+envof() { tr '\0' '\n' <"/proc/$(term "$1" 'd["pid"]')/environ" | sed -n "s/^$2=//p"; }
+check "resumed sessions keep the resume-summary dialog out of reach" test "$(envof d1 CLAUDE_CODE_RESUME_TOKEN_THRESHOLD)" = 1000000000
+check "every session runs in a new process" test -z "$(comm -12 <(tr ' ' '\n' <<<"$before" | sort) <(tr ' ' '\n' <<<"$(pids)" | sort) | grep .)"
+tc=$(turn hive-coord)
+check "d2 writes to the coordinator" sb env HIVE_DRONE=d2 hc-hive send coord 'after the crash' --body 'are you back'
+check "the coordinator's ear wakes it and it reads the letter" wait_for 60 read_once 'after the crash'
+check "the coordinator's woken turn ran" wait_for 60 turn_above hive-coord "$tc"
+check "the web coordinator writes to w1" sb env HIVE_FRONT=web hc-hive send w1 'after the crash too' --body 'keep going'
+check "w1's ear wakes it and it reads the letter" wait_for 60 mailbox_empty_in "$W" w1
+check "w1's conversation survived" history 'after the crash too' "fronts/web/drones/w1/brief.md"
+tw=$(turn hive-coord-web)
+check "w1 writes to its coordinator" sb env HIVE_DRONE=w1 HIVE_FRONT=web hc-hive send coord 'web after the crash' --body x
+check "the web coordinator's ear wakes it and it reads the letter" wait_for 60 read_once 'web after the crash'
+check "the web coordinator's woken turn ran" wait_for 60 turn_above hive-coord-web "$tw"
+for t in $SESSIONS; do wait_for 60 idle "$t"; done
+# briefs <session-id>: human-origin brief pointers in a transcript (the brief is sent once).
+briefs() {
+  local f; f=$(find "$SB/claude/projects" -name "$1.jsonl" | head -1)
+  [ -n "$f" ] || { echo none; return; }
+  python3 -I - "$f" <<'EOF'
+import json, re, sys
+n = 0
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    if e.get("type") == "user" and (e.get("origin") or {}).get("kind") == "human":
+        c = e["message"]["content"]
+        text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if b.get("type") == "text")
+        n += bool(re.fullmatch(r"Read \S+/brief\.md and carry out the task it describes\.", text))
+print(n)
+EOF
+}
+for t in $SESSIONS; do
+  out=$(typed "$(sid_of "$t")"); rc=$?
+  check "after the restarts, still nothing typed into the prompt of $t" test "$rc" = 0 -a -z "$out"
+  [ -n "$out" ] && echo "$out"
+done
+for t in d1 d2 w1; do check "$t got its brief prompt once, across three restarts" test "$(briefs "$(sid_of "$t")")" = 1; done
+check "the API saw no prompt but brief pointers and hook wake-ups" api_untyped
+
+echo "--- 4d. /clear in d1, a letter told but not handled, then a restart before d1's next prompt"
+# /clear makes a new session id whose transcript appears only after the hook ran: the restart must
+# still --resume it, never start it as new with the brief. Typed on purpose, after the checks above.
+sid0=$(sid_of d1)
+sb hc send d1 /clear >/dev/null
+cleared() { local s; s=$(sid_of d1) && [ "$s" != "$sid0" ] && [ -n "$(find "$SB/claude/projects" -name "$s.jsonl")" ]; }
+check "the clear gives d1 a new session with a transcript" wait_for 30 cleared
+sid1=$(sid_of d1)
+wait_for 30 idle d1
+check "the core stops" sb hc server stop
+# A letter whose wake-up was told to the old process, which died before reading it.
+check "a letter for d1 while the core is down" sb hc-hive send d1 'told before' --body 'told, never read'
+told=$(grep -ls '"subject": "told before"' "$H/mail/d1/"*.json | head -1)
+check "the letter is in d1's box" test -n "$told"
+echo "${told##*/}" >>"$H/mail/d1/.ear.told"
+check "the core starts" sb hc server start
+check "d1 comes back in its cleared conversation (--resume)" wait_for 90 back d1
+check "d1's resumed command line has no brief" test -n "$(fg_argv d1)" -a "$(fg_argv d1 | grep -c brief.md)" = 0
+check "the cleared session never got the brief" test "$(briefs "$sid1")" = 0
+check "the told letter is read after the restart" wait_for 60 mailbox_empty d1
+check "it is read once" test "$(archived 'told before')" = 1
+check "every session is back" wait_for 120 all_back
+
+echo "=== 7. control: the transcript check catches typing"
 sb hc send d2 "TYPED-BY-HC-SEND" >/dev/null
 typed_into_d2() { local out; out=$(typed "$(json "$H/drones/d2/meta.json" 'd["session_id"]')") && [ -n "$out" ]; }
 check "an hc send into d2 shows up as a typed prompt" wait_for 30 typed_into_d2
 
-echo "=== 7. accounts and gate, shared with today's hive"
+echo "=== 8. hc kill of the coordinator: the drones keep running, the coordinator stays down"
+before=$(SESSIONS="d1 d2" pids)
+check "hc kill hive-coord" sb hc kill hive-coord
+finished() { [ "$(term "$1" 'd["state"]')" = finished ]; }
+check "the coordinator is finished, not resumed" wait_for 15 finished "$COORD"
+sleep 3
+check "its drones (outlive_parent) run on in the same processes" test "$(SESSIONS="d1 d2" pids)" = "$before"
+
+echo "=== 9. accounts and gate, shared with today's hive"
+check "a new coordinator after the kill" sb hc-hive coord-start
 S=$SB/herdr-hive
 sb_account alt
 sb_account spare

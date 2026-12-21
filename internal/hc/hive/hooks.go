@@ -21,9 +21,11 @@ import (
 
 // payload is the part of a Claude Code hook's input the hooks read.
 type payload struct {
-	SessionID string `json:"session_id"`
-	Event     string `json:"hook_event_name"`
-	AgentID   string `json:"agent_id"`
+	SessionID      string `json:"session_id"`
+	Event          string `json:"hook_event_name"`
+	AgentID        string `json:"agent_id"`
+	Source         string `json:"source"` // SessionStart: startup, resume, clear, compact
+	TranscriptPath string `json:"transcript_path"`
 }
 
 func readPayload(r io.Reader) payload {
@@ -41,11 +43,16 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stderr io.Writer
 		return 0
 	}
 	role, drone := e.Getenv(RoleEnv), e.Getenv("HIVE_DRONE")
+	// A new process cannot know whether its predecessor's wake-up was ever handled: letters
+	// still in the box are told again.
+	forget := p.Event == "SessionStart" && (p.Source == "startup" || p.Source == "resume")
 	switch {
 	case name == "coord-ear" && role == RoleCoord && drone == "":
-		return e.ear(e.Front.Mailbox("coord"), stderr)
+		return e.ear(e.Front.Mailbox("coord"), forget, stderr)
 	case name == "drone-ear" && role == RoleDrone && drone != "":
-		return e.ear(e.Front.Mailbox(drone), stderr)
+		return e.ear(e.Front.Mailbox(drone), forget, stderr)
+	case name == "resume" && (role == RoleCoord && drone == "" || role == RoleDrone && drone != ""):
+		e.resumeReport(p)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
 		e.droneStop(drone, p.Event == "StopFailure")
 	case name == "drone-turn" && role == RoleDrone && drone != "":
@@ -58,8 +65,9 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stderr io.Writer
 // has not been told about lands in box, then exits 2 with one HIVE-MAIL line on stderr. Claude
 // Code wakes the session with that line, idle or mid-turn, and the prompt is never touched. One
 // ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
-// the Claude Code it listens for.
-func (e *Env) ear(box string, stderr io.Writer) int {
+// the Claude Code it listens for. forget (a new or resumed process) drops the list of letters
+// already told.
+func (e *Env) ear(box string, forget bool, stderr io.Writer) int {
 	owner := hookOwner()
 	if owner <= 1 {
 		return 0
@@ -67,19 +75,22 @@ func (e *Env) ear(box string, stderr io.Writer) int {
 	if err := os.MkdirAll(box, 0o777); err != nil {
 		return 0
 	}
-	unlock, ok, err := lock.TryFlock(filepath.Join(box, ".ear.lock"))
-	if err != nil || !ok {
+	tick := time.Duration(e.Cfg.Secs("HIVE_EAR_TICK", 1)) * time.Second
+	unlock, ok := e.earLock(box, owner, tick)
+	if !ok {
 		return 0
 	}
 	defer unlock()
 	toldPath := filepath.Join(box, ".ear.told")
+	if forget {
+		os.Remove(toldPath)
+	}
 	told := map[string]bool{}
 	for _, l := range strings.Split(string(mustRead(toldPath)), "\n") {
 		if l != "" {
 			told[l] = true
 		}
 	}
-	tick := time.Duration(e.Cfg.Secs("HIVE_EAR_TICK", 1)) * time.Second
 	for {
 		var fresh []mail.Entry
 		for _, en := range mail.Classify(mail.List(box), false) {
@@ -107,6 +118,29 @@ func (e *Env) ear(box string, stderr io.Writer) int {
 			return 0
 		}
 		time.Sleep(tick)
+	}
+}
+
+// earLock takes the mailbox's ear lock for owner. Held for the same owner, the ear runs already.
+// Held for another, it is the ear of a Claude Code that is gone (a resume replaced it), which
+// notices within a tick and leaves: wait for it, or the resumed session would have no ear.
+func (e *Env) earLock(box string, owner int, tick time.Duration) (func(), bool) {
+	ownerPath := filepath.Join(box, ".ear.owner")
+	until := time.Now().Add(3*tick + 2*time.Second)
+	for {
+		unlock, ok, err := lock.TryFlock(filepath.Join(box, ".ear.lock"))
+		if err != nil {
+			return nil, false
+		}
+		if ok {
+			tmpfile.Write(ownerPath, ".ear.owner.", []byte(strconv.Itoa(owner)+"\n"), 0o644)
+			return unlock, true
+		}
+		held, _ := strconv.Atoi(strings.TrimSpace(string(mustRead(ownerPath))))
+		if held == owner || time.Now().After(until) {
+			return nil, false
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 

@@ -183,7 +183,7 @@ func newRoot() *cobra.Command {
 	}
 
 	hook := &cobra.Command{
-		Use:    "hook <coord-ear|drone-ear|drone-stop>",
+		Use:    "hook <coord-ear|drone-ear|drone-stop|resume>",
 		Short:  "a Claude Code hook of the settings files hc-hive writes",
 		Hidden: true,
 		Args:   cobra.MinimumNArgs(1),
