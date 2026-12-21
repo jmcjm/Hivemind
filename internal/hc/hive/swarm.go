@@ -105,6 +105,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", home, err)
 	}
+	e.markDir()
 	settings, err := e.writeSettings(RoleCoord)
 	if err != nil {
 		return Die("coord-start: cannot write the coordinator's settings: %v", err)
@@ -112,8 +113,12 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if o.Model == "" {
 		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
 	}
+	text, err := e.coordPrompt()
+	if err != nil {
+		return err
+	}
 	prompt := filepath.Join(e.Front.Dir, "coord-prompt.md")
-	if err := writePrompt(prompt, withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, ""))); err != nil {
+	if err := writePrompt(prompt, text); err != nil {
 		return Die("coord-start: cannot write the coordinator's prompt: %v", err)
 	}
 	sid := newSessionID()

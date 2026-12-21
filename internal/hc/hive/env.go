@@ -43,7 +43,7 @@ const (
 	// CoordName is the coordinator's terminal name (names are unique among live terminals).
 	CoordName = "hive-coord"
 	// RoleEnv marks a session started by hc-hive: coordinator or drone. The hooks act only on it.
-	RoleEnv = "HC_HIVE_ROLE"
+	RoleEnv = paths.HCHiveRoleEnv
 )
 
 // Env is what every command runs with.
@@ -103,7 +103,7 @@ func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 			exe = real
 		}
 	}
-	return &Env{
+	e := &Env{
 		Cfg:       cfg,
 		Machine:   m,
 		Shared:    paths.NewMachine(sharedCfg),
@@ -115,7 +115,9 @@ func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 		Out:       out,
 		Err:       errw,
 		Now:       time.Now,
-	}, nil
+	}
+	e.markDir()
+	return e, nil
 }
 
 // ExitError ends a command with a message and an exit code.

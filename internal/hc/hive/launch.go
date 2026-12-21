@@ -36,7 +36,12 @@ func (e *Env) coordHooks() []hookDef {
 	for _, ev := range []string{"SessionStart", "Stop", "StopFailure", "UserPromptSubmit", "PostToolUse"} {
 		out = append(out, hookDef{ev, ear, true, earTimeout})
 	}
-	return out
+	return append(out,
+		hookDef{"Stop", e.hookCommand("coord-guard"), false, 15},
+		hookDef{"UserPromptSubmit", e.hookCommand("coord-prompt"), false, 10},
+		hookDef{"PreCompact", e.hookCommand("coord-compact"), false, 15},
+		hookDef{"SessionStart", e.hookCommand("coord-creed"), false, 15},
+	)
 }
 
 // droneHooks are a drone's: the letter to the coordinator at the end of every turn, a failed one
@@ -54,8 +59,8 @@ func (e *Env) droneHooks() []hookDef {
 
 func (e *Env) hookCommand(name string) string { return shquote.Quote(e.Exe) + " hook " + name }
 
-// settingsJSON is a Claude Code settings file holding only hooks.
-func settingsJSON(hooks []hookDef) []byte {
+// settingsJSON is a Claude Code settings file: the hooks, beside the settings in top.
+func settingsJSON(top map[string]any, hooks []hookDef) []byte {
 	type hook struct {
 		Type        string `json:"type"`
 		Command     string `json:"command"`
@@ -70,7 +75,11 @@ func settingsJSON(hooks []hookDef) []byte {
 	for _, h := range hooks {
 		byEvent[h.event] = append(byEvent[h.event], group{"*", []hook{{"command", h.command, h.async, h.timeout}}})
 	}
-	out, _ := json.Marshal(map[string]any{"hooks": byEvent}, json.Deterministic(true), jsontext.WithIndent("  "))
+	doc := map[string]any{"hooks": byEvent}
+	for k, v := range top {
+		doc[k] = v
+	}
+	out, _ := json.Marshal(doc, json.Deterministic(true), jsontext.WithIndent("  "))
 	return append(out, '\n')
 }
 
@@ -82,12 +91,12 @@ func writePrompt(path, text string) error {
 // writeSettings writes HIVE_DIR/<role>-settings.json and returns its path. It is rewritten on
 // every start, so a moved hc-hive binary is followed.
 func (e *Env) writeSettings(role string) (string, error) {
-	hooks := e.droneHooks()
+	hooks, top := e.droneHooks(), map[string]any(nil)
 	if role == RoleCoord {
-		hooks = e.coordHooks()
+		hooks, top = e.coordHooks(), coordSettings()
 	}
 	p := filepath.Join(e.Machine.Dir, role+"-settings.json")
-	return p, tmpfile.Write(p, filepath.Base(p)+".", settingsJSON(hooks), 0o644)
+	return p, tmpfile.Write(p, filepath.Base(p)+".", settingsJSON(top, hooks), 0o644)
 }
 
 // LaunchOptions are a Claude Code start's own choices.

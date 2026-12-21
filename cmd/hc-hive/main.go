@@ -192,7 +192,7 @@ func newRoot() *cobra.Command {
 			if err != nil {
 				return nil // a hook never fails its session
 			}
-			if code := e.Hook(args[0], args[1:], os.Stdin, os.Stderr); code != 0 {
+			if code := e.Hook(args[0], args[1:], os.Stdin, os.Stdout, os.Stderr); code != 0 {
 				return &hive.ExitError{Code: code}
 			}
 			return nil
