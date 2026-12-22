@@ -458,7 +458,8 @@ Traps:
 - **The parser reads the `Current week (all models)` section of the `/usage` panel, and
   `Current session` when the panel still has one.** Per-model sections (`Current week (<model>)`)
   only feed the information columns; one without a percentage (a per-model breakdown that is
-  `rate limited until …`) is left out, and never fails the measurement. No session section means no session limit. A
+  `rate limited until …`) is left out, and never fails the measurement. A note after a
+  middle dot (`Current week (all models) · Up to 2x`) is not part of a heading or a reset line. No session section means no session limit. A
   panel without the weekly section, or a section without its percentage, is refused, not guessed, and saved to `~/.herdr-hive/usage-panel-<account>.txt` — that
   is what a Claude Code update that renames them looks like, and the saved panel is the fixture for
   teaching the parser. Tests with captured panels live in the repository:
