@@ -1,8 +1,8 @@
 name: release
 
-# A tag v* builds the Go hive and the ClickUp and Slack plugins, proves them, and publishes them:
-# hive_linux_amd64, hive-clickup_linux_amd64, hive-slack_linux_amd64 and SHA256SUMS on the tag's
-# GitHub release. Each plugin is a release artifact of its own and never linked into hive.
+# A tag v* builds the Go hive, hc-hive and the ClickUp and Slack plugins, proves them, and publishes
+# them: hive_linux_amd64, hc-hive_linux_amd64, hive-clickup_linux_amd64, hive-slack_linux_amd64 and
+# SHA256SUMS on the tag's GitHub release. Each plugin is a release artifact of its own and never linked into hive.
 # chezmoi pins a release by version and sha256 and downloads it; no host needs a Go toolchain.
 on:
   push:
@@ -63,6 +63,10 @@ jobs:
             -o hive-slack_linux_amd64 ./cmd/hive-slack
           grep -q 'statically linked' <<<"$(file hive-slack_linux_amd64)"
           echo '{}' | ./hive-slack_linux_amd64 hive-plugin manifest | grep -q "\"version\":\"${GITHUB_REF_NAME}\""
+          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
+            -o hc-hive_linux_amd64 ./cmd/hc-hive
+          grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
+          test "$(./hc-hive_linux_amd64 version)" = "hc-hive ${GITHUB_REF_NAME}"
       - name: stage the built binary for the suites
         run: ./hive_linux_amd64 install --stage "$RUNNER_TEMP/stage"
       - name: parity suites against the built binary
@@ -86,8 +90,20 @@ jobs:
           snap >"$box/second"
           diff "$box/first" "$box/second"
           test "$("$box/home/.local/bin/hive" version)" = "hive ${GITHUB_REF_NAME} ${GITHUB_SHA}"
+      - name: install hc-hive into a throwaway HOME, twice
+        run: |
+          box="$RUNNER_TEMP/hc-box"
+          mkdir -p "$box/.config/herdr-app"
+          run() { env -i HOME="$box" PATH=/usr/bin:/bin ./hc-hive_linux_amd64 install; }
+          snap() { (cd "$box" && find .local .config -exec stat -c '%n %i %Y %a' {} + | sort); }
+          run
+          snap >"$RUNNER_TEMP/hc-first"
+          run
+          snap >"$RUNNER_TEMP/hc-second"
+          diff "$RUNNER_TEMP/hc-first" "$RUNNER_TEMP/hc-second"
+          test "$("$box/.local/bin/hc-hive" version)" = "hc-hive ${GITHUB_REF_NAME}"
       - name: checksums
-        run: sha256sum hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 | tee SHA256SUMS
+        run: sha256sum hive_linux_amd64 hc-hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 | tee SHA256SUMS
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,5 +117,5 @@ jobs:
             cat SHA256SUMS
             echo '```'
           } >notes.md
-          gh release create "$GITHUB_REF_NAME" hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 SHA256SUMS \
+          gh release create "$GITHUB_REF_NAME" hive_linux_amd64 hc-hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 SHA256SUMS \
             --verify-tag --title "hive ${GITHUB_REF_NAME}" --notes-file notes.md
