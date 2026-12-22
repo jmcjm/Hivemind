@@ -17,7 +17,9 @@ import (
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/engine"
+	"github.com/jmcjm/Hivemind/internal/engine/codex"
 	"github.com/jmcjm/Hivemind/internal/engine/opencode"
+	"github.com/jmcjm/Hivemind/internal/hooks"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
@@ -41,9 +43,9 @@ var opencodeSettings = []string{"HIVE_OPENCODE_DENY", "HIVE_OPENCODE_RULES", "HI
 
 func (opencodeEngine) title() string { return "opencode" }
 
-// runsOpencode reports whether a command line is an opencode drone's: the launcher, or the
-// opencode it becomes.
-func runsOpencode(argv []string) bool {
+// runsLauncher reports whether a command line is an opencode or codex drone's: the launcher, or
+// the opencode it becomes.
+func runsLauncher(argv []string) bool {
 	return len(argv) > 0 && filepath.Base(argv[0]) == "opencode" || len(argv) == 3 && argv[1] == launcherCmd
 }
 
@@ -93,8 +95,19 @@ func (opencodeEngine) check(e *Env, name string, o *TaskOptions, running bool) e
 func (opencodeEngine) account(*Env, string, TaskOptions) (string, string, error) { return "", "", nil }
 
 func (opencodeEngine) settings(e *Env) map[string]string {
+	return e.settingsNow(opencodeSettings)
+}
+
+func (opencodeEngine) start(e *Env, s *Session, o TaskOptions, _ string) (launch, error) {
+	s.Engine, s.Model = EngineOpencode, o.Model
+	s.SessionID, s.PromptID = opencodeIDs(e.Now())
+	return e.opencodeLaunch(s), nil
+}
+
+// settingsNow are those of keys that this process's environment or hive.conf sets.
+func (e *Env) settingsNow(keys []string) map[string]string {
 	out := map[string]string{}
-	for _, k := range opencodeSettings {
+	for _, k := range keys {
 		if v, ok := e.Cfg.Get(k); ok {
 			out[k] = v
 		}
@@ -102,10 +115,15 @@ func (opencodeEngine) settings(e *Env) map[string]string {
 	return out
 }
 
-func (opencodeEngine) start(e *Env, s *Session, o TaskOptions, _ string) (launch, error) {
-	s.Engine, s.Model = EngineOpencode, o.Model
-	s.SessionID, s.PromptID = opencodeIDs(e.Now())
-	return e.opencodeLaunch(s), nil
+// setting reads a launch setting of drone s: the recorded one, else hive.conf's (set since, or a
+// record that holds only what the environment set).
+func (e *Env) setting(s *Session) func(key string) (string, bool) {
+	return func(key string) (string, bool) {
+		if v, ok := s.Settings[key]; ok {
+			return v, true
+		}
+		return e.Cfg.File(key)
+	}
 }
 
 func (opencodeEngine) revive(e *Env, s *Session, o ReviveOptions) (launch, error) {
@@ -149,18 +167,18 @@ func opencodeIDs(now time.Time) (session, prompt string) {
 }
 
 func (e *Env) opencodeLaunch(s *Session) launch {
+	return e.launcher(s, "opencode, "+s.Model)
+}
+
+// launcher is a terminal that runs DroneRun.
+func (e *Env) launcher(s *Session, where string) launch {
 	s.Argv = []string{e.Exe, launcherCmd, s.Name}
-	return launch{argv: s.Argv, where: "opencode, " + s.Model}
+	return launch{argv: s.Argv, where: where}
 }
 
 // opencodeSpec is what today's engine builds a drone's config from.
 func (e *Env) opencodeSpec(s *Session) engine.LaunchSpec {
-	conf := func(key string) (string, bool) {
-		if v, ok := s.Settings[key]; ok {
-			return v, true
-		}
-		return e.Cfg.File(key) // set since, or a record that holds only what the environment set
-	}
+	conf := e.setting(s)
 	tools, _ := conf("HIVE_DRONE_DISALLOWED_TOOLS")
 	sid := s.SessionID
 	if !s.Briefed { // the plugin makes the session, or shows the one it made before it was cut short
@@ -193,15 +211,18 @@ func (e *Env) installPlugins() error {
 	return nil
 }
 
-// DroneRun is the program of an opencode drone's terminal: it tells the core how to bring the
-// terminal back (OSC 7577) and becomes opencode, in the same process. The command it reports is
-// itself: whether the brief is still to be handed over is read from meta.json at each start, so the
-// report holds from the first moment, before opencode has made the session. opencode drops the
+// DroneRun is the program of an opencode or codex drone's terminal (for codex: codexRun). It tells
+// the core how to bring the terminal back (OSC 7577) and becomes opencode, in the same process. The
+// command it reports is itself: whether the brief is still to be handed over is read from meta.json
+// at each start, so the report holds before opencode has made the session. opencode drops the
 // core's report token from its environment on purpose; here it never gets that far.
 func (e *Env) DroneRun(name string) error {
 	s, err := e.recorded(name, e.Getenv("HC_TERMINAL_ID"))
 	if err != nil {
 		return err
+	}
+	if s.Engine == EngineCodex {
+		return e.codexRun(s)
 	}
 	if s.Engine != EngineOpencode {
 		return Die("%s: drone %s runs on %s, which needs no launcher", launcherCmd, name, s.engineName())
@@ -219,11 +240,7 @@ func (e *Env) DroneRun(name string) error {
 		return Die("%s: %v", launcherCmd, err)
 	}
 	plugins, _ := json.Marshal(map[string][]string{"plugins": {filepath.Join(e.Machine.Dir, tuiPluginDir)}})
-	env := map[string]string{}
-	for _, kv := range os.Environ() {
-		k, v, _ := strings.Cut(kv, "=")
-		env[k] = v
-	}
+	env := processEnv()
 	maps.Copy(env, l.Env)
 	briefed := ""
 	if s.Briefed {
@@ -237,17 +254,36 @@ func (e *Env) DroneRun(name string) error {
 		"HC_HIVE_PROMPT_ID":           s.PromptID,
 		"HC_HIVE_BRIEFED":             briefed,
 	})
+	e.reportLauncher(s, env)
+	return Die("%s: cannot run opencode: %v", launcherCmd, syscall.Exec(bin, append([]string{"opencode"}, l.Argv...), environ(env)))
+}
+
+// reportLauncher tells the core that this process, the launcher, brings s's terminal back, and
+// takes the core's report token out of env.
+func (e *Env) reportLauncher(s *Session, env map[string]string) {
 	if token := env["OSC7577_TOKEN"]; token != "" {
 		if frame, ok := oscResume(os.Getpid(), e.Now().Unix(), s.Argv, s.Cwd, token); ok {
 			io.WriteString(os.Stdout, frame)
 		}
 		delete(env, "OSC7577_TOKEN")
 	}
-	var envv []string
-	for _, k := range slices.Sorted(maps.Keys(env)) {
-		envv = append(envv, k+"="+env[k])
+}
+
+func processEnv() map[string]string {
+	env := map[string]string{}
+	for _, kv := range os.Environ() {
+		k, v, _ := strings.Cut(kv, "=")
+		env[k] = v
 	}
-	return Die("%s: cannot run opencode: %v", launcherCmd, syscall.Exec(bin, append([]string{"opencode"}, l.Argv...), envv))
+	return env
+}
+
+func environ(env map[string]string) []string {
+	var out []string
+	for _, k := range slices.Sorted(maps.Keys(env)) {
+		out = append(out, k+"="+env[k])
+	}
+	return out
 }
 
 // recorded is drone name's record once it names terminal: the start or revive that made the
@@ -263,11 +299,12 @@ func (e *Env) recorded(name, terminal string) (*Session, error) {
 	}
 }
 
-// droneEvent is the hook of an opencode drone's plugins: a turn's end or failure becomes the
-// letter a Claude Code drone's Stop hook sends, a needed decision a letter of its own, and
-// "briefed" records that opencode has the brief. An event of a terminal the drone has left counts
-// for nothing. The exit code is 1 only for a record that could not be written.
-func (e *Env) droneEvent(name string, args []string, stdin io.Reader) int {
+// droneEvent is the hook of an opencode drone's plugins and of a codex drone: a turn's end or
+// failure becomes the letter a Claude Code drone's Stop hook sends, a needed decision a letter of
+// its own, "briefed" records that opencode has the brief, and codex's session-start its thread. An
+// event of a terminal the drone has left counts for nothing. The exit code is 1 only for a record
+// that could not be written.
+func (e *Env) droneEvent(name string, args []string, stdin io.Reader, stdout io.Writer) int {
 	if len(args) == 0 {
 		return 0
 	}
@@ -278,16 +315,31 @@ func (e *Env) droneEvent(name string, args []string, stdin io.Reader) int {
 		}
 		return 0
 	}
-	if s, err := e.drone(name); err != nil || s == nil || s.Terminal != terminal {
+	s, err := e.drone(name)
+	if err != nil || s == nil || s.Terminal != terminal {
 		return 0
 	}
-	// The session a server plugin's session-start names is not looked at: its id is task's.
-	ev, ok, err := opencode.Engine{}.ParseEvent(engine.HookKind(args[0]), stdin)
+	var eng engine.Engine = opencode.Engine{}
+	if s.Engine == EngineCodex {
+		eng = codex.Engine{}
+	}
+	ev, ok, err := eng.ParseEvent(engine.HookKind(args[0]), stdin)
 	if err != nil || !ok {
 		return 0
 	}
 	switch ev.Kind {
+	case engine.SessionStarted:
+		// The session opencode's plugin names is not looked at: its id is task's.
+		if s.Engine == EngineCodex && ev.SessionID != "" && e.update(name, terminal, func(s *Session) { s.SessionID = ev.SessionID }) != nil {
+			return 1
+		}
 	case engine.TurnEnded:
+		if h, ok := eng.(engine.TurnHolder); ok && ev.Tokens > 0 {
+			if why := hooks.GuardTurn(&hooks.Env{Cfg: e.Cfg}, e.Front.DroneDir(name), int64(ev.Tokens), ev.Continued); why != "" {
+				fmt.Fprintln(stdout, h.HoldTurn(why))
+				return 0
+			}
+		}
 		e.turnLetter(name, false, "")
 	case engine.TurnFailed:
 		why := ev.Message

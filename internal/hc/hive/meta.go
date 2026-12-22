@@ -24,7 +24,8 @@ type Session struct {
 	Terminal string `json:"terminal"`
 	CoreID   string `json:"core_id"`
 	// SessionID is the id of the agent's session, made by task: Claude Code's --session-id, the
-	// key of a later --resume; for opencode the id its plugin creates the session with.
+	// key of a later --resume; for opencode the id its plugin creates the session with. codex makes
+	// its own: empty until its first prompt.
 	SessionID string `json:"session_id"`
 	// Argv is the command line without the brief prompt: what a resume starts again, with the
 	// session flags replaced (ResumeArgv).
@@ -57,10 +58,17 @@ type Session struct {
 	Extra map[string]jsontext.Value `json:",embed"`
 }
 
-// waitsForBrief reports whether s's engine is handed its brief by a plugin and is not on record as
-// having taken it. A Claude Code drone never is, whatever a plugin once left in its record.
+// waitsForBrief reports whether s's engine is not on record as having taken its brief: one that is
+// handed it by a plugin, or codex, whose thread begins with it. A Claude Code drone never is,
+// whatever a plugin once left in its record.
 func (s *Session) waitsForBrief() bool {
-	return s.engineName() != EngineClaude && s.PromptID != "" && !s.Briefed
+	switch s.engineName() {
+	case EngineClaude:
+		return false
+	case EngineCodex:
+		return s.SessionID == ""
+	}
+	return s.PromptID != "" && !s.Briefed
 }
 
 func (e *Env) coordPath() string { return filepath.Join(e.Front.Dir, "coord.json") }

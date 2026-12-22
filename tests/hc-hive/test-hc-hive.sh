@@ -66,6 +66,7 @@
 #  15. a letter for a coordinator that does not run raises a desktop notice.
 #  16. opencode drones (opencode.sh): brief, letters, status, restarts, failures, denied commands,
 #      one brief whatever is lost on the way, and starts that fail.
+#  17. codex drones (codex.sh): the same points, and codex accounts.
 #
 # usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
 #                                     every part. A part has a sandbox of its own and needs nothing
@@ -78,7 +79,7 @@ HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CACHE=${HC_HIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hc-hive-tests}
 
-PARTS=7
+PARTS=8
 if [ $# = 0 ]; then
   source "$ROOT/tests/lib/parallel.sh"
   "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
@@ -1080,6 +1081,7 @@ check "a desktop notice names the letter" grep -q 'nobody home' "$SB/notify.log"
 fi # part 5
 
 if part 6 || part 7; then source "$HERE/opencode.sh"; fi
+if part 8; then source "$HERE/codex.sh"; fi
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

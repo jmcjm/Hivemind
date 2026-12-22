@@ -41,7 +41,7 @@ func coordProtocol(front string) string {
 Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
-A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code. The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
+A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code, '--engine codex [--model <slug>]' on codex (its accounts are codex's own). The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
 A drone that ends without a report sends you a 'died' letter; one whose Claude died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
 Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
@@ -639,8 +639,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if running && o.Account != "" && accounts.Label(normalAccount(o.Account)) != accounts.Label(normalAccount(d.Account)) {
 			return Die("task: drone %s runs on account %s; --account applies only to a drone being started (hc kill %s first) — nothing changed", name, accounts.Label(normalAccount(d.Account)), name)
 		}
-		if running && model != "" && d.Model != "" && model != d.Model {
-			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, d.Model, name)
+		// Claude Code's model is not on record; codex without one runs on the account's.
+		if running && model != "" && d.engineName() != EngineClaude && model != d.Model {
+			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, cmp.Or(d.Model, "the account's model"), name)
 		}
 	}
 	if running {
@@ -659,7 +660,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 			return err
 		}
 		if kept {
-			fmt.Fprintf(e.Out, "task: %s stays on %s, model %s (--engine and --model change it)\n", name, o.Engine, o.Model)
+			fmt.Fprintf(e.Out, "task: %s stays on %s, model %s (--engine and --model change it)\n", name, o.Engine, cmp.Or(o.Model, "of the account"))
 		}
 	}
 	// The previous report is kept beside, not deleted: it is often the input to the next task.

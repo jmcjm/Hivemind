@@ -1,6 +1,6 @@
 # tests/hc-hive/sandbox.sh — sourced: an isolated hc core with Claude Code, offline.
 #
-#   sb_up <bin-dir> <hc-hive>   start the sandbox: <bin-dir> holds the pinned hc, claude and opencode
+#   sb_up <bin-dir> <hc-hive>   start the sandbox: <bin-dir> holds the pinned hc, claude, opencode and codex
 #   sb <cmd...>                 run a command inside it, with the sandbox environment only
 #   sb_down                     stop the core, the stand-in API and the namespace
 #
@@ -78,6 +78,7 @@ sb_up() {
   ln -s "$bin/hc" "$SB/bin/hc"
   ln -s "$bin/claude" "$SB/bin/claude"
   ln -s "$bin/opencode" "$SB/bin/opencode"
+  ln -s "$bin/codex" "$SB/bin/codex"
   ln -s "$hchive" "$SB/bin/hc-hive"
   printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
   # zsh reads the machine's rc files too: Ubuntu's /etc/zsh/zshrc runs compinit, which stops at a

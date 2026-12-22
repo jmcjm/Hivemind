@@ -17,10 +17,11 @@ import (
 const (
 	EngineClaude   = "claude"
 	EngineOpencode = "opencode"
+	EngineCodex    = "codex"
 )
 
 // Engines are the values --engine takes.
-var Engines = []string{EngineClaude, EngineOpencode}
+var Engines = []string{EngineClaude, EngineOpencode, EngineCodex}
 
 // droneEngine is what differs between the agents a drone runs on: what is checked before a start,
 // the command line, its environment, and the way back into a conversation. Briefs, mail, the ear,
@@ -61,8 +62,10 @@ func engineNamed(name string) (droneEngine, error) {
 		return claudeEngine{}, nil
 	case EngineOpencode:
 		return opencodeEngine{}, nil
+	case EngineCodex:
+		return codexEngine{}, nil
 	}
-	return nil, Die("unknown engine %q — hc-hive runs drones on %s", name, strings.Join(Engines, " and "))
+	return nil, Die("unknown engine %q — hc-hive runs drones on %s", name, strings.Join(Engines, ", "))
 }
 
 // engineName is the drone's engine as recorded, EngineClaude when nothing is.
@@ -83,7 +86,7 @@ func titleOf(s *Session) string {
 
 // agentIn reports whether a drone's agent, of any engine, is t's program or its foreground.
 func agentIn(t core.Terminal) bool {
-	return claudeIn(t) || runsOpencode(t.Argv) || t.Foreground != nil && runsOpencode(t.Foreground.Argv)
+	return claudeIn(t) || runsLauncher(t.Argv) || t.Foreground != nil && runsLauncher(t.Foreground.Argv)
 }
 
 // droneLabels are the labels of a drone's terminal.
