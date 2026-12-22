@@ -101,9 +101,17 @@ func claudeIn(t core.Terminal) bool {
 // terminal's own command line. A terminal on its way back after a core start is none: it shows no
 // foreground at first, and then, for as long as the shell's rc files take, the core's resume step
 // (the shell under another command line) or whatever command the rc runs (another process).
+// The core takes up to half a second to name the foreground; until then the process itself tells
+// the plain shell from the resume step, for a terminal of this machine.
 func bareShell(t core.Terminal) bool {
 	fg := t.Foreground
-	return !agentIn(t) && fg != nil && t.PID != nil && fg.PID == *t.PID && slices.Equal(fg.Argv, t.Argv)
+	if agentIn(t) || t.PID == nil {
+		return false
+	}
+	if fg == nil {
+		return t.Live() && t.Local() && slices.Equal(procWords(*t.PID, "cmdline"), t.Argv)
+	}
+	return fg.PID == *t.PID && slices.Equal(fg.Argv, t.Argv)
 }
 
 // busyShell reports whether t is such a fallback shell with another program at its front. The
