@@ -167,18 +167,23 @@ func claudeEnv(accDir string) map[string]string {
 	return map[string]string{"CLAUDE_CONFIG_DIR": accDir}
 }
 
+// droneEnv is the environment of drone name's terminal running l.
+func (e *Env) droneEnv(name string, l launch) map[string]string {
+	env := e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone)
+	for k, v := range l.env {
+		env[k] = v
+	}
+	return env
+}
+
 // startDrone runs l as drone s's terminal, a child of the coordinator, and records it.
 func (e *Env) startDrone(s *Session, coord *Session, l launch) error {
 	ctx, cancel := e.ctx()
 	defer cancel()
-	env := e.termEnv("HIVE_DRONE", s.Name, RoleEnv, RoleDrone)
-	for k, v := range l.env {
-		env[k] = v
-	}
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv:          l.argv,
 		Cwd:           s.Cwd,
-		Env:           env,
+		Env:           e.droneEnv(s.Name, l),
 		Labels:        e.droneLabels(s.Name, l.labels),
 		Name:          s.Name,
 		Parent:        coord.Terminal,

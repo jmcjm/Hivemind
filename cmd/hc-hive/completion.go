@@ -81,6 +81,7 @@ func completions(root *cobra.Command) {
 			c.ValidArgsFunction = positions((*hive.Env).DroneNames, nil)
 			flag(c, "account", (*hive.Env).AccountNames)
 			flag(c, "engine", words(hive.Engines...))
+			flag(c, "on", (*hive.Env).MachineNames)
 			_ = c.MarkFlagDirname("cwd")
 		case "send":
 			c.ValidArgsFunction = positions((*hive.Env).SendTargets)
@@ -92,7 +93,7 @@ func completions(root *cobra.Command) {
 			c.ValidArgsFunction = positions((*hive.Env).DroneNames)
 		case "plugin run":
 			c.ValidArgsFunction = positions(func(e *hive.Env) []string { return plugin.Names(e.Cfg) })
-		case "coord-start", "inbox", "install", "version", "state", "plugin":
+		case "coord-start", "inbox", "install", "version", "state", "plugin", "outpost":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 		}
 		for _, name := range []string{"model", "remote-control", "body", "kind"} {

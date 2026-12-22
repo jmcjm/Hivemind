@@ -50,6 +50,9 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	if err != nil || d == nil {
 		return Die("revive: cannot read the meta of %s: %v", name, err)
 	}
+	if d.remote() {
+		return Die("revive: %s runs on another machine (%s), where a drone cannot be revived — hc-hive task %s <brief> starts it afresh there", name, d.Machine, name)
+	}
 	if d.SessionID == "" && !d.waitsForBrief() || len(d.Argv) == 0 {
 		return Die("revive: %s has no recorded session — hc-hive task %s <brief> starts it afresh", name, name)
 	}

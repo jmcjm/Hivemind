@@ -34,10 +34,63 @@ func (e *Env) send(from, to, subject, body, kind string) error {
 	if kind == "" {
 		kind = "msg"
 	}
-	type target struct {
-		f    paths.Front
-		name string
+	if e.inOutpost() {
+		if err := e.post(from, to, kind, subject, body); err != nil {
+			return Die("send: %s -> %s failed: %v", from, to, err)
+		}
+		fmt.Fprintf(e.Out, "send: %s -> %s: %s (by way of the coordinator's machine)\n", from, to, subject)
+		return nil
 	}
+	targets, err := e.targets(from, to)
+	if err != nil {
+		return err
+	}
+	failed := false
+	for _, t := range targets {
+		sender, shown := from, t.name
+		if t.f.Name != e.Front.Name {
+			sender, shown = e.Front.Label()+":"+from, t.f.Label()+":"+t.name
+		}
+		l := mail.Letter{From: sender, To: t.name, Kind: kind, Subject: subject, Body: body}
+		there := *e
+		there.Front = t.f
+		d, _ := there.drone(t.name)
+		err := error(nil)
+		if n := len(l.Encode()); d.remote() && n > linkItemLimit {
+			err = fmt.Errorf("the letter is %d bytes; one to another machine takes up to %d", n, linkItemLimit)
+		} else {
+			_, err = mail.Put(t.f.Mailbox(t.name), l)
+		}
+		if err != nil {
+			fmt.Fprintf(e.Err, "send: %s -> %s failed: %v\n", from, shown, err)
+			failed = true
+			continue
+		}
+		fmt.Fprintf(e.Out, "send: %s -> %s: %s\n", from, shown, subject)
+		if t.name == "coord" && t.f.Name == e.Front.Name {
+			e.unheard(from, subject)
+		}
+		if d.remote() && to != "all" {
+			there.carry(t.name)
+		}
+	}
+	if to == "all" {
+		e.carry(e.droneNames()...)
+	}
+	if failed {
+		return &ExitError{Code: 1}
+	}
+	return nil
+}
+
+// target is a mailbox a letter goes to.
+type target struct {
+	f    paths.Front
+	name string
+}
+
+// targets are the mailboxes the address to stands for, in a letter from from.
+func (e *Env) targets(from, to string) ([]target, error) {
 	var targets []target
 	a := mail.ParseAddress(to)
 	switch {
@@ -55,15 +108,15 @@ func (e *Env) send(from, to, subject, body, kind string) error {
 		f := e.Machine.Front(fn)
 		switch {
 		case a.Name == "all":
-			return Die("send: a broadcast stays within its front — not sent to %s", to)
+			return nil, Die("send: a broadcast stays within its front — not sent to %s", to)
 		case fn != "" && (!paths.ValidFront(fn) || !isDir(f.Dir)):
-			return Die("send: unknown front '%s' — not sent to %s", a.Front, to)
+			return nil, Die("send: unknown front '%s' — not sent to %s", a.Front, to)
 		case a.Name == "coord":
 		case !mail.ValidMailbox(a.Name) || reservedName(a.Name):
-			return Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
+			return nil, Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
 		default:
 			if _, err := os.Stat(filepath.Join(f.DroneDir(a.Name), "meta.json")); err != nil {
-				return Die("send: front %s has no drone %s — not sent", f.Label(), a.Name)
+				return nil, Die("send: front %s has no drone %s — not sent", f.Label(), a.Name)
 			}
 		}
 		targets = []target{{f, a.Name}}
@@ -72,32 +125,13 @@ func (e *Env) send(from, to, subject, body, kind string) error {
 	case !reservedName(to):
 		f, ok := e.droneFront(to)
 		if !ok {
-			return Die("send: no drone %s", to)
+			return nil, Die("send: no drone %s", to)
 		}
 		targets = []target{{f, to}}
 	default:
-		return Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
+		return nil, Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
 	}
-	failed := false
-	for _, t := range targets {
-		sender, shown := from, t.name
-		if t.f.Name != e.Front.Name {
-			sender, shown = e.Front.Label()+":"+from, t.f.Label()+":"+t.name
-		}
-		if _, err := mail.Put(t.f.Mailbox(t.name), mail.Letter{From: sender, To: t.name, Kind: kind, Subject: subject, Body: body}); err != nil {
-			fmt.Fprintf(e.Err, "send: %s -> %s failed: %v\n", from, shown, err)
-			failed = true
-			continue
-		}
-		fmt.Fprintf(e.Out, "send: %s -> %s: %s\n", from, shown, subject)
-		if t.name == "coord" && t.f.Name == e.Front.Name {
-			e.unheard(from, subject)
-		}
-	}
-	if failed {
-		return &ExitError{Code: 1}
-	}
-	return nil
+	return targets, nil
 }
 
 // Inbox lists the caller's letters and moves the ones shown to mail/.archive. With from, only

@@ -72,6 +72,8 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 		return e.ear(hookOwner(), e.Front.Mailbox("coord"), forget, true, stderr)
 	case name == "coord-prompt" && coord:
 		e.promptReminder(stdout)
+	case name == "remote-turn" && coord && len(args) == 2:
+		e.remoteTurn(args[0], args[1])
 	case name == "coord-compact" && coord:
 		e.compactBrief(stdout)
 	case name == "coord-creed" && coord:
@@ -94,7 +96,8 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 // ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
 // owner, the agent it listens for. forget (a new or resumed process) drops the list of letters
 // already told. The coordinator's ear also watches the front's drones (watchDrones) and their
-// unread mail (strandedMail) while it listens.
+// unread mail (strandedMail), and exchanges mail with those on other machines (watchMachines), while
+// it listens.
 func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) int {
 	if owner <= 1 {
 		return 0
@@ -125,6 +128,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
 		go e.watchDrones(ctx, &busy)
+		go e.watchMachines(ctx, &busy)
 	}
 	for {
 		if coord && time.Since(lastStranded) >= 5*time.Second {
@@ -296,7 +300,11 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 	if e.Plugins().Subscribed(hiveplugin.EventTurnEnded) && e.followUp("drone-turn", subject, body) {
 		return
 	}
-	if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body}); err == nil && !quietTurn(subject) {
+	if e.inOutpost() {
+		e.post(name, "coord", "done", subject, body)
+		return
+	}
+	if e.tellCoord(name, "done", subject, body) && !quietTurn(subject) {
 		e.unheard(name, subject)
 	}
 }
@@ -327,7 +335,14 @@ func (e *Env) droneTurn(name string, args []string) {
 	if len(args) != 2 {
 		return
 	}
-	subject, body := args[0], args[1]
+	subject, body := e.withPluginNotes(name, args[0]), args[1]
+	if e.tellCoord(name, "done", subject, body) && !quietTurn(subject) {
+		e.unheard(name, subject)
+	}
+}
+
+// withPluginNotes hands the plugins drone.turn_ended and adds their notes to the letter's subject.
+func (e *Env) withPluginNotes(name, subject string) string {
 	notes := e.emit(hiveplugin.EventTurnEnded, name, map[string]any{"kind": "done", "subject": subject})
 	if len(notes) > 0 {
 		n := strings.Join(notes, ", ")
@@ -337,9 +352,7 @@ func (e *Env) droneTurn(name string, args []string) {
 			subject += " (" + n + ")"
 		}
 	}
-	if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "done", Subject: subject, Body: body}); err == nil && !quietTurn(subject) {
-		e.unheard(name, subject)
-	}
+	return subject
 }
 
 // withContextNote names the context limit in a turn letter once the guard has warned: the held
