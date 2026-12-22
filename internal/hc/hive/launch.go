@@ -4,6 +4,7 @@ import (
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/shquote"
@@ -179,7 +180,50 @@ func launchOptions(argv []string) (o LaunchOptions) {
 	o.RemoteControl = take("--remote-control")
 	extra := ResumeArgv(rest, "", "", true)
 	o.Extra = extra[:len(extra)-2] // without the --resume it ends in
+	o.lift()
 	return o
+}
+
+// lift moves a model, effort and Remote Control name given in Extra into their own fields, where
+// one given now replaces a recorded one. As on Claude Code's command line, the last one wins.
+func (o *LaunchOptions) lift() {
+	var rest []string
+	for i := 0; i < len(o.Extra); i++ {
+		flag, v, eq := strings.Cut(o.Extra[i], "=")
+		field := map[string]*string{"--model": &o.Model, "--effort": &o.Effort, "--remote-control": &o.RemoteControl}[flag]
+		if flag == "--" {
+			rest = append(rest, o.Extra[i:]...)
+			break
+		}
+		if field == nil {
+			rest = append(rest, o.Extra[i])
+			continue
+		}
+		if !eq && i+1 < len(o.Extra) && !strings.HasPrefix(o.Extra[i+1], "-") {
+			i++
+			v = o.Extra[i]
+		}
+		if v == "" && flag == "--remote-control" { // its name is optional
+			v = CoordName
+		}
+		*field = v
+	}
+	o.Extra = rest
+}
+
+// sessionFlag is the first of Claude Code's flags in args that picks a conversation, "" for none.
+func sessionFlag(args []string) string {
+	for _, a := range args {
+		flag, _, _ := strings.Cut(a, "=")
+		switch {
+		case a == "--":
+			return ""
+		case slices.Contains([]string{"--resume", "--session-id", "--continue", "--fork-session", "--from-pr"}, flag),
+			strings.HasPrefix(a, "-r"), strings.HasPrefix(a, "-c"):
+			return a
+		}
+	}
+	return ""
 }
 
 // withPrompt appends the positional prompt after "--", so no flag before it can take it as its

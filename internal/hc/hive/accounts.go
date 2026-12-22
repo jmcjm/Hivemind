@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
@@ -120,6 +121,34 @@ func procWords(pid int, file string) []string {
 		return nil
 	}
 	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
+}
+
+// children are the command lines, quoted, of the jobs of shell pid that still run, but for this
+// command's own. A job has a process group of its own in the shell's session; a helper the shell's
+// rc started mostly has not (bash: the shell's group, a zpty worker: another session).
+func children(pid *int) (out []string) {
+	if pid == nil {
+		return nil
+	}
+	session := func(p int) uintptr {
+		s, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, uintptr(p), 0, 0)
+		return s
+	}
+	group, _ := syscall.Getpgid(*pid)
+	procs, _ := filepath.Glob("/proc/[0-9]*")
+	for _, p := range procs {
+		c, _ := strconv.Atoi(filepath.Base(p))
+		if _, ppid := procStat(c); ppid != *pid {
+			continue
+		}
+		if g, err := syscall.Getpgid(c); err != nil || g == syscall.Getpgrp() || g == group || session(c) != session(*pid) {
+			continue
+		}
+		if words := procWords(c, "cmdline"); words != nil { // nil: a zombie
+			out = append(out, "'"+strings.Join(words, " ")+"'")
+		}
+	}
+	return out
 }
 
 // ranOn is the config dir ("" the default account) of the coordinator s, whose terminal was t.

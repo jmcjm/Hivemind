@@ -62,6 +62,16 @@ func (e *RPCError) Error() string {
 	return "hc: " + e.Message
 }
 
+// NotFound reports whether err is the core's word that there is no such terminal, not a failure to
+// answer.
+func NotFound(err error) bool {
+	var re *RPCError
+	var data struct {
+		Kind string `json:"kind"`
+	}
+	return errors.As(err, &re) && json.Unmarshal(re.Data, &data) == nil && data.Kind == "not_found"
+}
+
 // ErrNoCore is a core that is not running and could not be started.
 var ErrNoCore = errors.New("hc: no core is running")
 
