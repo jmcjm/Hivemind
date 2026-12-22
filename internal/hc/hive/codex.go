@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -64,7 +63,7 @@ func (codexEngine) check(e *Env, name string, o *TaskOptions, running bool) erro
 }
 
 // codexReady is what is checked before every start of codex, a revive's too, while an old terminal
-// still stands: the command line and the version.
+// still stands: the settings and the version.
 func (e *Env) codexReady(spec engine.LaunchSpec) error {
 	if _, err := codexArgv(spec, "", ""); err != nil { // the model and the tools taken away
 		return err
@@ -236,6 +235,12 @@ func (e *Env) codexRun(s *Session) error {
 	if err != nil {
 		return Die("%s: %v", launcherCmd, err)
 	}
+	used := codexSettings
+	if s.SessionID != "" {
+		// A thread keeps the rules it began with, so others are not on record as used.
+		used = slices.DeleteFunc(slices.Clone(used), func(k string) bool { return k == "HIVE_CODEX_RULES" })
+	}
+	e.recordUsed(s, used)
 	env := processEnv()
 	e.reportLauncher(s, env)
 	// The core's environment may name another account, and settings that are not this drone's.
@@ -243,7 +248,8 @@ func (e *Env) codexRun(s *Session) error {
 	for _, k := range codexSettings {
 		delete(env, k)
 	}
-	maps.Copy(env, s.Settings)
+	// Set even when it is empty: the deny hook would read hive.conf as it is by then.
+	env["HIVE_CODEX_DENY"] = s.Settings["HIVE_CODEX_DENY"]
 	if normalAccount(s.Account) != "" || home != filepath.Join(e.Machine.Home, ".codex") {
 		env["CODEX_HOME"] = home
 	}

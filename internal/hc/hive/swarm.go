@@ -443,20 +443,56 @@ func isTaskLetter(p string) bool {
 	return ok && k.Kind == pyjson.String && k.Str == "task"
 }
 
-// changedSettings names the settings that differ between was and now, one missing in either too.
+// changedSettings names the settings that mean something else in now than in was.
 func changedSettings(was, now map[string]string) []string {
 	var out []string
-	for k, v := range was {
-		if n, ok := now[k]; !ok || n != v {
+	for k := range was {
+		if !sameSetting(k, was, now) {
 			out = append(out, k)
 		}
 	}
 	for k := range now {
-		if _, ok := was[k]; !ok {
+		if _, ok := was[k]; !ok && !sameSetting(k, was, now) {
 			out = append(out, k)
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+// sameSetting compares setting k as the engines read it: a list by its entries. An unset one is an
+// empty one, and the order of entries does not matter, except for the rules: they are read in
+// their order, and unset means the default file.
+func sameSetting(k string, a, b map[string]string) bool {
+	sep := func(r rune) bool { return r == ',' }
+	switch k {
+	case "HIVE_OPENCODE_RULES", "HIVE_CODEX_RULES":
+		_, inA := a[k]
+		_, inB := b[k]
+		return inA == inB && slices.Equal(entries(a[k], sep), entries(b[k], sep))
+	case "HIVE_DRONE_DISALLOWED_TOOLS":
+		sep = func(r rune) bool { return r == ',' || r == ' ' }
+	case "HIVE_OPENCODE_DENY", "HIVE_CODEX_DENY":
+	default:
+		return a[k] == b[k]
+	}
+	sorted := func(v string) []string {
+		out := slices.Compact(slices.Sorted(slices.Values(entries(v, sep))))
+		if k == "HIVE_DRONE_DISALLOWED_TOOLS" { // neither opencode nor codex has this one to lose
+			out = slices.DeleteFunc(out, func(t string) bool { return t == "PushNotification" })
+		}
+		return out
+	}
+	return slices.Equal(sorted(a[k]), sorted(b[k]))
+}
+
+func entries(v string, sep func(rune) bool) []string {
+	var out []string
+	for _, x := range strings.FieldsFunc(v, sep) {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
 	return out
 }
 

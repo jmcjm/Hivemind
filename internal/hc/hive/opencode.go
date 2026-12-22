@@ -126,6 +126,33 @@ func (e *Env) setting(s *Session) func(key string) (string, bool) {
 	}
 }
 
+// recordUsed adds to drone s's record those of keys it lacks and hive.conf sets: this start uses
+// them, and a later task is compared with what the drone runs on. Called once the engine's check has
+// passed: the record wins over hive.conf, so a refused value in it could not be corrected there. A
+// record that cannot be written does not hold up the start.
+func (e *Env) recordUsed(s *Session, keys []string) {
+	add := func(s *Session) (added bool) {
+		for _, k := range keys {
+			if _, ok := s.Settings[k]; ok {
+				continue
+			}
+			if v, ok := e.Cfg.File(k); ok {
+				if s.Settings == nil {
+					s.Settings = map[string]string{}
+				}
+				s.Settings[k], added = v, true
+			}
+		}
+		return added
+	}
+	if !add(s) {
+		return
+	}
+	if err := e.update(s.Name, s.Terminal, func(s *Session) { add(s) }); err != nil {
+		fmt.Fprintf(e.Err, "%s: cannot record the settings of %s: %v\n", launcherCmd, s.Name, err)
+	}
+}
+
 func (opencodeEngine) revive(e *Env, s *Session, o ReviveOptions) (launch, error) {
 	if o.Account != "" || o.Force {
 		fmt.Fprintf(e.Out, "revive: --account and --force are ignored for %s: Claude accounts do not apply to opencode\n", s.Name)
@@ -239,6 +266,7 @@ func (e *Env) DroneRun(name string) error {
 	if err != nil {
 		return Die("%s: %v", launcherCmd, err)
 	}
+	e.recordUsed(s, opencodeSettings)
 	plugins, _ := json.Marshal(map[string][]string{"plugins": {filepath.Join(e.Machine.Dir, tuiPluginDir)}})
 	env := processEnv()
 	maps.Copy(env, l.Env)

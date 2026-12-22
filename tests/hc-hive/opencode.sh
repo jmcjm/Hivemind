@@ -1,5 +1,5 @@
 # tests/hc-hive/opencode.sh — section 16 of test-hc-hive.sh (sourced): drones on opencode. 16 to 16c
-# are part 6 of the suite, 16d to 16f are part 7.
+# are part 6 of the suite, 16d to 16g are part 7.
 #
 # A real opencode against the stand-in API, as a provider of the sandbox's own opencode config. The
 # sandbox's ANTHROPIC_API_KEY gives opencode a second provider, whose default model must never run.
@@ -212,4 +212,13 @@ check "and runs there" wait_for 60 has_file "$SB/work/o2.ran"
 check "o2 reads the ordinary letter" wait_for 60 mailbox_empty o2
 wait_for 30 idle o2
 check "its brief ran once, in spite of the unread task letter" test "$(wc -l <"$SB/work/o2.ran")" = 1
+
+echo "--- 16g. a setting opencode refuses, in hive.conf over a core restart"
+echo HIVE_DRONE_DISALLOWED_TOOLS=NoSuchTool >"$H/hive.conf"
+check "the core stops" sb hc server stop
+check "the core starts" sb hc server start
+check "o5 does not come back" wait_for 60 oc_letter o5 died 'its opencode exited, exit 1'
+: >"$H/hive.conf"
+check "with hive.conf corrected, a revive of o5" sb hc-hive revive o5
+check "brings it back in its conversation" wait_for 60 oc_back o5
 fi # part 7

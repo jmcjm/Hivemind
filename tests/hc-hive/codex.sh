@@ -171,7 +171,7 @@ check "  in a new terminal" test "$(term c2 'd["address"]')" != "$c2_t"
 c5_sleep="sleep 60.$$"
 cxbrief c5 "FAKE-RUN: $c5_sleep; echo"
 c5_runs() { pgrep -f "^$c5_sleep" >/dev/null; }
-check "task c5, with a deny pattern from its task's environment" sb env "HIVE_CODEX_DENY=touch *" hc-hive task c5 "$SB/work/c5.md" --engine codex --cwd "$SB/work/cx" --model fake-1
+check "task c5, with a deny pattern from its task's environment" sb env "HIVE_CODEX_DENY=touch *,nope *" hc-hive task c5 "$SB/work/c5.md" --engine codex --cwd "$SB/work/cx" --model fake-1
 check "c5 runs its command" wait_for 30 c5_runs
 c5_socket=$(readlink "$H/drones/c5/codex.sock")
 check "its server's socket is there, with a lock file" test -S "$c5_socket" -a -e "$c5_socket.lock"
@@ -181,19 +181,27 @@ check "nothing of c5 is left" test -z "$(cx_pid c5 server)$(cx_pid c5 tui)"
 check "nor the command it ran" eval '! c5_runs'
 check "nor its server's socket and lock file" test ! -e "$c5_socket" -a ! -e "$c5_socket.lock"
 check "a revive onto an account without its thread is refused" refused_revive c5 'does not see session' --account second
-check "revive c5" sb hc-hive revive c5
+echo 'MARK-LATE: other rules' >"$SB/work/late.md"
+printf 'HIVE_CODEX_EFFORT=low\nHIVE_CODEX_RULES=%s\n' "$SB/work/late.md" >"$H/hive.conf"
+check "revive c5, with an effort and rules new in hive.conf" sb hc-hive revive c5
 check "c5 is back in its conversation" wait_for 60 cx_back c5
+check "the effort is on record, the rules its thread does not take are not" test "$(json "$H/drones/c5/meta.json" 'd["settings"].get("HIVE_CODEX_EFFORT"), "HIVE_CODEX_RULES" in d["settings"]')" = "('low', False)"
 check "a letter for c5" sb hc-hive send c5 'cx after revive' --body x
 check "c5 reads it" wait_for 60 mailbox_empty c5
 check "with one brief" test "$(one_brief c5)" = 1
+check "on the new effort, with the rules it began with" test "$(cx_api c5 'r[0]["effort"] != "low", r[-1]["effort"], r[-1]["marks"]')" = "(True, 'low', ['MARK-OWNER', 'MARK-PROJECT'])"
 wait_for 30 idle c5
+sb hc-hive task c5 "$SB/work/c5.md" >"$SB/refusal.txt" 2>&1
+check "a task under the new rules is refused" grep -q 'another .*HIVE_CODEX_RULES.*hc kill c5' "$SB/refusal.txt"
+echo HIVE_CODEX_EFFORT=low >"$H/hive.conf"
 cxbrief c5b "FAKE-RUN: touch $SB/work/c5-touched"
 c5_ends=$(cx_letters c5 done 'turn ended')
 sb hc-hive task c5 "$SB/work/c5b.md" --model other >"$SB/refusal.txt" 2>&1
 check "another --model for the running c5 is refused" grep -q 'c5 runs on fake-1' "$SB/refusal.txt"
 sb hc-hive task c5 "$SB/work/c5b.md" >"$SB/refusal.txt" 2>&1
 check "so is a task without the deny pattern c5 was started with" grep -q 'another HIVE_CODEX_DENY.*hc kill c5' "$SB/refusal.txt"
-check "a second task for c5, by letter" sb env "HIVE_CODEX_DENY=touch *" hc-hive task c5 "$SB/work/c5b.md"
+check "a second task for c5, by letter, the same settings spelled otherwise" sb env "HIVE_CODEX_DENY=nope *, touch *," HIVE_DRONE_DISALLOWED_TOOLS=PushNotification hc-hive task c5 "$SB/work/c5b.md"
+: >"$H/hive.conf"
 c5_ran() { [ "$(cx_letters c5 done 'turn ended')" -gt "$c5_ends" ] && grep -q c5-touched "$SB_API_LOG"; }
 check "runs" wait_for 60 c5_ran
 check "and the revived c5 still denies its task's pattern" test ! -e "$SB/work/c5-touched"
@@ -214,3 +222,12 @@ wait_for 30 idle c9
 sb hc-hive task c9 "$SB/work/c9.md" --model other >"$SB/refusal.txt" 2>&1
 check "another --model for the running c9 is refused" grep -q "c9 runs on the account's model" "$SB/refusal.txt"
 check "the failed turn of c4 was reported once" test "$(cx_letters c4 done 'turn failed')" = 1
+
+echo "--- 17f. a setting codex refuses, in hive.conf over a core restart"
+echo HIVE_DRONE_DISALLOWED_TOOLS=Agent >"$H/hive.conf"
+check "the core stops" sb hc server stop
+check "the core starts" sb hc server start
+check "c5 does not come back" wait_for 60 cx_letter c5 died 'its codex exited, exit 1'
+: >"$H/hive.conf"
+check "with hive.conf corrected, a revive of c5" sb hc-hive revive c5
+check "brings it back in its conversation" wait_for 60 cx_back c5

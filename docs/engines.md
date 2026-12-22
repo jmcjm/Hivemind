@@ -59,7 +59,8 @@ does not run on another one.
 - `hc-hive task` records the three settings above with the drone, from its environment or
   `hive.conf`, and they hold for every later start of it. opencode takes them only at its start: a
   task that finds them changed while the drone runs is refused. `hc kill` the drone, then give the
-  task again.
+  task again. Lists are compared by their entries; order counts only for the rules. A setting that
+  was unset, and is in `hive.conf` when the drone starts again, is used and recorded.
 - A drone whose brief did not get in (an unknown model, say) reports it. `hc-hive revive` tries the
   same again; for another model or brief, `hc kill` it and give it the task anew.
 - `hc-hive task` for a drone that ended keeps its engine and model unless `--engine` says otherwise.
@@ -119,7 +120,8 @@ the account's own default.
 - codex cannot take a tool away: `HIVE_DRONE_DISALLOWED_TOOLS` may hold only `PushNotification`. With
   another name in it a codex drone is refused.
 - A thread keeps the instructions it began with: a changed `HIVE_CODEX_RULES`, or a changed rules
-  file, does not reach a drone that comes back on its thread. For other rules, `hc kill` the drone and give it the task anew. A new
+  file, does not reach a drone that comes back on its thread. `HIVE_CODEX_RULES` new in `hive.conf` is
+  then not recorded either. For other rules, `hc kill` the drone and give it the task anew. A new
   `HIVE_CODEX_EFFORT` does apply when the drone comes back.
 - No profile file is written. The drone's settings go to its app-server on the command line, except
   the instructions, which other users could read there: they go over its socket. The sockets and the
