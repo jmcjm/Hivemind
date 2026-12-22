@@ -70,7 +70,7 @@ die() {
 
 # The environment of everything below: nothing of the caller's swarm, herdr, opencode or desktop
 # session (no session bus: nothing below may reach the owner's systemd or notifications).
-for v in $(env | grep -oE '^(HIVE_|HERDR_|CLAUDE|CODEX_|OPENCODE_|DBUS_)[A-Za-z_]*' || true); do
+for v in $(env | grep -oE '^(HIVE_|HC_|HERDR_|CLAUDE|CODEX_|OPENCODE_|DBUS_)[A-Za-z_]*' || true); do
   case $v in HIVE_LIVE_OPENCODE|HIVE_OPENCODE_MODEL|HIVE_SMOKE_*) ;; *) unset "$v" ;; esac
 done
 export HOME=$WORK/home XDG_CONFIG_HOME=$WORK/cfg XDG_DATA_HOME=$WORK/data XDG_STATE_HOME=$WORK/state \

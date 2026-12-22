@@ -25,12 +25,12 @@ _HIVE_SKILL_DIR_IN="${HIVE_SKILL_DIR:-}"
 export LC_ALL=C.UTF-8 LANG=C.UTF-8 TZ=UTC
 unset LANGUAGE LC_TIME LC_MESSAGES
 
-# hive_env_clean — drops every hive, herdr and stand-in setting the caller's shell carries (a suite
-# started from inside a drone has HIVE_DRONE, HERDR_PANE_ID and more), so each test starts from the
-# defaults and sets only what it means to.
+# hive_env_clean — drops every hive, hc, herdr and stand-in setting the caller's shell carries (a suite
+# started from inside a drone has HIVE_DRONE, HC_HIVE_ROLE, HERDR_PANE_ID and more), so each test
+# starts from the defaults and sets only what it means to.
 hive_env_clean() {
   local v
-  for v in $(compgen -v | grep -E '^(HIVE_|HERDR_|FAKE_)'); do
+  for v in $(compgen -v | grep -E '^(HIVE_|HC_|HERDR_|FAKE_)'); do
     unset "$v" 2>/dev/null
   done
   unset CLAUDE_CONFIG_DIR KIND NO_COLOR

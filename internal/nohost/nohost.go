@@ -1,5 +1,6 @@
-// Package nohost keeps the machine's own programs out of a package's tests where a CI runner has
-// none of them: a test that passes only because herdr happens to be installed here fails there.
+// Package nohost keeps the machine's own programs and the caller's session out of a package's tests
+// where a CI runner has none of them: a test that passes only because herdr happens to be installed
+// here fails there, and one started from a drone's terminal must not act as that drone.
 package nohost
 
 import (
@@ -26,6 +27,22 @@ func HideHerdr() (cleanup func()) {
 	return func() {
 		for _, m := range mirrors {
 			os.RemoveAll(m)
+		}
+	}
+}
+
+// sessionPrefixes name what a swarm terminal and the agent in it put into the environment.
+var sessionPrefixes = []string{"HIVE_", "HC_", "HERDR_", "OSC7577_", "CLAUDE", "CODEX_", "OPENCODE_"}
+
+// DropSession unsets every variable of the session the tests were started from: its role, drone and
+// front, and the live swarm's HIVE_DIR. Call it from TestMain; a test sets what it needs itself.
+func DropSession() {
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		for _, p := range sessionPrefixes {
+			if strings.HasPrefix(k, p) {
+				os.Unsetenv(k)
+			}
 		}
 	}
 }
