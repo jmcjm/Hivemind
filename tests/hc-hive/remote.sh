@@ -55,6 +55,13 @@ lossy() {
   kill "$pid"
   [ -e "$SB/dropped" ] && return $rc
 }
+# ended_waiting <command...>: the command starts a terminal and is ended once the core's answer to that is
+# held back; false when it did not wait for the answer.
+ended_waiting() {
+  HOLD=1 lossy terminal.run bash -c 'dropped=$1; shift; "$@" &
+    while kill -0 $! && [ ! -e "$dropped" ]; do sleep 0.1; done; kill $!; wait $!' _ "$SB/dropped" "$@"
+  [ $? = 143 ] # SIGTERM
+}
 
 if part 10; then
 echo "--- 19a. brief, report, answer, and a second task by letter"
@@ -122,8 +129,7 @@ check "and gives it to that one" wait_for 90 grep -qs 'far3 second' "$H/drones/f
 wait_for 60 idle box/far3; wait_for 60 mailbox_empty far3
 rbrief far7 "FAKE-RUN: hc-hive send coord 'far7 asks' --body x
 $(done_with far7 'far7 first')"
-HOLD=1 lossy terminal.run timeout 6 hc-hive task far7 "$SB/work/far7.md" --on box --cwd "$FW"
-check "task far7 is ended while it waits for the answer" test $? = 124
+check "task far7 is ended while it waits for the answer" ended_waiting hc-hive task far7 "$SB/work/far7.md" --on box --cwd "$FW"
 check "far7's letter is read" wait_for 30 read_letter far7 msg 'far7 asks'
 check "and its report" wait_for 60 acked far7
 check "none was refused" test "$(letter_in hc-hive link 'far7')" = 0
@@ -150,8 +156,7 @@ echo "--- 19d. drones that end"
 rbrief fast "FAKE-RUN: while [ ! -e $FW/gofast ]; do sleep 0.2; done; hc-hive send coord 'fast asks' --body x
 $(done_with fast 'fast first')
 FAKE-RUN: sleep 600"
-HOLD=1 lossy terminal.run timeout 4 hc-hive task fast "$SB/work/fast.md" --on box --cwd "$FW"
-check "task fast is ended while it waits for the answer" test $? = 124
+check "task fast is ended while it waits for the answer" ended_waiting hc-hive task fast "$SB/work/fast.md" --on box --cwd "$FW"
 check "the coordinator goes too" sb hc kill hive-coord
 check "nobody here knows fast's terminal" test -z "$(json "$H/drones/fast/meta.json" 'd["terminal"]')"
 touch "$FW/gofast"

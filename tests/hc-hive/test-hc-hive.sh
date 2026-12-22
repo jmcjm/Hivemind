@@ -820,7 +820,7 @@ envbrief dc "$SB/work/dc.md"
 full_refused() { ! sb hc-hive task dc "$SB/work/dc.md" --account spare 2>"$SB/refusal.txt" && grep -q 'account spare has no room' "$SB/refusal.txt"; }
 check "a named account without room is refused" full_refused
 check "nothing was started for dc" test ! -e "$H/drones/dc/meta.json"
-wait_for 60 idle da
+wait_for 60 acked da; wait_for 60 mailbox_empty da; wait_for 60 idle da # the answer to its report gives it one more turn
 envbrief da "$SB/work/da2.md"
 moved_refused() { ! sb hc-hive task da "$SB/work/da2.md" --account default 2>"$SB/refusal.txt" && grep -q 'runs on account alt' "$SB/refusal.txt"; }
 check "--account for a running drone on another account is refused" moved_refused
