@@ -64,12 +64,19 @@ func (e *RPCError) Error() string {
 
 // NotFound reports whether err is the core's word that there is no such terminal, not a failure to
 // answer.
-func NotFound(err error) bool {
+func NotFound(err error) bool { return Kind(err) == "not_found" }
+
+// Kind is the kind of error the core answered with (not_found, name_taken, unavailable …), "" when
+// err is no answer of the core's.
+func Kind(err error) string {
 	var re *RPCError
 	var data struct {
 		Kind string `json:"kind"`
 	}
-	return errors.As(err, &re) && json.Unmarshal(re.Data, &data) == nil && data.Kind == "not_found"
+	if !errors.As(err, &re) || json.Unmarshal(re.Data, &data, json.RejectUnknownMembers(false)) != nil {
+		return ""
+	}
+	return data.Kind
 }
 
 // ErrNoCore is a core that is not running and could not be started.
@@ -90,6 +97,7 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 		return fmt.Errorf("%w (%s): %v", ErrNoCore, c.socket(), err)
 	}
 	defer conn.Close()
+	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	if dl, ok := ctx.Deadline(); ok {
 		conn.SetDeadline(dl)
 	}
@@ -107,7 +115,10 @@ func (c *Client) Call(ctx context.Context, method string, params, out any) error
 	}
 	line, err := bufio.NewReaderSize(conn, 1<<16).ReadBytes('\n')
 	if err != nil {
-		return fmt.Errorf("hc: %s: no answer: %v", method, err)
+		if ctx.Err() != nil {
+			err = ctx.Err()
+		}
+		return fmt.Errorf("hc: %s: no answer: %w", method, err)
 	}
 	var resp struct {
 		Result jsontext.Value `json:"result"`
@@ -238,7 +249,11 @@ type Run struct {
 	OutliveParent bool              `json:"outlive_parent,omitempty"`
 	NoNotify      bool              `json:"no_notify,omitempty"`
 	Keep          bool              `json:"keep,omitempty"`
-	Caller        string            `json:"caller,omitempty"`
+	// Caller is the terminal that starts this one. Of the terminals here only the caller can be the
+	// parent of one on another machine: there Parent names a terminal of that machine.
+	Caller string `json:"caller,omitempty"`
+	// On is the machine to run on ("" here), one of Machines.
+	On string `json:"on,omitempty"`
 }
 
 // Start runs r and returns the new terminal.
@@ -268,6 +283,60 @@ func (c *Client) List(ctx context.Context, labels map[string]string, all bool) (
 		All    bool              `json:"all"`
 	}{labels, all}, &r)
 	return r.Terminals, err
+}
+
+// Machine is another machine added to this core (hc machine add), and its line now.
+type Machine struct {
+	// ID is that machine's core's, and stays; Name is what this core calls it, the first part of its
+	// terminals' addresses (name/t7), and can change.
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	State   string `json:"state"` // connecting, connected, needs_login, unreachable
+	Version string `json:"version"`
+	// KeepsRunning is whether its terminals outlive a logout there; nil when unknown.
+	KeepsRunning *bool  `json:"keeps_running_after_logout"`
+	LingerUser   string `json:"logout_linger_user"`
+}
+
+// Connected reports whether the machine answers, as far as the core knows.
+func (m Machine) Connected() bool { return m.State == "connected" }
+
+// Machines lists the machines added to this core.
+func (c *Client) Machines(ctx context.Context) ([]Machine, error) {
+	var r struct {
+		Machines []Machine `json:"machines"`
+	}
+	err := c.Call(ctx, "machine.list", struct{}{}, &r)
+	return r.Machines, err
+}
+
+// ExecResult is what a program run by Exec wrote, and how it ended.
+type ExecResult struct {
+	Code      *int   `json:"code"` // nil when a signal ended it
+	Stdout    []byte `json:"stdout"`
+	Stderr    []byte `json:"stderr"`
+	Truncated bool   `json:"truncated"`
+	TimedOut  bool   `json:"timed_out"`
+}
+
+// ExecInputLimit is how much the core takes as a program's stdin.
+const ExecInputLimit = 8 << 20
+
+// Exec runs a line of sh on machine on, without a terminal, with input as its stdin. It ends when
+// ctx does, on the machine too. A nonzero exit is a result, not an error.
+func (c *Client) Exec(ctx context.Context, on, line string, input []byte) (ExecResult, error) {
+	p := struct {
+		On      string  `json:"on"`
+		Line    string  `json:"line"`
+		Input   []byte  `json:"input"`
+		Timeout float64 `json:"timeout,omitempty"`
+	}{On: on, Line: line, Input: input}
+	if dl, ok := ctx.Deadline(); ok {
+		p.Timeout = max(1, time.Until(dl).Seconds())
+	}
+	var r ExecResult
+	err := c.Call(ctx, "machine.exec", p, &r)
+	return r, err
 }
 
 // Kill ends a terminal's program and returns what was observed.
