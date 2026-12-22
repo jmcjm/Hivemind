@@ -17,7 +17,6 @@ import (
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/engine"
-	"github.com/jmcjm/Hivemind/internal/engine/codex"
 	"github.com/jmcjm/Hivemind/internal/engine/opencode"
 	"github.com/jmcjm/Hivemind/internal/hooks"
 	"github.com/jmcjm/Hivemind/internal/mail"
@@ -26,7 +25,7 @@ import (
 
 // opencodeEngine is opencode, on today's hive's engine for it: the per-drone config
 // (instructions, deny list, model) and the server plugin that reports turn ends are the same.
-// Its own here are the launcher (DroneRun), which reports the way back to the core, and the TUI
+// Its own here are the launcher (AgentRun), which reports the way back to the core, and the TUI
 // plugin (opencode/tui.ts), which hands over the brief and the letters.
 type opencodeEngine struct{}
 
@@ -43,14 +42,19 @@ var opencodeSettings = []string{"HIVE_OPENCODE_DENY", "HIVE_OPENCODE_RULES", "HI
 
 func (opencodeEngine) title() string { return "opencode" }
 
-// runsLauncher reports whether a command line is an opencode or codex drone's: the launcher, or
+// waitsForBrief: the plugin hands it over and says so.
+func (opencodeEngine) waitsForBrief(s *Session) bool { return s.PromptID != "" && !s.Briefed }
+
+func (opencodeEngine) events() (engine.Engine, bool) { return opencode.Engine{}, false }
+
+// runsLauncher reports whether a command line is an opencode or codex agent's: the launcher, or
 // the opencode it becomes.
 func runsLauncher(argv []string) bool {
 	return len(argv) > 0 && filepath.Base(argv[0]) == "opencode" || len(argv) == 3 && argv[1] == launcherCmd
 }
 
-// launcherCmd is the hidden command a drone's terminal runs for an engine that cannot report its
-// own way back (DroneRun).
+// launcherCmd is the hidden command an agent's terminal runs for an engine that cannot report its
+// own way back (AgentRun).
 const launcherCmd = "drone-run"
 
 func (opencodeEngine) check(e *Env, name string, o *TaskOptions, running bool) error {
@@ -126,11 +130,11 @@ func (e *Env) setting(s *Session) func(key string) (string, bool) {
 	}
 }
 
-// recordUsed adds to drone s's record those of keys it lacks and hive.conf sets: this start uses
+// recordUsed adds to s, the record of a, those of keys it lacks and hive.conf sets: this start uses
 // them, and a later task is compared with what the drone runs on. Called once the engine's check has
 // passed: the record wins over hive.conf, so a refused value in it could not be corrected there. A
 // record that cannot be written does not hold up the start.
-func (e *Env) recordUsed(s *Session, keys []string) {
+func (e *Env) recordUsed(a agent, s *Session, keys []string) {
 	add := func(s *Session) (added bool) {
 		for _, k := range keys {
 			if _, ok := s.Settings[k]; ok {
@@ -148,8 +152,8 @@ func (e *Env) recordUsed(s *Session, keys []string) {
 	if !add(s) {
 		return
 	}
-	if err := e.update(s.Name, s.Terminal, func(s *Session) { add(s) }); err != nil {
-		fmt.Fprintf(e.Err, "%s: cannot record the settings of %s: %v\n", launcherCmd, s.Name, err)
+	if err := a.update(s.Terminal, func(s *Session) { add(s) }); err != nil {
+		fmt.Fprintf(e.Err, "%s: cannot record the settings of %s: %v\n", launcherCmd, a.name, err)
 	}
 }
 
@@ -194,12 +198,12 @@ func opencodeIDs(now time.Time) (session, prompt string) {
 }
 
 func (e *Env) opencodeLaunch(s *Session) launch {
-	return e.launcher(s, "opencode, "+s.Model)
+	return e.launcher(s.Name, s, "opencode, "+s.Model)
 }
 
-// launcher is a terminal that runs DroneRun.
-func (e *Env) launcher(s *Session, where string) launch {
-	s.Argv = []string{e.Exe, launcherCmd, s.Name}
+// launcher is a terminal that runs AgentRun for the agent called name, s on record.
+func (e *Env) launcher(name string, s *Session, where string) launch {
+	s.Argv = []string{e.Exe, launcherCmd, name}
 	return launch{argv: s.Argv, where: where}
 }
 
@@ -238,35 +242,43 @@ func (e *Env) installPlugins() error {
 	return nil
 }
 
-// DroneRun is the program of an opencode or codex drone's terminal (for codex: codexRun). It tells
-// the core how to bring the terminal back (OSC 7577) and becomes opencode, in the same process. The
-// command it reports is itself: whether the brief is still to be handed over is read from meta.json
-// at each start, so the report holds before opencode has made the session. opencode drops the
-// core's report token from its environment on purpose; here it never gets that far.
-func (e *Env) DroneRun(name string) error {
-	s, err := e.recorded(name, e.Getenv("HC_TERMINAL_ID"))
+// AgentRun is the program of an opencode or codex agent's terminal: a drone's, or the coordinator's
+// ("coord"). It tells the core how to bring the terminal back (OSC 7577) and runs the agent. The
+// command it reports is itself: what the agent goes on with is read from the record at each start.
+func (e *Env) AgentRun(name string) error {
+	a := e.agentNamed(name)
+	s, err := a.recorded(e.Getenv("HC_TERMINAL_ID"))
 	if err != nil {
 		return err
 	}
-	if s.Engine == EngineCodex {
-		return e.codexRun(s)
+	eng, err := engineNamed(s.Engine)
+	if err != nil {
+		return err
 	}
-	if s.Engine != EngineOpencode {
-		return Die("%s: drone %s runs on %s, which needs no launcher", launcherCmd, name, s.engineName())
+	l, ok := eng.(launcherEngine)
+	if !ok {
+		return Die("%s: %s runs on %s, which needs no launcher", launcherCmd, name, s.engineName())
 	}
+	return l.run(e, a, s)
+}
+
+// run becomes opencode, in the same process. Whether the brief is still to be handed over is read
+// from meta.json, so the report to the core holds before opencode has made the session. opencode
+// drops the core's report token from its environment on purpose; here it never gets that far.
+func (opencodeEngine) run(e *Env, a agent, s *Session) error {
 	bin, err := exec.LookPath("opencode")
 	if err != nil {
 		return Die("%s: opencode is not on PATH", launcherCmd)
 	}
 	spec := e.opencodeSpec(s)
-	if err := writePrompt(filepath.Join(spec.DroneDir, opencode.ProtocolFile), e.dronePrompt(name)); err != nil {
-		return Die("%s: cannot write the protocol of %s: %v", launcherCmd, name, err)
+	if err := writePrompt(filepath.Join(spec.DroneDir, opencode.ProtocolFile), a.prompt(e)); err != nil {
+		return Die("%s: cannot write the protocol of %s: %v", launcherCmd, a.name, err)
 	}
 	l, err := opencode.Engine{}.Launch(spec)
 	if err != nil {
 		return Die("%s: %v", launcherCmd, err)
 	}
-	e.recordUsed(s, opencodeSettings)
+	e.recordUsed(a, s, opencodeSettings)
 	plugins, _ := json.Marshal(map[string][]string{"plugins": {filepath.Join(e.Machine.Dir, tuiPluginDir)}})
 	env := processEnv()
 	maps.Copy(env, l.Env)
@@ -314,19 +326,6 @@ func environ(env map[string]string) []string {
 	return out
 }
 
-// recorded is drone name's record once it names terminal: the start or revive that made the
-// terminal writes it a moment after the terminal runs.
-func (e *Env) recorded(name, terminal string) (*Session, error) {
-	for until := time.Now().Add(15 * time.Second); ; time.Sleep(50 * time.Millisecond) {
-		if s, err := e.drone(name); err == nil && s != nil && terminal != "" && s.Terminal == terminal {
-			return s, nil
-		}
-		if time.Now().After(until) {
-			return nil, Die("%s: drone %s is not recorded in terminal %q", launcherCmd, name, terminal)
-		}
-	}
-}
-
 // droneEvent is the hook of an opencode drone's plugins and of a codex drone: a turn's end or
 // failure becomes the letter a Claude Code drone's Stop hook sends, a needed decision a letter of
 // its own, "briefed" records that opencode has the brief, and codex's session-start its thread. An
@@ -336,9 +335,9 @@ func (e *Env) droneEvent(name string, args []string, stdin io.Reader, stdout io.
 	if len(args) == 0 {
 		return 0
 	}
-	terminal := e.Getenv("HC_TERMINAL_ID")
+	a, terminal := e.agentNamed(name), e.Getenv("HC_TERMINAL_ID")
 	if args[0] == "briefed" {
-		if e.update(name, terminal, func(s *Session) { s.Briefed = true }) != nil {
+		if a.update(terminal, func(s *Session) { s.Briefed = true }) != nil {
 			return 1
 		}
 		return 0
@@ -347,9 +346,13 @@ func (e *Env) droneEvent(name string, args []string, stdin io.Reader, stdout io.
 	if err != nil || s == nil || s.Terminal != terminal {
 		return 0
 	}
-	var eng engine.Engine = opencode.Engine{}
-	if s.Engine == EngineCodex {
-		eng = codex.Engine{}
+	de, err := engineNamed(s.Engine)
+	if err != nil {
+		return 0
+	}
+	eng, namesSession := de.events()
+	if eng == nil {
+		return 0
 	}
 	ev, ok, err := eng.ParseEvent(engine.HookKind(args[0]), stdin)
 	if err != nil || !ok {
@@ -357,8 +360,7 @@ func (e *Env) droneEvent(name string, args []string, stdin io.Reader, stdout io.
 	}
 	switch ev.Kind {
 	case engine.SessionStarted:
-		// The session opencode's plugin names is not looked at: its id is task's.
-		if s.Engine == EngineCodex && ev.SessionID != "" && e.update(name, terminal, func(s *Session) { s.SessionID = ev.SessionID }) != nil {
+		if namesSession && ev.SessionID != "" && a.update(terminal, func(s *Session) { s.SessionID = ev.SessionID }) != nil {
 			return 1
 		}
 	case engine.TurnEnded:

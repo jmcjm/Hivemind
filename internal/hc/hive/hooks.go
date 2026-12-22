@@ -23,13 +23,14 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// payload is the part of a Claude Code hook's input the hooks read.
+// payload is the part of a Claude Code or codex hook's input the hooks read.
 type payload struct {
 	SessionID      string `json:"session_id"`
 	Event          string `json:"hook_event_name"`
 	AgentID        string `json:"agent_id"`
 	Source         string `json:"source"` // SessionStart: startup, resume, clear, compact
 	TranscriptPath string `json:"transcript_path"`
+	Prompt         string `json:"prompt"` // UserPromptSubmit
 }
 
 func readPayload(b []byte) payload {
@@ -71,9 +72,17 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	case name == "coord-ear" && role == RoleCoord && drone == "":
 		return e.ear(hookOwner(), e.Front.Mailbox("coord"), forget, true, stderr)
 	case name == "coord-prompt" && coord:
-		e.promptReminder(stdout)
+		// codex takes a letter's line as a prompt; the ear has put the mail reminder on it.
+		if !strings.HasPrefix(p.Prompt, "HIVE-MAIL ") {
+			e.promptReminder(stdout)
+		}
 	case name == "remote-turn" && coord && len(args) == 2:
 		e.remoteTurn(args[0], args[1])
+	case name == "coord-session" && coord: // codex, whose launcher reports the way back
+		if p.SessionID != "" {
+			e.self().update(e.Getenv("HC_TERMINAL_ID"), func(s *Session) { s.SessionID = p.SessionID })
+		}
+		e.creedInject(p.Source, stdout)
 	case name == "coord-compact" && coord:
 		e.compactBrief(stdout)
 	case name == "coord-creed" && coord:
@@ -111,19 +120,19 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		return 0
 	}
 	defer unlock()
-	toldPath := filepath.Join(box, ".ear.told")
 	if forget {
-		os.Remove(toldPath)
-	}
-	told := map[string]bool{}
-	for _, l := range strings.Split(string(mustRead(toldPath)), "\n") {
-		if l != "" {
-			told[l] = true
-		}
+		os.Remove(toldPath(box))
 	}
 	var lastStranded time.Time
-	// Held while the watch acts on a drone: the ear does not leave halfway through a revive.
+	// Held while the watch acts on a drone: the ear does not leave halfway through a revive. Let go
+	// once the watch is cancelled, for a launcher that listens again in the same process.
 	var busy sync.Mutex
+	leaves := false
+	defer func() {
+		if leaves {
+			busy.Unlock()
+		}
+	}()
 	if coord {
 		ctx, cancel := context.WithCancel(context.Background())
 		defer cancel()
@@ -136,6 +145,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 			e.strandedMail()
 		}
 		var fresh []mail.Entry
+		told := toldIn(box) // each time: codexLine.ended takes letters off it
 		for _, en := range mail.Classify(mail.List(box), false) {
 			if en.Loud && !told[filepath.Base(en.Path)] {
 				fresh = append(fresh, en)
@@ -144,7 +154,8 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		if len(fresh) > 0 {
 			// A burst is told in one line: give its other letters a moment to land.
 			time.Sleep(tick)
-			fresh = fresh[:0]
+			toldMu.Lock()
+			fresh, told = fresh[:0], toldIn(box)
 			var keep []string
 			for _, en := range mail.Classify(mail.List(box), false) {
 				b := filepath.Base(en.Path)
@@ -153,7 +164,8 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 					fresh = append(fresh, en)
 				}
 			}
-			tmpfile.Write(toldPath, ".ear.told.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
+			writeTold(box, keep)
+			toldMu.Unlock()
 			if len(fresh) == 0 { // read meanwhile: nothing to tell
 				continue
 			}
@@ -164,6 +176,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 				}
 			}
 			busy.Lock()
+			leaves = true
 			fmt.Fprintln(stderr, line)
 			return 2
 		}
@@ -172,6 +185,27 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		}
 		time.Sleep(tick)
 	}
+}
+
+// toldPath is the list of the letters in box its ear has told of, by file name.
+func toldPath(box string) string { return filepath.Join(box, ".ear.told") }
+
+// toldMu is held from a read of the list to the write that follows from it: in a codex agent's
+// launcher the ear and the codexLine both change it.
+var toldMu sync.Mutex
+
+func toldIn(box string) map[string]bool {
+	told := map[string]bool{}
+	for _, l := range strings.Split(string(mustRead(toldPath(box))), "\n") {
+		if l != "" {
+			told[l] = true
+		}
+	}
+	return told
+}
+
+func writeTold(box string, letters []string) {
+	tmpfile.Write(toldPath(box), ".ear.told.", []byte(strings.Join(letters, "\n")+"\n"), 0o644)
 }
 
 // earLock takes the mailbox's ear lock for owner. Held for the same owner, the ear runs already.

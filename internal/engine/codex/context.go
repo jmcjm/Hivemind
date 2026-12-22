@@ -48,42 +48,49 @@ func (Engine) ContextTokens(_ context.Context, m *drone.Meta) (int, error) {
 // rollout holds no token count; the format is codex's own and not a stable interface, so a line
 // that does not read is skipped.
 func RolloutContext(path string) (int, bool) {
+	n, _, ok := RolloutUsage(path)
+	return n, ok
+}
+
+// RolloutUsage is RolloutContext with the size of the model's context window as the same event
+// names it, 0 when it does not.
+func RolloutUsage(path string) (tokens, window int, ok bool) {
 	f, err := os.Open(path)
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return 0, false
+		return 0, 0, false
 	}
 	size := fi.Size()
 	for _, chunk := range []int64{4 << 20, 32 << 20, size} {
 		start := max(size-chunk, 0)
 		data := make([]byte, size-start)
 		if _, err := f.ReadAt(data, start); err != nil && err != io.EOF {
-			return 0, false
+			return 0, 0, false
 		}
 		lines := bytes.Split(data, []byte{'\n'})
 		for i := len(lines) - 1; i >= 0; i-- {
-			if n, ok := tokenCount(lines[i]); ok {
-				return n, true
+			if n, window, ok := tokenCount(lines[i]); ok {
+				return n, window, true
 			}
 		}
 		if start == 0 {
 			break
 		}
 	}
-	return 0, false
+	return 0, 0, false
 }
 
 var tokenCountTok = []byte(`"token_count"`)
 
 // tokenCount reads one rollout line: an event_msg token_count whose info is set (codex writes
 // info null before the first model call of a thread).
-func tokenCount(line []byte) (int, bool) {
+func tokenCount(line []byte) (tokens, window int, ok bool) {
 	if !bytes.Contains(line, tokenCountTok) {
-		return 0, false
+		return 0, 0, false
 	}
 	var l struct {
 		Type    string `json:"type"`
@@ -94,14 +101,15 @@ func tokenCount(line []byte) (int, bool) {
 					Input  int `json:"input_tokens"`
 					Output int `json:"output_tokens"`
 				} `json:"last_token_usage"`
+				Window int `json:"model_context_window"`
 			} `json:"info"`
 		} `json:"payload"`
 	}
 	if json.Unmarshal(line, &l) != nil || l.Type != "event_msg" || l.Payload.Type != "token_count" || l.Payload.Info == nil {
-		return 0, false
+		return 0, 0, false
 	}
 	n := l.Payload.Info.Last.Input + l.Payload.Info.Last.Output
-	return n, n > 0
+	return n, l.Payload.Info.Window, n > 0
 }
 
 // HoldTurn is a Stop hook's block decision: codex continues the turn with reason as the model's

@@ -88,12 +88,15 @@ func completions(root *cobra.Command) {
 		case "gate":
 			c.ValidArgsFunction = gateWords
 		case "hook":
-			c.ValidArgsFunction = positions(words("coord-ear", "drone-ear", "drone-stop", "drone-event", "drone-deny", "resume"))
+			c.ValidArgsFunction = positions(words("coord-ear", "coord-session", "drone-ear", "drone-stop", "drone-event", "drone-deny", "resume"))
 		case "drone-run":
 			c.ValidArgsFunction = positions((*hive.Env).DroneNames)
 		case "plugin run":
 			c.ValidArgsFunction = positions(func(e *hive.Env) []string { return plugin.Names(e.Cfg) })
-		case "coord-start", "inbox", "install", "version", "state", "plugin", "outpost":
+		case "coord-start":
+			c.ValidArgsFunction = cobra.NoFileCompletions
+			flag(c, "engine", words(hive.CoordEngines...))
+		case "inbox", "install", "version", "state", "plugin", "outpost":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 		}
 		for _, name := range []string{"model", "remote-control", "body", "kind"} {

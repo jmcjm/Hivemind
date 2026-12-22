@@ -98,6 +98,9 @@ chmod +x hc-hive_linux_amd64
 hc-hive coord-start
 ```
 
+`hc-hive coord-start --engine codex` runs the coordinator on codex instead of Claude Code:
+[what differs](docs/engines.md#a-coordinator-on-codex).
+
 From source: `go build -o bin/hc-hive ./cmd/hc-hive && ./bin/hc-hive install`.
 
 `hc-hive install` puts the binary in `~/.local/bin/hc-hive` and keeps the one it replaces as
@@ -182,7 +185,7 @@ files hive runs with its defaults.
   coordinator's style card, watching outside sources
 - [docs/remote-control.md](docs/remote-control.md): the coordinator from a phone or a browser, and
   messages between coordinators on different computers
-- [docs/engines.md](docs/engines.md): opencode and codex drones
+- [docs/engines.md](docs/engines.md): opencode and codex drones, and a coordinator on codex
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, causes and fixes
 - Plugins: [ClickUp](docs/clickup-plugin.md), [Slack](docs/slack-plugin.md),
   [peers](docs/peers.md), [plugin protocol](docs/plugin-protocol.md)

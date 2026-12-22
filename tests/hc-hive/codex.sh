@@ -7,21 +7,6 @@
 echo "=== 17. codex drones"
 check "a coordinator comes up" coord_up
 mkdir -p "$SB/work/cx"
-# cx_home <dir> [out]: a codex account, signed in unless "out". The [tui] key is one codex writes itself.
-cx_home() {
-  mkdir -p "$1"
-  cat >"$1/config.toml" <<EOF
-model = "config-model"
-model_provider = "standin"
-[model_providers.standin]
-name = "standin"
-base_url = "http://127.0.0.1:$SB_PORT/v1"
-wire_api = "responses"
-[tui]
-screen_reader_detection_done = true
-EOF
-  [ "${2:-}" = out ] || printf '{"OPENAI_API_KEY":"%s"}\n' "$SB_KEY" >"$1/auth.json"
-}
 cx_home "$SB/home/.codex"
 cx_home "$SB/home/.codex-second"
 cx_home "$SB/home/.codex-gone" out
@@ -88,8 +73,10 @@ wait_for 30 idle c2
 cxbrief c7 'FAKE-RUN: sleep 60'
 check "task c7" cxtask c7 --model fake-1
 check "c7 works" wait_for 30 cx_works c7
-sleep 2
+check "a letter while its command runs" sb hc-hive send c7 'before esc' --body x
+sleep 3
 check "a person presses Esc" sb hc keys c7 esc
+check "c7 reads the letter that waited" wait_for 60 mailbox_empty c7
 check "its turn stops" wait_for 30 idle c7
 check "a letter for c7" sb hc-hive send c7 'after esc' --body x
 check "c7 reads it" wait_for 60 mailbox_empty c7

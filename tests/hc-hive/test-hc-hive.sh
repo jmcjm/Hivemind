@@ -74,6 +74,9 @@
 #      shells or long in one turn is reported once per state; one that reported or was killed never.
 #  19. drones on another machine (remote.sh, two cores): brief, report and letters both ways, a line that
 #      breaks, answers that are lost, drones that end, refusals, that machine's own hc-hive, forged letters.
+#  20. a coordinator on codex (coord-codex.sh): mail before the first prompt, beside a draft, mid-turn
+#      and after /new, compactions, the context guard, restarts, drones under it and their deaths, and
+#      which engine a coord-start picks.
 #
 # usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
 #                                     every part. A part has a sandbox of its own and needs nothing
@@ -86,7 +89,7 @@ HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CACHE=${HC_HIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hc-hive-tests}
 
-PARTS=11
+PARTS=13
 if [ $# = 0 ]; then
   source "$ROOT/tests/lib/parallel.sh"
   "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
@@ -277,6 +280,22 @@ swarm_up() {
 }
 # coord_up: a coordinator alone.
 coord_up() { sb hc-hive coord-start && wait_for 60 idle hive-coord; }
+
+# cx_home <dir> [out]: a codex account, signed in unless "out". The [tui] key is one codex writes itself.
+cx_home() {
+  mkdir -p "$1"
+  cat >"$1/config.toml" <<EOF
+model = "config-model"
+model_provider = "standin"
+[model_providers.standin]
+name = "standin"
+base_url = "http://127.0.0.1:$SB_PORT/v1"
+wire_api = "responses"
+[tui]
+screen_reader_detection_done = true
+EOF
+  [ "${2:-}" = out ] || printf '{"OPENAI_API_KEY":"%s"}\n' "$SB_KEY" >"$1/auth.json"
+}
 
 printf -- '- Work only inside the sandbox.\n' >"$SB/herdr-hive/rules/sandbox.md"
 cd "$SB/work" || exit 2
@@ -1109,6 +1128,7 @@ if part 6 || part 7; then source "$HERE/opencode.sh"; fi
 if part 8; then source "$HERE/codex.sh"; fi
 if part 9; then source "$HERE/stuck.sh"; fi
 if part 10 || part 11; then source "$HERE/remote.sh"; fi
+if part 12 || part 13; then source "$HERE/coord-codex.sh"; fi
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

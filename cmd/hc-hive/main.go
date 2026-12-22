@@ -111,8 +111,8 @@ func newRoot() *cobra.Command {
 
 	var co hive.LaunchOptions
 	coordStart := &cobra.Command{
-		Use:   "coord-start [--fresh] [--model M] [--remote-control[=name]] [-- <claude args>...]",
-		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space), with Remote Control",
+		Use:   "coord-start [--fresh] [--engine E] [--model M] [--remote-control[=name]] [-- <claude args>...]",
+		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space), on Claude Code with Remote Control",
 		Long: "Start the coordinator in a terminal of its own (the app shows it in a 'hive' space).\n\n" +
 			"While it runs, its mail listener watches the front's drones: a letter wakes it when one ended without\n" +
 			"a report, or is stuck: silent since its start, blocked on a dialog, idle without a\n" +
@@ -132,6 +132,8 @@ func newRoot() *cobra.Command {
 	}
 	launchFlags(coordStart, &co)
 	coordStart.Flags().Lookup("remote-control").Usage = "the session's name in Claude Code's Remote Control, which is always on (default: hive-coord, hive-coord-<front> in a named front)"
+	coordStart.Flags().Lookup("model").Usage = "the model (Claude Code: default opus, HIVE_COORD_MODEL; codex: default the account's own)"
+	coordStart.Flags().StringVar(&co.Engine, "engine", "", "the agent the coordinator runs on: claude or codex (default: a lost coordinator's own, else claude)")
 	coordStart.Flags().BoolVar(&co.Fresh, "fresh", false, "start a new conversation although the lost coordinator's could be resumed")
 
 	var to hive.TaskOptions
@@ -221,7 +223,7 @@ func newRoot() *cobra.Command {
 	revive.Flags().BoolVar(&ro.Force, "force", false, "revive on a named account that has no room")
 
 	hook := &cobra.Command{
-		Use:    "hook <coord-ear|drone-ear|drone-stop|drone-event|drone-deny|resume>",
+		Use:    "hook <coord-ear|coord-session|drone-ear|drone-stop|drone-event|drone-deny|resume>",
 		Short:  "a hook of the settings files and plugins hc-hive writes",
 		Hidden: true,
 		// The opencode plugin and codex's hooks are today's hive's too: they name their --engine.
@@ -248,8 +250,8 @@ func newRoot() *cobra.Command {
 	}
 
 	droneRun := &cobra.Command{
-		Use:    "drone-run <drone>",
-		Short:  "the program of an opencode or codex drone's terminal: reports how to resume it, then runs the agent",
+		Use:    "drone-run <drone|coord>",
+		Short:  "the program of an opencode or codex agent's terminal: reports how to resume it, then runs the agent",
 		Hidden: true,
 		Args:   cobra.ExactArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -257,7 +259,7 @@ func newRoot() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			return e.DroneRun(args[0])
+			return e.AgentRun(args[0])
 		},
 	}
 

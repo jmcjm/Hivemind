@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"cmp"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,7 +28,7 @@ var Engines = []string{EngineClaude, EngineOpencode, EngineCodex}
 // the command line, its environment, and the way back into a conversation. Briefs, mail, the ear,
 // the watch over deaths, fronts and plugins are the same for all of them. Instructions, the
 // resume report (OSC 7577) and the wake-up are the command line's business: hooks in a settings
-// file for Claude Code, the launcher (DroneRun) and plugins for an engine without them.
+// file for Claude Code, the launcher (AgentRun) and plugins for an engine without them.
 type droneEngine interface {
 	// title names the agent in letters and messages.
 	title() string
@@ -45,6 +46,17 @@ type droneEngine interface {
 	// revive is start for a drone that goes on in its conversation; it fills in s's new account
 	// and argv.
 	revive(e *Env, s *Session, o ReviveOptions) (launch, error)
+	// waitsForBrief reports whether s is not on record as having taken its brief.
+	waitsForBrief(s *Session) bool
+	// events is today's engine that reads the agent's hook events (droneEvent), nil for none, and
+	// whether the session they name is the drone's: the agent makes its id, not task.
+	events() (eng engine.Engine, namesSession bool)
+}
+
+// launcherEngine is an engine whose terminals run hc-hive's launcher (AgentRun): run becomes the
+// agent, or stays beside it until it ends.
+type launcherEngine interface {
+	run(e *Env, a agent, s *Session) error
 }
 
 // launch is what a drone's terminal runs.
@@ -84,9 +96,16 @@ func titleOf(s *Session) string {
 	return s.Engine
 }
 
-// agentIn reports whether a drone's agent, of any engine, is t's program or its foreground.
+// agentIn reports whether an agent of hc-hive's, of any engine, is t's program or its foreground.
 func agentIn(t core.Terminal) bool {
 	return claudeIn(t) || runsLauncher(t.Argv) || t.Foreground != nil && runsLauncher(t.Foreground.Argv)
+}
+
+// coordIn is agentIn for a coordinator, which does not run on opencode: a person may have started one
+// in the shell a lost coordinator left.
+func coordIn(t core.Terminal) bool {
+	launcher := func(argv []string) bool { return len(argv) == 3 && argv[1] == launcherCmd && argv[2] == "coord" }
+	return claudeIn(t) || launcher(t.Argv) || t.Foreground != nil && launcher(t.Foreground.Argv)
 }
 
 // droneLabels are the labels of a drone's terminal.
@@ -120,6 +139,12 @@ func (claudeEngine) account(e *Env, name string, o TaskOptions) (string, string,
 }
 
 func (claudeEngine) settings(*Env) map[string]string { return nil }
+
+// waitsForBrief is never true: Claude Code gets the brief on its command line, whatever a plugin
+// once left in its record.
+func (claudeEngine) waitsForBrief(*Session) bool { return false }
+
+func (claudeEngine) events() (engine.Engine, bool) { return nil, false }
 
 func (claudeEngine) start(e *Env, s *Session, o TaskOptions, accDir string) (launch, error) {
 	settings, err := e.writeSettings(RoleDrone)
@@ -174,6 +199,71 @@ func (e *Env) droneEnv(name string, l launch) map[string]string {
 		env[k] = v
 	}
 	return env
+}
+
+func (claudeEngine) coordCheck(e *Env, o *LaunchOptions) error {
+	if _, err := e.effort("HIVE_COORD_EFFORT"); err != nil {
+		return Die("coord-start: %v — nothing started", err)
+	}
+	if f := sessionFlag(o.Extra); f != "" {
+		return &ExitError{Code: 2, Msg: "coord-start: " + f + " after -- picks a conversation, which coord-start does itself: the lost coordinator's, or with --fresh a new one — nothing started"}
+	}
+	o.lift()
+	return nil
+}
+
+// coordResume keeps the lost coordinator's account and the options of its command line that this
+// coord-start does not name.
+func (claudeEngine) coordResume(e *Env, s, old *Session, t core.Terminal, o *LaunchOptions) bool {
+	dir, known := ranOn(old, t)
+	if !known {
+		dir = e.Getenv("CLAUDE_CONFIG_DIR")
+	}
+	if !e.accountsEngine().SeesSession(dir, old.SessionID) {
+		return false
+	}
+	s.ConfigDir = &dir
+	was := launchOptions(old.Argv)
+	o.Model = cmp.Or(o.Model, was.Model)
+	o.Effort = cmp.Or(o.Effort, was.Effort)
+	o.RemoteControl = cmp.Or(o.RemoteControl, was.RemoteControl)
+	if len(o.Extra) == 0 {
+		o.Extra = was.Extra
+	}
+	return true
+}
+
+func (claudeEngine) coordStart(e *Env, s *Session, o LaunchOptions, promptFile string) (launch, error) {
+	settings, err := e.writeSettings(RoleCoord)
+	if err != nil {
+		return launch{}, Die("coord-start: cannot write the coordinator's settings: %v", err)
+	}
+	if s.ConfigDir == nil {
+		dir := e.Getenv("CLAUDE_CONFIG_DIR")
+		s.ConfigDir = &dir
+	}
+	if s.SessionID == "" {
+		s.SessionID = newSessionID()
+	}
+	o.Model = cmp.Or(o.Model, e.Cfg.String("HIVE_COORD_MODEL", "opus"))
+	o.Effort = cmp.Or(o.Effort, e.Cfg.String("HIVE_COORD_EFFORT", ""))
+	o.RemoteControl = cmp.Or(o.RemoteControl, e.coordName())
+	s.Argv = onAccount(claudeArgv(settings, s.SessionID, promptFile, o), *s.ConfigDir)
+	accounts.EnsureTrusted(e.Machine.Home, *s.ConfigDir, s.Cwd)
+	return launch{argv: s.Argv, env: claudeEnv(*s.ConfigDir), labels: map[string]string{LabelSession: s.SessionID}}, nil
+}
+
+func (claudeEngine) transcript(*Env) func(string) (int64, int64, bool) { return nil }
+
+func (claudeEngine) ownerRules(e *Env, _ *Session) []string {
+	dir := e.Getenv("CLAUDE_CONFIG_DIR")
+	if dir == "" {
+		dir = filepath.Join(e.Machine.Home, ".claude")
+	}
+	if p := filepath.Join(dir, "CLAUDE.md"); regularFile(p) {
+		return []string{p}
+	}
+	return nil
 }
 
 // startDrone runs l as drone s's terminal, a child of the coordinator, and records it.

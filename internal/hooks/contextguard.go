@@ -31,16 +31,25 @@ func contextGuard(ctx context.Context, e *Env, _ []string) int {
 		return 0
 	}
 	path, sid := p.or("transcript_path", ""), p.or("session_id", "")
-	warn := int64(330000)
+	warn, set := int64(330000), false
 	if v, _ := e.Cfg.Get("HIVE_COORD_WARN_TOKENS"); v != "" {
 		if n, ok := pyIntText(v); ok {
-			warn = n
+			warn, set = n, true
 		}
 	}
 	if path == "" || !regular(path) {
 		return 0
 	}
-	tokens, ok := lastContext(path)
+	var tokens int64
+	var ok bool
+	if e.Context == nil {
+		tokens, ok = lastContext(path)
+	} else {
+		var own int64
+		if tokens, own, ok = e.Context(path); own > 0 && !set {
+			warn = own
+		}
+	}
 	if !ok {
 		return 0
 	}

@@ -91,7 +91,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	if err := e.startDrone(d, coord, l); err != nil {
 		return Die("revive: %v", err)
 	}
-	if err := e.record(d); err != nil {
+	if err := e.agentNamed(name).write(d); err != nil {
 		return Die("revive: cannot record drone %s: %v", name, err)
 	}
 	how := "in its conversation"

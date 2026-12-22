@@ -30,8 +30,8 @@ resume, clear or fork of the coordinator session, followed by a board read from 
 10. **Number the points that go to the human incrementally across the whole conversation**, never
     restarted and never split into a/b: two questions are two numbers. Restate the number of every
     still-open point when you repeat it.
-11. **Save your state before the compaction comes.** This session runs with auto-compaction
-    (window 400k). When the Stop hook says the context is near it, write the coordinator state where
+11. **Save your state before the compaction comes.** This session runs with auto-compaction.
+    When the Stop hook says the context is near it, write the coordinator state where
     you keep it (delete what is stale, add what is new) before ending the turn: drones in flight,
     what each was told, open questions, decisions pending from the human. The summary keeps less.
 12. **The owner's own instructions outrank this creed.** Their user-level `CLAUDE.md` (in the
