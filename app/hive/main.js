@@ -30,6 +30,11 @@ async function sh(cmd, args) {
   }
 }
 
+// `hive` and `hc-hive` for the default front. An app started from the desktop may have neither
+// ~/.local/bin (they and the `hc` they call) nor Homebrew's folder (`herdr`, which `hive` needs) in PATH.
+const swarm = (...cmd) => sh("sh", ["-c",
+  'export PATH="$PATH:$HOME/.local/bin:/home/linuxbrew/.linuxbrew/bin"; exec env -u HIVE_DIR -u HIVE_FRONT -u HIVE_DRONE "$@"', "sh", ...cmd]);
+
 const reportStatus = (text) => /^STATUS:\s*([A-Z]+)/m.exec(text ?? "")?.[1] ?? "";
 
 // accounts.conf: the thresholds the table shows; the ranking itself comes from `hive accounts`.
@@ -160,8 +165,8 @@ export default class Hive extends View {
     const H = home();
     const tui = `${H}/.herdr-hive`;
     const [hcState, table, cache, conf, hiveConf, log, queue, frontList] = await Promise.all([
-      sh("env", ["-u", "HIVE_DIR", "-u", "HIVE_FRONT", "-u", "HIVE_DRONE", "hc-hive", "state", "--json"]),
-      sh("env", ["-u", "HIVE_DIR", "-u", "HIVE_FRONT", "-u", "HIVE_DRONE", "hive", "accounts"]),
+      swarm("hc-hive", "state", "--json"),
+      swarm("hive", "accounts"),
       readTextFile(`${tui}/usage-cache.json`),
       readTextFile(`${tui}/accounts.conf`),
       readTextFile(`${tui}/hive.conf`),
