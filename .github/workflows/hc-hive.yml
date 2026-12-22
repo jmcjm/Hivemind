@@ -85,20 +85,27 @@ on:
       - "go.sum"
   workflow_dispatch:
 
+# A new push to a pull request ends the runs of the previous one; a run on main is never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
 jobs:
-  sandbox:
+  unit:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
       - name: zsh (the completion test presses a real Tab in it)
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq zsh
+        run: | # a mirror that hangs is given up after 5 s and asked again, not waited for
+          apt() { sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=5 -qq "$@"; }
+          apt install -y zsh || { apt update && apt install -y zsh; }
       - name: unit tests
         run: go test -count=1 ./cmd/hc-hive ./internal/hc/...
       - name: static binary
@@ -107,6 +114,24 @@ jobs:
         run: |
           go build -trimpath -ldflags "-s -w" -o hc-hive_linux_amd64 ./cmd/hc-hive
           grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
+
+  sandbox:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4, 5, 6, 7] # the suite refuses to run when this is not every part it has
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: zsh (one of the shells a coordinator comes back in, section 8b)
+        if: matrix.part == 3
+        run: | # a mirror that hangs is given up after 5 s and asked again, not waited for
+          apt() { sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=5 -qq "$@"; }
+          apt install -y zsh || { apt update && apt install -y zsh; }
       - name: unprivileged user namespaces (the sandbox's network namespace)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: pinned hc, Claude Code and opencode
@@ -115,7 +140,7 @@ jobs:
           path: ~/.cache/hc-hive-tests
           key: hc-hive-bins-${{ hashFiles('tests/hc-hive/fetch.sh') }}
       - name: sandbox suite
-        # About 4 minutes when it works; a broken Claude Code inside a live sandbox otherwise
+        # Under 2 minutes when it works; a broken Claude Code inside a live sandbox otherwise
         # waits out every check.
         timeout-minutes: 8
-        run: tests/hc-hive/test-hc-hive.sh
+        run: tests/hc-hive/test-hc-hive.sh ${{ matrix.part }}/${{ strategy.job-total }}

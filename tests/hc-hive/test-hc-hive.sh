@@ -67,8 +67,9 @@
 #  16. opencode drones (opencode.sh): brief, letters, status, restarts, failures, denied commands,
 #      one brief whatever is lost on the way, and starts that fail.
 #
-# usage: test-hc-hive.sh [claude|opencode]    only sections 1-15, or only section 16 (each run has
-#                                             a sandbox of its own, so the two can run side by side)
+# usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
+#                                     every part. A part has a sandbox of its own and needs nothing
+#                                     from the others, so they run side by side.
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -76,6 +77,20 @@ export LC_ALL=C.UTF-8 TZ=UTC
 HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CACHE=${HC_HIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hc-hive-tests}
+
+PARTS=7
+if [ $# = 0 ]; then
+  source "$ROOT/tests/lib/parallel.sh"
+  "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
+  one() { bash "$HERE/test-hc-hive.sh" "$1/$PARTS"; }
+  parallel "$PARTS" one $(seq "$PARTS")
+  exit
+fi
+# TOTAL is what the caller believes: a CI matrix with a part missing fails instead of skipping it.
+PART=${1%/*}
+[ "$1" = "$PART/$PARTS" ] && [[ " $(seq -s ' ' "$PARTS") " == *" $PART "* ]] ||
+  { echo "no part $1: the parts are 1/$PARTS to $PARTS/$PARTS" >&2; exit 2; }
+part() { [ "$1" -le "$PARTS" ] || { echo "part $1 of $PARTS never runs" >&2; exit 2; }; [ "$PART" = "$1" ]; }
 
 fails=0
 pass() { echo "ok    $*"; }
@@ -91,7 +106,7 @@ wait_for() {
   while ! "$@" 2>/dev/null; do
     [ $SECONDS -ge $until ] && return 1
     sb_alive || return 1
-    sleep 1
+    sleep 0.2
   done
 }
 
@@ -150,10 +165,115 @@ FAKE-RUN: printf 'STATUS: DONE\\n## Result\\n$2\\n' > $H/drones/$1/report.md
 EOF
 }
 
+# Every prompt a session got, from its transcript: a prompt of human origin that is not the
+# drone's brief pointer would be something typed into it.
+typed() { # typed <session-id>: human-origin prompts that are not a brief pointer; fails without a transcript
+  local f
+  [ -n "$1" ] && f=$(find -L "$SB/home" -path '*/projects/*' -name "$1.jsonl" | head -1)
+  [ -n "$f" ] || { echo "no transcript for '$1'" >&2; return 2; }
+  python3 -I - "$f" <<'EOF'
+import json, re, sys
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    if e.get("type") != "user" or (e.get("origin") or {}).get("kind") != "human":
+        continue
+    c = e["message"]["content"]
+    text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if b.get("type") == "text")
+    if not re.fullmatch(r"Read \S+/brief\.md and carry out the task it describes\.", text):
+        print(repr(text[:200]))
+EOF
+}
+untyped() { # untyped <label> <meta.json>
+  local out rc
+  out=$(typed "$(json "$2" 'd["session_id"]')"); rc=$?
+  check "nothing typed into the prompt of $1 (transcript)" test "$rc" = 0 -a -z "$out"
+  [ -n "$out" ] && echo "$out"
+}
+# api_untyped: every prompt the stand-in API saw is a brief pointer or a hook wake-up; fails when
+# it saw no request at all.
+api_untyped() {
+  local out
+  out=$(python3 -I - "$SB_API_LOG" <<'EOF'
+import json, re, sys
+n = 0
+for line in open(sys.argv[1]):
+    n += 1
+    e = json.loads(line)
+    for t in e.get("user_texts") or []:
+        if t.startswith("<") or t.startswith("(Bash") or t.startswith("──") or t.startswith("inbox (") or t.startswith("send: "):
+            continue
+        if not re.match(r"Read \S+/brief\.md and carry out the task it describes\.", t):
+            print(repr(t[:120]))
+sys.exit(0 if n else 1)
+EOF
+) && [ -z "$out" ] || { echo "$out"; return 1; }
+}
+# Each session's terminal relaunches the recorded argv with --resume <id> (the OSC 7577 hook):
+# same terminal, same conversation, Remote Control kept, the brief never sent again, the ear armed.
+# meta_of <terminal>: its session record; w1 and hive-coord-web live in front web.
+meta_of() {
+  case $1 in
+    hive-coord) echo "$H/coord.json" ;; hive-coord-web) echo "$W/coord.json" ;;
+    w1) echo "$W/drones/w1/meta.json" ;; *) echo "$H/drones/$1/meta.json" ;;
+  esac
+}
+sid_of() { json "$(meta_of "$1")" 'd["session_id"]'; }
+fg_argv() { term "$1" '" ".join((d.get("foreground") or {}).get("argv") or [])'; }
+# back <terminal>: Claude Code runs again with --resume <its session>, and has settled.
+back() { local sid; sid=$(sid_of "$1") && [ -n "$sid" ] && [[ " $(fg_argv "$1") " == *" --resume $sid "* ]] && idle "$1"; }
+pids() { local t; for t in $SESSIONS; do term "$t" 'd["pid"]'; done | tr '\n' ' '; }
+# history <text> <earlier>: a request that carried text also carried the earlier prompt.
+history() { python3 -I -c '
+import json, sys
+for l in open(sys.argv[1]):
+    u = json.loads(l).get("user_texts") or []
+    if any(sys.argv[2] in t for t in u) and any(sys.argv[3] in t for t in u):
+        sys.exit(0)
+sys.exit(1)' "$SB_API_LOG" "$1" "$2"; }
+# envof <terminal> <name>: a variable of the program the terminal runs now.
+envof() { tr '\0' '\n' <"/proc/$(term "$1" 'd["pid"]')/environ" | sed -n "s/^$2=//p"; }
+# briefs <session-id>: human-origin brief pointers in a transcript (the brief is sent once).
+briefs() {
+  local f; f=$(find "$SB/claude/projects" -name "$1.jsonl" | head -1)
+  [ -n "$f" ] || { echo none; return; }
+  python3 -I - "$f" <<'EOF'
+import json, re, sys
+n = 0
+for line in open(sys.argv[1]):
+    e = json.loads(line)
+    if e.get("type") == "user" and (e.get("origin") or {}).get("kind") == "human":
+        c = e["message"]["content"]
+        text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if b.get("type") == "text")
+        n += bool(re.fullmatch(r"Read \S+/brief\.md and carry out the task it describes\.", text))
+print(n)
+EOF
+}
+finished() { [ "$(term "$1" 'd["state"]')" = finished ]; }
+# letter_in <from> <kind> <text>: letters from <from> of <kind> that say <text>, read or not.
+letter_in() { grep -ls "\"from\": \"$1\"" "$H/mail/coord/"*.json "$H/mail/.archive/"*.json 2>/dev/null | xargs -r grep -ls "\"kind\": \"$2\"" | xargs -r grep -ls -- "$3" | wc -l; }
+# read_letter <from> <kind> <text>: such a letter was read by the coordinator.
+read_letter() { [ "$(grep -ls "\"from\": \"$1\"" "$H/mail/.archive/"*.json 2>/dev/null | xargs -r grep -ls "\"kind\": \"$2\"" | xargs -r grep -ls -- "$3" | wc -l)" -ge 1 ]; }
+working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = working ]; }
+
+# swarm_up: the swarm section 1 checks as it grows, for the parts that start from it: a coordinator
+# and the drones d1, d2 and d3, briefed, answered and idle.
+swarm_up() {
+  local t
+  sb env HIVE_COORD_EFFORT=high hc-hive coord-start --remote-control && wait_for 60 idle hive-coord || return 1
+  COORD=$(json "$H/coord.json" 'd["terminal"]')
+  for t in d1 d2 d3; do brief "$t" "$t first" "$SB/work/$t.md"; done
+  sb hc-hive task d1 "$SB/work/d1.md" && sb env HIVE_EFFORT=medium hc-hive task d2 "$SB/work/d2.md" --remote-control &&
+    sb hc-hive task d3 "$SB/work/d3.md" || return 1
+  for t in d1 d2 d3; do wait_for 90 acked "$t" && wait_for 60 mailbox_empty "$t" || return 1; done
+  for t in hive-coord d1 d2 d3; do wait_for 60 idle "$t" || return 1; done
+}
+# coord_up: a coordinator alone.
+coord_up() { sb hc-hive coord-start && wait_for 60 idle hive-coord; }
+
 printf -- '- Work only inside the sandbox.\n' >"$SB/herdr-hive/rules/sandbox.md"
 cd "$SB/work" || exit 2
 
-if [ "${1:-}" != opencode ]; then
+if part 1; then
 echo "=== 1. swarm: coordinator, two nested drones, brief -> report -> mail -> wake-up"
 check "coord-start" sb env HIVE_COORD_EFFORT=high hc-hive coord-start --remote-control
 check "the coordinator settles" wait_for 60 idle hive-coord
@@ -194,7 +314,6 @@ Rules: sandbox
 FAKE-RUN: sleep 12 && printf 'STATUS: DONE\\n## Result\\nd1 slow\\n' > $H/drones/d1/report.md
 EOF
 brief d1 "d1 intruder" "$SB/work/d1d.md"
-working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = working ]; }
 refused_for() { ! sb hc-hive task "$1" "$2" 2>"$SB/refusal.txt" && grep -q 'Wait for its report and retry' "$SB/refusal.txt"; }
 refused() { refused_for d1 "$SB/work/d1d.md"; }
 check "task d1 with a slow brief" sb hc-hive task d1 "$SB/work/d1c.md"
@@ -212,51 +331,8 @@ check "a revive of the drone just started is refused" revive_refused d3
 check "d3 runs its first brief" wait_for 90 grep -q 'd3 first' "$H/drones/d3/report.md"
 for t in hive-coord d1 d2 d3; do wait_for 60 idle "$t"; done
 
-# Every prompt a session got, from its transcript: a prompt of human origin that is not the
-# drone's brief pointer would be something typed into it.
-typed() { # typed <session-id>: human-origin prompts that are not a brief pointer; fails without a transcript
-  local f
-  [ -n "$1" ] && f=$(find -L "$SB/home" -path '*/projects/*' -name "$1.jsonl" | head -1)
-  [ -n "$f" ] || { echo "no transcript for '$1'" >&2; return 2; }
-  python3 -I - "$f" <<'EOF'
-import json, re, sys
-for line in open(sys.argv[1]):
-    e = json.loads(line)
-    if e.get("type") != "user" or (e.get("origin") or {}).get("kind") != "human":
-        continue
-    c = e["message"]["content"]
-    text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if b.get("type") == "text")
-    if not re.fullmatch(r"Read \S+/brief\.md and carry out the task it describes\.", text):
-        print(repr(text[:200]))
-EOF
-}
-untyped() { # untyped <label> <meta.json>
-  local out rc
-  out=$(typed "$(json "$2" 'd["session_id"]')"); rc=$?
-  check "nothing typed into the prompt of $1 (transcript)" test "$rc" = 0 -a -z "$out"
-  [ -n "$out" ] && echo "$out"
-}
 untyped coord "$H/coord.json"
 for who in d1 d2; do untyped "$who" "$H/drones/$who/meta.json"; done
-# api_untyped: every prompt the stand-in API saw is a brief pointer or a hook wake-up; fails when
-# it saw no request at all.
-api_untyped() {
-  local out
-  out=$(python3 -I - "$SB_API_LOG" <<'EOF'
-import json, re, sys
-n = 0
-for line in open(sys.argv[1]):
-    n += 1
-    e = json.loads(line)
-    for t in e.get("user_texts") or []:
-        if t.startswith("<") or t.startswith("(Bash") or t.startswith("──") or t.startswith("inbox (") or t.startswith("send: "):
-            continue
-        if not re.match(r"Read \S+/brief\.md and carry out the task it describes\.", t):
-            print(repr(t[:120]))
-sys.exit(0 if n else 1)
-EOF
-) && [ -z "$out" ] || { echo "$out"; return 1; }
-}
 check "the API saw no prompt but brief pointers and hook wake-ups" api_untyped
 
 echo "=== 2. a person's draft survives a delivery"
@@ -319,6 +395,10 @@ check "lean lost that tool too, and got none back" test "$(offered lean Bash Edi
 rm -f "$H/hive.conf"
 sb hc kill lean >/dev/null
 
+fi # part 1
+
+if part 2; then
+check "the swarm of section 1 comes up" swarm_up
 echo "=== 4. fronts: a second front beside the default one"
 W=$H/fronts/web
 cat >"$SB/work/w1.md" <<EOF
@@ -444,21 +524,7 @@ wait_for 90 idle p1
 rm -f "$H/hive.conf"
 
 echo "=== 6. restarts: the coordinator and the drones come back in their conversations"
-# Each session's terminal relaunches the recorded argv with --resume <id> (the OSC 7577 hook):
-# same terminal, same conversation, Remote Control kept, the brief never sent again, the ear armed.
-# meta_of <terminal>: its session record; w1 and hive-coord-web live in front web.
-meta_of() {
-  case $1 in
-    hive-coord) echo "$H/coord.json" ;; hive-coord-web) echo "$W/coord.json" ;;
-    w1) echo "$W/drones/w1/meta.json" ;; *) echo "$H/drones/$1/meta.json" ;;
-  esac
-}
-sid_of() { json "$(meta_of "$1")" 'd["session_id"]'; }
-fg_argv() { term "$1" '" ".join((d.get("foreground") or {}).get("argv") or [])'; }
-# back <terminal>: Claude Code runs again with --resume <its session>, and has settled.
-back() { local sid; sid=$(sid_of "$1") && [ -n "$sid" ] && [[ " $(fg_argv "$1") " == *" --resume $sid "* ]] && idle "$1"; }
 SESSIONS="hive-coord d1 d2 hive-coord-web w1" # d3 was killed in section 5
-pids() { local t; for t in $SESSIONS; do term "$t" 'd["pid"]'; done | tr '\n' ' '; }
 all_back() { local t; for t in $SESSIONS; do back "$t" || return 1; done; }
 # archived <subject>: how many archived letters carry this subject.
 archived() { grep -ls "\"subject\": \"$1\"" "$H/mail/.archive/"*.json "$W/mail/.archive/"*.json 2>/dev/null | wc -l; }
@@ -477,14 +543,6 @@ for line in open(sys.argv[1]):
 print(n)
 EOF
 }
-# history <text> <earlier>: a request that carried text also carried the earlier prompt.
-history() { python3 -I -c '
-import json, sys
-for l in open(sys.argv[1]):
-    u = json.loads(l).get("user_texts") or []
-    if any(sys.argv[2] in t for t in u) and any(sys.argv[3] in t for t in u):
-        sys.exit(0)
-sys.exit(1)' "$SB_API_LOG" "$1" "$2"; }
 
 echo "--- 4a. hc server stop, a letter while it is down, hc server start"
 check "the core stops" sb hc server stop
@@ -524,8 +582,6 @@ check "kill -9 core, holders and sessions" kill -9 $victims
 sleep 1
 check "the core starts" sb hc server start
 check "every session comes back in its conversation" wait_for 120 all_back
-# envof <terminal> <name>: a variable of the program the terminal runs now.
-envof() { tr '\0' '\n' <"/proc/$(term "$1" 'd["pid"]')/environ" | sed -n "s/^$2=//p"; }
 check "resumed sessions keep the resume-summary dialog out of reach" test "$(envof d1 CLAUDE_CODE_RESUME_TOKEN_THRESHOLD)" = 1000000000
 check "every session runs in a new process" test -z "$(comm -12 <(tr ' ' '\n' <<<"$before" | sort) <(tr ' ' '\n' <<<"$(pids)" | sort) | grep .)"
 tc=$(turn hive-coord)
@@ -540,22 +596,6 @@ check "w1 writes to its coordinator" sb env HIVE_DRONE=w1 HIVE_FRONT=web hc-hive
 check "the web coordinator's ear wakes it and it reads the letter" wait_for 60 read_once 'web after the crash'
 check "the web coordinator's woken turn ran" wait_for 60 turn_above hive-coord-web "$tw"
 for t in $SESSIONS; do wait_for 60 idle "$t"; done
-# briefs <session-id>: human-origin brief pointers in a transcript (the brief is sent once).
-briefs() {
-  local f; f=$(find "$SB/claude/projects" -name "$1.jsonl" | head -1)
-  [ -n "$f" ] || { echo none; return; }
-  python3 -I - "$f" <<'EOF'
-import json, re, sys
-n = 0
-for line in open(sys.argv[1]):
-    e = json.loads(line)
-    if e.get("type") == "user" and (e.get("origin") or {}).get("kind") == "human":
-        c = e["message"]["content"]
-        text = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c if b.get("type") == "text")
-        n += bool(re.fullmatch(r"Read \S+/brief\.md and carry out the task it describes\.", text))
-print(n)
-EOF
-}
 for t in $SESSIONS; do
   out=$(typed "$(sid_of "$t")"); rc=$?
   check "after the restarts, still nothing typed into the prompt of $t" test "$rc" = 0 -a -z "$out"
@@ -593,10 +633,13 @@ sb hc send d2 "TYPED-BY-HC-SEND" >/dev/null
 typed_into_d2() { local out; out=$(typed "$(json "$H/drones/d2/meta.json" 'd["session_id"]')") && [ -n "$out" ]; }
 check "an hc send into d2 shows up as a typed prompt" wait_for 30 typed_into_d2
 
+fi # part 2
+
+if part 3; then
+check "the swarm of section 1 comes up" swarm_up
 echo "=== 8. hc kill of the coordinator: the drones keep running, the coordinator stays down"
 before=$(SESSIONS="d1 d2" pids)
 check "hc kill hive-coord" sb hc kill hive-coord
-finished() { [ "$(term "$1" 'd["state"]')" = finished ]; }
 check "the coordinator is finished, not resumed" wait_for 15 finished "$COORD"
 sleep 3
 check "its drones (outlive_parent) run on in the same processes" test "$(SESSIONS="d1 d2" pids)" = "$before"
@@ -703,6 +746,10 @@ two_restarts() {
 }
 two_restarts
 
+fi # part 3
+
+if part 4; then
+check "a coordinator comes up" coord_up
 echo "=== 9. accounts and gate, shared with today's hive"
 S=$SB/herdr-hive
 sb_account alt
@@ -845,7 +892,7 @@ coord_env() { grep -E '^(HOME|HIVE_DIR|HIVE_FRONT|HC_HIVE_ROLE|HIVE_SHARED_DIR)=
 hive_in_coord() { local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" "PATH=$SB/tui-bin:$SB/bin:/usr/bin:/bin" hive status; }
 refused_in_coord() { ! hive_in_coord >"$SB/hs.out" 2>&1 && grep -q "is hc-hive's data directory" "$SB/hs.out"; }
 check "today's 'hive status' in the coordinator's environment refuses hc-hive's HIVE_DIR" refused_in_coord
-check "  and lists none of hc-hive's drones" test "$(grep -cw 'd1\|w1\|p1' "$SB/hs.out")" = 0
+check "  and lists none of hc-hive's drones" test "$(grep -cw 'da\|db\|dg' "$SB/hs.out")" = 0
 check "  while today's hive works on its own HIVE_DIR" gate_rc 0 tui_hive hive gate status
 # HIVE_DIR exported for a hive of today's kept elsewhere: hc-hive run in that shell leaves it usable.
 T=$SB/tui-elsewhere
@@ -878,11 +925,6 @@ echo "=== 10. a drone's end is never unheard; revive brings it back in its conve
 printf 'HIVE_REVIVE_AGAIN=0\n' >"$H/hive.conf" # takes the default: 10b's second death is not revived
 check "a coordinator runs" sb hc-hive coord-start
 check "the coordinator settles" wait_for 60 idle hive-coord
-# letter_in <from> <kind> <text>: letters from <from> of <kind> that say <text>, read or not.
-letter_in() { grep -ls "\"from\": \"$1\"" "$H/mail/coord/"*.json "$H/mail/.archive/"*.json 2>/dev/null | xargs -r grep -ls "\"kind\": \"$2\"" | xargs -r grep -ls -- "$3" | wc -l; }
-# read_letter <from> <kind> <text>: such a letter was read by the coordinator.
-read_letter() { [ "$(grep -ls "\"from\": \"$1\"" "$H/mail/.archive/"*.json 2>/dev/null | xargs -r grep -ls "\"kind\": \"$2\"" | xargs -r grep -ls -- "$3" | wc -l)" -ge 1 ]; }
-working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = working ]; }
 killed_flag() { sb hc-hive state --json | json - '[x["killed"] for f in d["fronts"] for x in f["drones"] if x["name"] == "'"$1"'"][0]'; }
 cat >"$SB/work/dk.md" <<EOF
 # Brief dk
@@ -954,6 +996,10 @@ check "the coordinator writes to dr" sb hc-hive send dr 'dr after the move' --bo
 check "dr reads it" wait_for 60 mailbox_empty dr
 check "dr's conversation came along" history 'dr after the move' "drones/dr/brief.md"
 
+fi # part 4
+
+if part 5; then
+check "a coordinator comes up" coord_up
 echo "=== 11. inbox: one sender's letters, and waiting for them"
 mkdir -p "$H/drones/dw" && printf '{"name": "dw", "role": "drone"}\n' >"$H/drones/dw/meta.json"
 check "d1 writes to dw" sb env HIVE_DRONE=d1 hc-hive send dw 'from d1 to dw' --body x
@@ -1031,9 +1077,9 @@ check "raises no notice" test ! -e "$SB/notify.log"
 check "hc kill hive-coord" sb hc kill hive-coord
 check "a drone writes to the coordinator" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'nobody home' --body x
 check "a desktop notice names the letter" grep -q 'nobody home' "$SB/notify.log"
-fi
+fi # part 5
 
-[ "${1:-}" = claude ] || source "$HERE/opencode.sh"
+if part 6 || part 7; then source "$HERE/opencode.sh"; fi
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }
