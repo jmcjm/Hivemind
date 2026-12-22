@@ -2,7 +2,7 @@ package hive
 
 import (
 	"bufio"
-	"encoding/json"
+	"encoding/json/v2"
 	"io"
 	"net"
 	"os"
@@ -32,7 +32,9 @@ func TestCoordStartStopsOnAnUnclearAnswer(t *testing.T) {
 				return
 			}
 			line, _ := bufio.NewReader(c).ReadBytes('\n')
-			var req struct{ Method string }
+			var req struct {
+				Method string `json:"method"`
+			}
 			json.Unmarshal(line, &req)
 			calls <- req.Method
 			answer := `"result":{"address":"t2","terminals":[]}`
