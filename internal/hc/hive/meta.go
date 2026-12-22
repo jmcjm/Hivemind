@@ -37,13 +37,14 @@ type Session struct {
 	// launcher builds the command line anew on every start.
 	Engine string `json:"engine,omitempty"`
 	Model  string `json:"model,omitempty"`
-	// Settings are the hive settings that came from the environment of the drone's task (its
-	// deny list, its rules): a revive, which runs in another environment, starts it with the same.
+	// Settings are the hive settings the drone was started with (its deny list, its rules), as its
+	// task found them in the environment or hive.conf: every later start, in whatever environment,
+	// takes them from here.
 	Settings map[string]string `json:"settings,omitempty"`
 	// PromptID is the message id an engine's plugin submits Prompt with, so that a repeat is no
 	// second brief; Briefed is set once the engine has taken it.
 	PromptID string `json:"prompt_id,omitempty"`
-	Briefed  bool   `json:"briefed,omitempty"`
+	Briefed  bool   `json:"briefed,omitzero"`
 	// Account is the Claude account a drone runs on, as shown ("default" for ~/.claude).
 	Account string `json:"account,omitempty"`
 	// ConfigDir is the CLAUDE_CONFIG_DIR a coordinator runs with, "" for the default account; nil
@@ -56,8 +57,11 @@ type Session struct {
 	Extra map[string]jsontext.Value `json:",embed"`
 }
 
-// waitsForBrief reports whether s's engine is handed its brief by a plugin and has not taken it.
-func (s *Session) waitsForBrief() bool { return s.PromptID != "" && !s.Briefed }
+// waitsForBrief reports whether s's engine is handed its brief by a plugin and is not on record as
+// having taken it. A Claude Code drone never is, whatever a plugin once left in its record.
+func (s *Session) waitsForBrief() bool {
+	return s.engineName() != EngineClaude && s.PromptID != "" && !s.Briefed
+}
 
 func (e *Env) coordPath() string { return filepath.Join(e.Front.Dir, "coord.json") }
 
@@ -69,7 +73,7 @@ func readSession(path string) (*Session, error) {
 		return nil, err
 	}
 	var s Session
-	if err := json.Unmarshal(b, &s); err != nil {
+	if err := json.Unmarshal(dropForeign(b), &s); err != nil {
 		return nil, err
 	}
 	// Left by versions whose rewrite dropped the plugins' keys; the next rewrite is without it.
@@ -77,6 +81,30 @@ func readSession(path string) (*Session, error) {
 		delete(s.Extra, "Extra")
 	}
 	return &s, nil
+}
+
+// dropForeign takes out of a record the keys that became hc-hive's own after plugins could have
+// written them, where the value is not hc-hive's: it must not make the whole record unreadable.
+func dropForeign(b []byte) []byte {
+	var m map[string]jsontext.Value
+	if json.Unmarshal(b, &m) != nil {
+		return b
+	}
+	foreign := false
+	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool)} {
+		if v, ok := m[k]; ok && json.Unmarshal(v, own) != nil {
+			delete(m, k)
+			foreign = true
+		}
+	}
+	if !foreign {
+		return b
+	}
+	out, err := json.Marshal(m)
+	if err != nil {
+		return b
+	}
+	return out
 }
 
 func writeSession(path string, s *Session) error {

@@ -111,6 +111,12 @@ func (c *Config) Env(key string) (string, bool) {
 	return c.lookup(key)
 }
 
+// File returns a setting as hive.conf has it, whatever the environment says.
+func (c *Config) File(key string) (string, bool) {
+	v, ok := c.file[key]
+	return v, ok
+}
+
 // Get returns a setting: the environment's value when the variable is set (even empty), else the
 // value from hive.conf. ok is false when neither has it.
 func (c *Config) Get(key string) (string, bool) {

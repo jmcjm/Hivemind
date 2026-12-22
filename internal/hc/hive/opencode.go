@@ -34,9 +34,9 @@ const tuiPluginDir = "engines/opencode/hc-hive-drone"
 //go:embed opencode/tui.ts opencode/package.json
 var tuiPlugin embed.FS
 
-// opencodeSettings are the hive settings an opencode drone's launcher reads. Those the environment
-// of the drone's task sets are recorded (Session.Settings) and passed on at every start, since the
-// launcher runs in the core's environment and a revive in yet another one.
+// opencodeSettings are the hive settings an opencode drone's config is made of. The drone's task
+// resolves and records them (Session.Settings); the launcher runs in the core's environment and a
+// revive in yet another one, so neither looks at its own.
 var opencodeSettings = []string{"HIVE_OPENCODE_DENY", "HIVE_OPENCODE_RULES", "HIVE_DRONE_DISALLOWED_TOOLS"}
 
 func (opencodeEngine) title() string { return "opencode" }
@@ -78,7 +78,7 @@ func (opencodeEngine) check(e *Env, name string, o *TaskOptions, running bool) e
 	if o.Model == "" {
 		return Die("task: an opencode drone needs a model: --model <provider>/<model>, or HIVE_OPENCODE_MODEL — nothing started")
 	}
-	spec := e.opencodeSpec(&Session{Name: name, Model: o.Model, Cwd: cwdOr(o.Cwd)})
+	spec := e.opencodeSpec(&Session{Name: name, Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: opencodeEngine{}.settings(e)})
 	if err := e.opencodeReady(spec); err != nil {
 		return Die("task: %v — nothing started", err)
 	}
@@ -92,17 +92,19 @@ func (opencodeEngine) check(e *Env, name string, o *TaskOptions, running bool) e
 
 func (opencodeEngine) account(*Env, string, TaskOptions) (string, string, error) { return "", "", nil }
 
+func (opencodeEngine) settings(e *Env) map[string]string {
+	out := map[string]string{}
+	for _, k := range opencodeSettings {
+		if v, ok := e.Cfg.Get(k); ok {
+			out[k] = v
+		}
+	}
+	return out
+}
+
 func (opencodeEngine) start(e *Env, s *Session, o TaskOptions, _ string) (launch, error) {
 	s.Engine, s.Model = EngineOpencode, o.Model
 	s.SessionID, s.PromptID = opencodeIDs(e.Now())
-	for _, k := range opencodeSettings {
-		if v, ok := e.Cfg.Env(k); ok {
-			if s.Settings == nil {
-				s.Settings = map[string]string{}
-			}
-			s.Settings[k] = v
-		}
-	}
 	return e.opencodeLaunch(s), nil
 }
 
@@ -148,7 +150,7 @@ func opencodeIDs(now time.Time) (session, prompt string) {
 
 func (e *Env) opencodeLaunch(s *Session) launch {
 	s.Argv = []string{e.Exe, launcherCmd, s.Name}
-	return launch{argv: s.Argv, env: s.Settings, where: "opencode, " + s.Model}
+	return launch{argv: s.Argv, where: "opencode, " + s.Model}
 }
 
 // opencodeSpec is what today's engine builds a drone's config from.
@@ -157,7 +159,7 @@ func (e *Env) opencodeSpec(s *Session) engine.LaunchSpec {
 		if v, ok := s.Settings[key]; ok {
 			return v, true
 		}
-		return e.Cfg.Get(key)
+		return e.Cfg.File(key) // set since, or a record that holds only what the environment set
 	}
 	tools, _ := conf("HIVE_DRONE_DISALLOWED_TOOLS")
 	sid := s.SessionID
