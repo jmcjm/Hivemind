@@ -117,6 +117,18 @@ func (c *Config) File(key string) (string, bool) {
 	return v, ok
 }
 
+// Inherit takes the named settings from other's hive.conf where c's own has no line for them.
+func (c *Config) Inherit(other *Config, keys ...string) {
+	for _, k := range keys {
+		if _, own := c.file[k]; own {
+			continue
+		}
+		if v, ok := other.file[k]; ok {
+			c.file[k] = v
+		}
+	}
+}
+
 // Get returns a setting: the environment's value when the variable is set (even empty), else the
 // value from hive.conf. ok is false when neither has it.
 func (c *Config) Get(key string) (string, bool) {

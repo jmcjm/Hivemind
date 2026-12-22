@@ -17,6 +17,11 @@ measurements) from this file, and all others from a file of its own, `~/.hc-hive
 `HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_PLUGINS` and so on. Set those in both files when
 both hives should follow them.
 
+The vocabulary of the boundary blocks (`HIVE_RULES_KEYWORDS`, `HIVE_RULES_FILE_PREFIXES`,
+`HIVE_RULES_COMMON`) goes with the blocks: while `hc-hive` reads them from `~/.herdr-hive/rules`, a
+key missing from its own file is taken from `~/.herdr-hive/hive.conf`. With `HIVE_RULES_DIR`
+pointing elsewhere, set the keys in its own file.
+
 | Setting | Default | What it does |
 |---|---|---|
 | `HIVE_MODEL` | `opus` | model of Claude Code drones |
