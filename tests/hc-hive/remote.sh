@@ -40,7 +40,7 @@ cut_line() {
   for p in $(ps -eo pid=,args= | awk -v b="$SB/box/bin/herdr-core" '$2 == b && $3 == "connect" {print $1}'); do kill -9 "$p"; done
 }
 join_line() { mv "$SB/box/via.on" "$SB/box/via"; }
-connected() { [ "$(sb hc machine ls --json | json - '[m["state"] for m in d["machines"] if m["name"] == "box"][0]')" = connected ]; }
+connected() { [ "$(sb hc machine ls --json | json - '[m["state"] for m in d["machines"] if m["name"] == "'"${1:-box}"'"][0]')" = connected ]; }
 disconnected() { ! connected; }
 
 # lossy <text> <command...>: the command, on a core whose answer to the first request with text is lost;
@@ -72,6 +72,9 @@ rbrief far1 "$(done_with far1 'far1 second')"
 check "a second task finds far1 by its name" sb hc-hive task far1 "$SB/work/far1.md"
 check "far1 runs it" wait_for 90 grep -qs 'far1 second' "$H/drones/far1/report.md"
 check "the first report is kept beside" grep -q 'far1 first' "$H/drones/far1/"report.*.md
+# An answer still on its way when the line is cut would be one more letter that waits here.
+answers_read() { [ "$(grep -ls 'ack: report read' "$H/mail/.archive/"*-coord.json | xargs -r grep -ls "\"to\": \"$1\"" | wc -l)" = "$2" ]; }
+check "the coordinator's answer to that report is read, too" wait_for 60 answers_read far1 2
 check "far1 was not restarted" same "$(term box/far1 'd["address"]')" "$(json "$H/drones/far1/meta.json" 'd["terminal"]')"
 
 echo "--- 19b. the line breaks and comes back"
@@ -86,6 +89,7 @@ touch "$FW/go"
 check "far1 and far2 are unknown, not dead" test "$(status_of far1) $(status_of far2)" = "unknown unknown"
 check "a task meanwhile is refused" refused 'does not answer' hc-hive task far1 "$SB/work/far1.md"
 check "a third machine connects" sb_machine box2
+wait_for 30 connected box2 # hc machine add may return before the link is up
 check "nor does far1 move there: its mail is still on box" refused 'far1 belongs to box and stays there' hc-hive task far1 "$SB/work/far1.md" --on box2 --cwd "$SB/box2/work"
 check "it goes again" sb hc machine rm box2
 down_file() { ls "$H"/.link-*.down >/dev/null; }
