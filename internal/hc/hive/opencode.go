@@ -21,7 +21,6 @@ import (
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/engine/opencode"
 	"github.com/jmcjm/Hivemind/internal/hooks"
-	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
 
@@ -86,6 +85,10 @@ func (opencodeEngine) check(e *Env, name string, o *TaskOptions, running bool) e
 	if o.Model == "" {
 		return Die("task: an opencode drone needs a model: --model <provider>/<model>, or HIVE_OPENCODE_MODEL — nothing started")
 	}
+	return nil
+}
+
+func (opencodeEngine) ready(e *Env, name string, o TaskOptions) error {
 	spec := e.opencodeSpec(e.agentNamed(name), &Session{Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: opencodeEngine{}.settings(e)})
 	if err := e.opencodeReady(spec); err != nil {
 		return Die("task: %v — nothing started", err)
@@ -110,8 +113,12 @@ func (opencodeEngine) start(e *Env, s *Session, o TaskOptions, _ string) (launch
 	return e.opencodeLaunch(s), nil
 }
 
-// settingsNow are those of keys that this process's environment or hive.conf sets.
+// settingsNow are those of keys that this process's environment or hive.conf sets; in an outpost those
+// the coordinator's side found.
 func (e *Env) settingsNow(keys []string) map[string]string {
+	if e.sent != nil {
+		return e.sent
+	}
 	out := map[string]string{}
 	for _, k := range keys {
 		if v, ok := e.Cfg.Get(k); ok {
@@ -258,6 +265,7 @@ func (e *Env) installPlugins() error {
 // ("coord"). It tells the core how to bring the terminal back (OSC 7577) and runs the agent. The
 // command it reports is itself: what the agent goes on with is read from the record at each start.
 func (e *Env) AgentRun(name string) error {
+	e.claimStart(name)
 	a := e.agentNamed(name)
 	s, err := a.recorded(e.Getenv("HC_TERMINAL_ID"))
 	if err != nil {
@@ -394,12 +402,12 @@ func (e *Env) droneEvent(name string, args []string, stdin io.Reader, stdout io.
 	case engine.TurnFailed:
 		why := ev.Message
 		if ev.SessionID == "" { // the TUI plugin's: the brief never got in
-			why += fmt.Sprintf("\nIts brief did not run. To try the same again: hc-hive revive %s. With another model or brief: hc kill %s, then hc-hive task %s <brief> --model <provider>/<model>", name, name, name)
+			why += fmt.Sprintf("\nIts brief did not run. To try the same again: hc-hive revive %s. With another model or brief: hc kill %s, then hc-hive task %s <brief> --model <provider>/<model>", name, e.killName(name), name)
 		}
 		e.turnLetter(name, true, why)
 	case engine.Decision:
 		subject := "needs a decision: " + cut(strings.Join(strings.Fields(ev.Message), " "), 160)
-		if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: "decision", Subject: subject, Body: ev.Message}); err == nil {
+		if e.tellCoord(name, "decision", subject, ev.Message) {
 			e.unheard(name, subject)
 		}
 	}

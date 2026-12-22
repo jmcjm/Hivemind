@@ -3,16 +3,17 @@
 the first one that holds TEXT is thrown away after the core gave it, as when a line breaks between the
 work and the word that it is done.
 
-With "hold" the caller is not even told that the line is gone: it waits until it gives up.
+With "hold" the caller is not even told that the line is gone: it waits until it gives up. With "never" it
+waits too, and that request is not passed on.
 
-usage: drop-answer.py LISTEN CORE TEXT LOG [hold]
+usage: drop-answer.py LISTEN CORE TEXT LOG [hold|never]
 """
 import socket
 import sys
 import threading
 
 listen, core, text, log = sys.argv[1:5]
-hold = sys.argv[5:] == ["hold"]
+mode = "".join(sys.argv[5:])
 lock, dropped = threading.Lock(), []
 
 
@@ -21,18 +22,20 @@ def serve(c):
         line = c.makefile("rb").readline()
         if not line:
             return
-        s.connect(core)
-        s.sendall(line)
-        answer = s.makefile("rb").readline()
         with lock:
             drop = text.encode() in line and not dropped
             if drop:
                 dropped.append(1)
-                with open(log, "w") as f:
-                    f.write("dropped\n")
+        if not (drop and mode == "never"):
+            s.connect(core)
+            s.sendall(line)
+            answer = s.makefile("rb").readline()
         if not drop:
             c.sendall(answer)
-        elif hold:
+            return
+        with open(log, "w") as f:
+            f.write("dropped\n")
+        if mode:
             c.recv(1)
 
 

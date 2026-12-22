@@ -73,7 +73,8 @@
 #  18. stuck drones (stuck.sh): one silent since its start, blocked on a dialog, idle without a report, waiting on background
 #      shells or long in one turn is reported once per state; one that reported or was killed never.
 #  19. drones on another machine (remote.sh, two cores): brief, report and letters both ways, a line that
-#      breaks, answers that are lost, drones that end, refusals, that machine's own hc-hive, forged letters.
+#      breaks or freezes, answers that are lost, opencode and codex there, drones that end and come back,
+#      refusals, that machine's own hc-hive, forged letters.
 #  20. a coordinator on codex (coord-codex.sh): mail before the first prompt, beside a draft, mid-turn
 #      and after /new, compactions, the context guard, restarts, drones under it and their deaths, and
 #      which engine a coord-start picks.

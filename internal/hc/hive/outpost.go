@@ -59,15 +59,23 @@ func letterFrom(name string) (string, bool) {
 	return m[1], true
 }
 
-// taskRequest asks an outpost to check or prepare a drone.
+// taskRequest asks an outpost to check, prepare or revive a drone.
 type taskRequest struct {
 	Front string `json:"front"`
 	Drone string `json:"drone"`
 	// Running is a drone that only gets a new brief.
-	Running bool        `json:"running"`
+	Running bool `json:"running"`
+	// Options are task's; of a revive only Account and Force.
 	Options TaskOptions `json:"options"`
-	// Settings are the coordinator's hive settings a drone there works with.
+	// Start is the id of the start to prepare (Session.StartID), Was that of the one to revive.
+	Start string `json:"start"`
+	Was   string `json:"was"`
+	// Stay is ReviveOptions.stay.
+	Stay bool `json:"stay"`
+	// Settings are the coordinator's hive settings a drone there has in its environment, Recorded those
+	// its engine takes at the start (droneEngine.settings).
 	Settings map[string]string `json:"settings"`
+	Recorded map[string]string `json:"recorded"`
 	// Prompt is what the coordinator's side adds to the drone's system prompt.
 	Prompt string `json:"prompt"`
 	Brief  []byte `json:"brief"`
@@ -86,6 +94,10 @@ type prepareAnswer struct {
 	SessionID string            `json:"session_id"`
 	Argv      []string          `json:"argv"`
 	Env       map[string]string `json:"env"`
+	// Of a revive: the account it goes on on, whether its brief goes again, and what there is to say.
+	Account string `json:"account"`
+	Briefs  bool   `json:"briefs"`
+	Notes   string `json:"notes"`
 }
 
 // linkLetter is a letter on its way, as the file it is.
@@ -129,7 +141,7 @@ type linkReport struct {
 	Data  []byte `json:"data"`
 }
 
-// Outpost runs `hc-hive outpost check|prepare|link <sha256 of the coordinator's hc-hive>` in an
+// Outpost runs `hc-hive outpost check|prepare|revive|link <sha256 of the coordinator's hc-hive>` in an
 // outpost: a request on stdin, its answer on stdout, both JSON. A refusal is an ExitError.
 func Outpost(args []string, stdin io.Reader, stdout io.Writer) error {
 	exe, err := os.Executable()
@@ -150,7 +162,7 @@ func Outpost(args []string, stdin io.Reader, stdout io.Writer) error {
 	var t taskRequest
 	var l linkRequest
 	switch args[0] {
-	case "check", "prepare":
+	case "check", "prepare", "revive":
 		err = json.Unmarshal(in, &t)
 		for k, v := range t.Settings {
 			os.Setenv(k, v)
@@ -173,12 +185,18 @@ func Outpost(args []string, stdin io.Reader, stdout io.Writer) error {
 	if err := e.UseFront(t.Front+l.Front, true, true); err != nil {
 		return err
 	}
+	e.texts = map[string]string{hiveplugin.SlotSystemPrompt: t.Prompt}
+	if e.sent = t.Recorded; e.sent == nil {
+		e.sent = map[string]string{}
+	}
 	var ans any
 	switch args[0] {
 	case "check":
 		ans, err = e.outpostCheck(&t)
 	case "prepare":
 		ans, err = e.outpostPrepare(&t)
+	case "revive":
+		ans, err = e.outpostRevive(&t)
 	case "link":
 		ans, err = e.outpostLink(&l)
 	}
@@ -225,7 +243,7 @@ func (e *Env) outpostCheck(r *taskRequest) (*checkAnswer, error) {
 	}
 	a := &checkAnswer{Dir: e.Front.DroneDir(r.Drone)}
 	if r.Running {
-		return a, nil
+		return a, e.takesTask(r.Drone)
 	}
 	if dir, ok := e.tuiDrone(r.Drone); ok {
 		return nil, Die("drone name %s is taken there by today's hive (%s): the gate tells drones apart by name; pick another", r.Drone, dir)
@@ -233,16 +251,64 @@ func (e *Env) outpostCheck(r *taskRequest) (*checkAnswer, error) {
 	if !filepath.IsAbs(r.Options.Cwd) || !isDir(r.Options.Cwd) {
 		return nil, Die("no directory %s there", r.Options.Cwd)
 	}
-	if _, err := exec.LookPath("claude"); err != nil {
-		return nil, Die("no claude in PATH there (%s)", os.Getenv("PATH"))
+	eng, err := engineNamed(r.Options.Engine)
+	if err != nil {
+		return nil, err
 	}
 	var said bytes.Buffer
 	e.Out, e.Err = &said, &said
-	label, dir, err := claudeEngine{}.account(e, r.Drone, r.Options)
+	if err := e.claudeInPath(eng); err != nil {
+		return nil, err
+	}
+	if err := eng.ready(e, r.Drone, r.Options); err != nil {
+		return nil, Die("%s%v", said.String(), err)
+	}
+	a.Account, _, err = eng.account(e, r.Drone, r.Options)
 	if err != nil {
 		return nil, Die("%s%v", said.String(), err)
 	}
-	a.Account, a.Notes = label, said.String()
+	a.Notes = said.String()
+	a.Warnings, err = e.claudeReady(eng, a.Account)
+	return a, err
+}
+
+// takesTask refuses a new brief for a running drone whose agent has not confirmed the last one: only its
+// record here tells.
+func (e *Env) takesTask(name string) error {
+	if d, err := e.drone(name); err != nil || d == nil || d.waitsForBrief() {
+		return Die("drone %s has not taken its brief yet — a new task now would replace a brief before it ran. Just started, it needs a moment; if a letter said that its start failed: hc kill %s, then this task again", name, e.killName(name))
+	}
+	return nil
+}
+
+// killName is drone name as hc kill takes it on the coordinator's machine.
+func (e *Env) killName(name string) string {
+	if e.inOutpost() { // what that one calls this machine is not known here
+		return "<machine>/" + name
+	}
+	return name
+}
+
+func (e *Env) claudeInPath(eng droneEngine) error {
+	if _, ok := eng.(claudeEngine); !ok {
+		return nil // the others look for theirs (droneEngine.ready)
+	}
+	if _, err := exec.LookPath("claude"); err != nil {
+		return Die("no claude in PATH there (%s)", os.Getenv("PATH"))
+	}
+	return nil
+}
+
+// claudeReady refuses an account on which Claude Code would stop at a dialog before its first turn. For
+// another engine there is nothing to it.
+func (e *Env) claudeReady(eng droneEngine, label string) (warnings []string, err error) {
+	if _, ok := eng.(claudeEngine); !ok {
+		return nil, nil
+	}
+	dir, err := accounts.AccountDir(e.Machine.Home, normalAccount(label))
+	if err != nil {
+		return nil, Die("%v", err)
+	}
 	login, home := "claude", dir
 	if dir == "" {
 		home = filepath.Join(e.Machine.Home, ".claude")
@@ -263,14 +329,24 @@ func (e *Env) outpostCheck(r *taskRequest) (*checkAnswer, error) {
 		return nil, Die("account %s is not logged in there (claude auth status: %v): run %s auth login on that machine", label, err, login)
 	}
 	if !regularFile(filepath.Join(home, "CLAUDE.md")) {
-		a.Warnings = append(a.Warnings, "no "+filepath.Join(home, "CLAUDE.md")+" there: the drone works without your global instructions")
+		warnings = append(warnings, "no "+filepath.Join(home, "CLAUDE.md")+" there: the drone works without your global instructions")
 	}
-	return a, nil
+	return warnings, nil
 }
 
 // outpostPrepare installs the brief, and for a drone about to start everything its terminal needs.
 func (e *Env) outpostPrepare(r *taskRequest) (*prepareAnswer, error) {
 	dir := e.Front.DroneDir(r.Drone)
+	if r.Running {
+		if err := e.takesTask(r.Drone); err != nil {
+			return nil, err
+		}
+		return &prepareAnswer{}, e.installBrief(r.Drone, r.Brief)
+	}
+	eng, err := engineNamed(r.Options.Engine)
+	if err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return nil, Die("%v", err)
 	}
@@ -280,32 +356,135 @@ func (e *Env) outpostPrepare(r *taskRequest) (*prepareAnswer, error) {
 	if err := e.installBrief(r.Drone, r.Brief); err != nil {
 		return nil, err
 	}
-	if r.Running {
-		return &prepareAnswer{}, nil
-	}
 	if err := e.retireTaskLetters(r.Drone); err != nil {
 		return nil, Die("cannot archive an earlier task letter: %v", err)
 	}
-	accDir, err := accounts.AccountDir(e.Machine.Home, normalAccount(r.Options.Account))
-	if err != nil {
-		return nil, Die("%v", err)
+	accDir := ""
+	if _, ok := eng.(claudeEngine); ok {
+		if accDir, err = accounts.AccountDir(e.Machine.Home, normalAccount(r.Options.Account)); err != nil {
+			return nil, Die("%v", err)
+		}
 	}
-	e.texts = map[string]string{hiveplugin.SlotSystemPrompt: r.Prompt}
-	s := &Session{Name: r.Drone, Role: RoleDrone, Prompt: taskPrompt(dir), Cwd: r.Options.Cwd,
-		Account: accounts.Label(normalAccount(r.Options.Account)), Task: brief.Title(r.Brief), Started: e.Now().Format(time.RFC3339)}
-	l, err := claudeEngine{}.start(e, s, r.Options, accDir)
+	s := &Session{Name: r.Drone, Role: RoleDrone, Prompt: taskPrompt(dir), Cwd: r.Options.Cwd, Account: r.Options.Account,
+		Settings: eng.settings(e), Task: brief.Title(r.Brief)}
+	l, err := eng.start(e, s, r.Options, accDir)
 	if err != nil {
 		return nil, err
 	}
-	// On record before the terminal runs: its first hook reads it.
-	if err := writeSession(e.metaPath(r.Drone), s); err != nil {
+	return e.stage(s, l, r)
+}
+
+// outpostRevive prepares the start that brings a drone back in its conversation. What ran stays as it
+// is, on record too, until the new terminal runs.
+func (e *Env) outpostRevive(r *taskRequest) (*prepareAnswer, error) {
+	s, err := e.startOnRecord(r.Drone, r.Was)
+	if err != nil {
+		return nil, err
+	}
+	if s.SessionID == "" && !s.waitsForBrief() || len(s.Argv) == 0 {
+		return nil, Die("no session of %s is on record there: hc-hive task %s <brief> starts it afresh", r.Drone, r.Drone)
+	}
+	if !isDir(s.Cwd) {
+		return nil, Die("no directory %s there", s.Cwd)
+	}
+	eng, err := engineNamed(s.Engine)
+	if err != nil {
+		return nil, err
+	}
+	if err := e.claudeInPath(eng); err != nil {
+		return nil, err
+	}
+	var said bytes.Buffer
+	e.Out, e.Err = &said, &said
+	if s.Engine != "" { // Claude Code's are in its environment and argv
+		s.Settings = r.Recorded
+	}
+	l, err := eng.revive(e, s, ReviveOptions{Account: r.Options.Account, Force: r.Options.Force, stay: r.Stay})
+	if err != nil {
+		return nil, Die("%s%v", said.String(), err)
+	}
+	if _, err := e.claudeReady(eng, s.Account); err != nil {
+		return nil, err
+	}
+	a, err := e.stage(s, l, r)
+	if err != nil {
+		return nil, err
+	}
+	a.Account, a.Briefs, a.Notes = s.Account, s.waitsForBrief(), said.String()
+	return a, nil
+}
+
+// startEnv names the start a drone's terminal is of.
+const startEnv = "HC_HIVE_START"
+
+func (e *Env) stagedPath(name, start string) string {
+	return filepath.Join(e.Front.DroneDir(name), ".start-"+start+".json")
+}
+
+// stage puts s on record as the start r asks for, l its terminal's command. The drone's own record is as
+// it was until that terminal runs (claimStart): the core may refuse it, or never hear of it, and then a
+// revive has to find the conversation that was.
+func (e *Env) stage(s *Session, l launch, r *taskRequest) (*prepareAnswer, error) {
+	if !sessionID.MatchString(r.Start) {
+		return nil, Die("no id for the start of %s", s.Name)
+	}
+	if err := writePrompt(e.dronePromptPath(s.Name), e.dronePrompt(s.Name)); err != nil {
+		return nil, Die("cannot write the prompt of %s: %v", s.Name, err)
+	}
+	s.StartID, s.Terminal, s.Started = r.Start, "", e.Now().Format(time.RFC3339)
+	if err := writeSession(e.stagedPath(s.Name, r.Start), s); err != nil {
 		return nil, Die("cannot record the drone: %v", err)
 	}
-	env := e.droneEnv(r.Drone, l)
+	env := e.droneEnv(s.Name, l)
 	for k, v := range r.Settings {
 		env[k] = v
 	}
+	env[startEnv] = r.Start
 	return &prepareAnswer{SessionID: s.SessionID, Argv: l.argv, Env: env}, nil
+}
+
+// claimStart makes the start this process's terminal is of drone name's record, once. The drone's
+// launcher and each of its hooks call it: the first of them finds the record staged.
+func (e *Env) claimStart(name string) {
+	start, terminal := e.Getenv(startEnv), e.Getenv("HC_TERMINAL_ID")
+	if !sessionID.MatchString(start) || terminal == "" || !regularFile(e.stagedPath(name, start)) {
+		return
+	}
+	unlock, err := e.agentNamed(name).lock()
+	if err != nil {
+		return
+	}
+	defer unlock()
+	s, err := readSession(e.stagedPath(name, start))
+	if err != nil { // claimed meanwhile
+		return
+	}
+	if now, _ := e.drone(name); now == nil || now.StartID != start {
+		s.Terminal = terminal
+		if writeSession(e.metaPath(name), s) != nil {
+			return
+		}
+	}
+	old, _ := filepath.Glob(e.stagedPath(name, "*"))
+	for _, p := range old {
+		os.Remove(p)
+	}
+}
+
+// startOnRecord is the record of drone name's start with this id, whether its terminal ever ran or not.
+func (e *Env) startOnRecord(name, start string) (*Session, error) {
+	if why := nameProblem(name); why != "" {
+		return nil, Die("invalid drone name %q: %s", name, why)
+	}
+	if s, _ := e.drone(name); s != nil && s.StartID == start {
+		return s, nil
+	}
+	if sessionID.MatchString(start) {
+		if s, err := readSession(e.stagedPath(name, start)); err == nil {
+			return s, nil
+		}
+	}
+	return nil, Die("the conversation of %s is not on record there: hc-hive task %s <brief> starts it afresh", name, name)
 }
 
 // outpostLink is one exchange of mail: it takes in what the coordinator's side sent, then answers

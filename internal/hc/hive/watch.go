@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/hc/core"
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
@@ -115,7 +116,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	e.eachDrone(ctx, false, func(name string, d *Session, t core.Terminal) {
 		switch {
 		case !t.Live():
-			e.terminalEnded(name, d, t, "")
+			e.terminalEnded(name, d, t)
 		case bareShell(t):
 			e.diedAlone(name, d, t)
 		default:
@@ -133,15 +134,21 @@ func (e *Env) reconcileFar(ctx context.Context, busy sync.Locker) {
 		if !runs && !e.lastMail(d) { // its report may still be there: the next look tells
 			return
 		}
+		if !t.Live() { // a revive or a task ends the terminal before it has the next: not this look's
+			unlock, ok, err := lock.TryFlock(filepath.Join(e.Front.DroneDir(name), ".task.lock"))
+			if err != nil || !ok {
+				return
+			}
+			defer unlock()
+		}
 		e.ifStill(ctx, busy, name, d, func() {
 			switch {
 			case runs:
 				e.stuck(name, t)
 			case !t.Live():
-				e.terminalEnded(name, d, t, "hc-hive task "+name+" <brief> starts it afresh on "+d.Machine+".")
+				e.terminalEnded(name, d, t)
 			default:
-				e.markEnded(name, t.Address)
-				e.remoteLost(name, d, t)
+				e.aside("remote-revive", name, t.Address)
 			}
 		})
 	})
@@ -152,18 +159,18 @@ func (e *Env) reconcileFar(ctx context.Context, busy sync.Locker) {
 func (e *Env) ifStill(ctx context.Context, busy sync.Locker, name string, d *Session, act func()) {
 	busy.Lock()
 	defer busy.Unlock()
-	if now, _ := e.drone(name); ctx.Err() == nil && now != nil && now.SessionID == d.SessionID && now.Terminal == d.Terminal {
+	if now, _ := e.drone(name); ctx.Err() == nil && now != nil && now.StartID == d.StartID && now.Terminal == d.Terminal {
 		act()
 	}
 }
 
-// terminalEnded handles the end of drone name's terminal t; extra is died's.
-func (e *Env) terminalEnded(name string, d *Session, t core.Terminal, extra string) {
+// terminalEnded handles the end of drone name's terminal t.
+func (e *Env) terminalEnded(name string, d *Session, t core.Terminal) {
 	e.markEnded(name, t.Address)
 	if t.FinishedMS != nil && int64(*t.FinishedMS) < e.watchSince() || reported(e.Front.DroneDir(name)) {
 		return
 	}
-	e.died(name, deathOf(t, titleOf(d)), extra)
+	e.died(name, deathOf(t, titleOf(d)), "")
 }
 
 // diedAlone handles drone name whose agent died alone and left terminal t a plain shell.
@@ -174,22 +181,33 @@ func (e *Env) diedAlone(name string, d *Session, t core.Terminal) {
 	}
 	// The lost event says which signal; by the restart it is gone from the record.
 	why := "its " + titleOf(d) + " died alone (killed by a signal, the OOM killer?)"
-	e.markEnded(name, t.Address)
 	// A session that dies on every resume (out of memory on its transcript) would be
 	// revived without end, a letter each time.
 	again := e.reviveAgain()
 	if fi, err := os.Stat(e.revivedPath(name)); err == nil && e.Now().Sub(fi.ModTime()) < again {
+		e.markEnded(name, t.Address)
 		mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
 			Subject: "died again after a revive, not revived: " + why,
 			Body:    fmt.Sprintf("It was revived by itself less than %s ago and its %s died alone again; its terminal %s is a plain shell now. By hand: hc-hive revive %s", again.Round(time.Minute), titleOf(d), t.Address, name)})
 		return
 	}
 	tmpfile.Write(e.revivedPath(name), ".revived.", []byte(t.Address+"\n"), 0o644)
-	if err := e.Revive(name, ReviveOptions{stay: true}); err != nil {
-		e.died(name, why, fmt.Sprintf("Reviving it failed (%v); its terminal %s is a plain shell now. Retry: hc-hive revive %s", err, t.Address, name))
+	err := e.Revive(name, ReviveOptions{stay: true, of: t.Address})
+	if err == errReplaced {
+		os.Remove(e.revivedPath(name)) // this was none
 		return
 	}
 	nd, _ := e.drone(name)
+	if err != nil && nd.remote() && nd.Terminal == "" {
+		e.tellCoord(name, KindDied, "died, and nobody knows yet whether its revive worked: "+why,
+			err.Error()+". Back without a report, it sits idle: the turn it was in is over, tell it to carry on (hc-hive send "+name+" …).")
+		return
+	}
+	if err != nil {
+		e.markEnded(name, t.Address)
+		e.died(name, why, fmt.Sprintf("Reviving it failed (%v); its terminal %s is a plain shell now. Retry: hc-hive revive %s", err, t.Address, name))
+		return
+	}
 	at := ""
 	if nd != nil {
 		at = nd.Terminal
@@ -318,6 +336,9 @@ func (e *Env) strandedMail() {
 // unheard is the desktop notice for a letter to a coordinator that does not run: nobody would
 // hear it. At most one per HIVE_UNHEARD_RENOTIFY (default 10 minutes) per front.
 func (e *Env) unheard(from, subject string) {
+	if e.inOutpost() { // the coordinator's side does this
+		return
+	}
 	if _, _, err := e.liveCoord(); err == nil {
 		return
 	}

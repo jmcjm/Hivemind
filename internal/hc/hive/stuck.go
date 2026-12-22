@@ -139,7 +139,7 @@ func stuckLetter(name string, t core.Terminal, m stuckMark, now time.Time) (subj
 	}
 	term, back := name, "hc-hive revive "+name
 	if machine, _, there := strings.Cut(t.Address, "/"); there {
-		term, back = machine+"/"+name, "hc-hive task "+name+" <brief>"
+		term = machine + "/" + name
 	}
 	look := "Look: hc read " + term + ". "
 	switch m.State {

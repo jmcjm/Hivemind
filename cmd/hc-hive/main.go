@@ -147,8 +147,8 @@ func newRoot() *cobra.Command {
 			"A drone runs Claude Code unless --engine (or HIVE_ENGINE) says opencode or codex. --account and\n" +
 			"--force take Claude or codex accounts, by engine, and do not apply to opencode; --remote-control\n" +
 			"and the arguments after -- are for Claude Code only.\n\n" +
-			"--on starts a Claude Code drone on another machine of this core (hc machine ls), in the directory\n" +
-			"--cwd names there, on an account logged in there; later tasks find it by its name. The machine can\n" +
+			"--on starts a drone on another machine of this core (hc machine ls), in the directory --cwd names\n" +
+			"there, on an account logged in there; later tasks and revive find it by its name. The machine can\n" +
 			"read the coordinator's screen and write into its prompt: add only one you trust as your own account.\n\n" +
 			"HIVE_DRONE_DISALLOWED_TOOLS (comma list, default PushNotification for Claude Code) names the tools\n" +
 			"a drone runs without; a --disallowedTools after -- adds to it.",
@@ -242,7 +242,7 @@ func newRoot() *cobra.Command {
 	}
 
 	outpost := &cobra.Command{
-		Use:    "outpost <check|prepare|link> <sha256>",
+		Use:    "outpost <check|prepare|revive|link> <sha256>",
 		Short:  "a coordinator's request about its drones on this machine, run through hc",
 		Hidden: true,
 		Args:   cobra.ArbitraryArgs,

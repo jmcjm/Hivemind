@@ -32,9 +32,12 @@ var Engines = []string{EngineClaude, EngineOpencode, EngineCodex}
 type droneEngine interface {
 	// title names the agent in letters and messages.
 	title() string
-	// check refuses a task before anything changes and fills in o's defaults; running tells a
-	// letter to a running drone from a start.
+	// check refuses options the agent does not take, before anything changes, and fills in o's
+	// defaults; running tells a letter to a running drone from a start. It asks nothing of the machine:
+	// the drone may be for another.
 	check(e *Env, name string, o *TaskOptions, running bool) error
+	// ready refuses a start that this machine's agent, its version or its settings would fail.
+	ready(e *Env, name string, o TaskOptions) error
 	// account is where a new drone starts: the account's label and its config dir.
 	account(e *Env, name string, o TaskOptions) (label, dir string, err error)
 	// settings are the hive settings an agent takes only when it starts, as this task finds them;
@@ -126,6 +129,10 @@ func (e *Env) dronePrompt(name string) string {
 	return withSlot(droneProtocol(name, e.Front.DroneDir(name), e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name))
 }
 
+func (e *Env) dronePromptPath(name string) string {
+	return filepath.Join(e.Front.DroneDir(name), "prompt.md")
+}
+
 // claudeEngine is Claude Code: its hooks ride in a settings file, its session id is ours.
 type claudeEngine struct{}
 
@@ -137,6 +144,8 @@ func (claudeEngine) check(e *Env, _ string, o *TaskOptions, _ bool) (err error) 
 	}
 	return nil
 }
+
+func (claudeEngine) ready(*Env, string, TaskOptions) error { return nil }
 
 func (claudeEngine) account(e *Env, name string, o TaskOptions) (string, string, error) {
 	return e.pickAccount(name, o)
@@ -158,7 +167,7 @@ func (claudeEngine) start(e *Env, s *Session, o TaskOptions, accDir string) (lau
 	if o.Model == "" {
 		o.Model = e.Cfg.String("HIVE_MODEL", "opus")
 	}
-	promptFile := filepath.Join(e.Front.DroneDir(s.Name), "prompt.md")
+	promptFile := e.dronePromptPath(s.Name)
 	if err := writePrompt(promptFile, e.dronePrompt(s.Name)); err != nil {
 		return launch{}, Die("task: cannot write the prompt of %s: %v", s.Name, err)
 	}

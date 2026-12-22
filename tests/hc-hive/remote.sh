@@ -19,7 +19,8 @@ done_with() { echo "FAKE-RUN: printf 'STATUS: DONE\\n## Result\\n$2\\n' > $OUT/d
 remote() { local n=$1; shift; sb hc-hive task "$n" "$SB/work/$n.md" --on box --cwd "$FW" "$@"; }
 refused() { # refused <text> <command...>
   local want=$1; shift
-  ! sb "$@" >"$SB/refusal.txt" 2>&1 && grep -q -- "$want" "$SB/refusal.txt"
+  [ "$1" = remote ] || set -- sb "$@"
+  ! "$@" >"$SB/refusal.txt" 2>&1 && grep -q -- "$want" "$SB/refusal.txt"
 }
 status_of() { sb hc-hive state --json | json - '[x["status"] for f in d["fronts"] for x in f["drones"] if x["name"] == "'"$1"'"][0]'; }
 state_is() { [ "$(status_of "$1")" = "$2" ]; }
@@ -43,13 +44,21 @@ cut_line() {
 join_line() { mv "$SB/box/via.on" "$SB/box/via"; }
 connected() { [ "$(sb hc machine ls --json | json - '[m["state"] for m in d["machines"] if m["name"] == "'"${1:-box}"'"][0]')" = connected ]; }
 disconnected() { ! connected; }
+# one_live <drone>: one terminal of the drone runs, there or here.
+one_live() { [ "$(sb hc ls --json --label hive.drone="$1" | json - 'len(d["terminals"])')" = 1 ]; }
+# carried <drone> <text>: the drone's last request holds text, and its brief once.
+carried() { python3 -I -c '
+import json, sys
+last = [e for e in map(json.loads, open(sys.argv[1])) if e.get("session") == sys.argv[2] and e.get("tools")][-1]
+sys.exit(not (any(sys.argv[4] in t for t in last["user_texts"]) and sum(t.startswith("Read ") and sys.argv[3] + "/brief.md" in t for t in last["user_texts"]) == 1))' "$SB_API_LOG" "$(far_sid "$1")" "$1" "$2"; }
 
 # lossy <text> <command...>: the command, on a core whose answer to the first request with text is lost;
-# with HOLD set, the command waits for it all the same.
+# with HOLD set, the command waits for it all the same: HOLD=never, and the core never got the request.
+HOLD=
 lossy() {
   local text=$1 pid rc; shift
   rm -f "$SB_RT/lossy.sock" "$SB/dropped"
-  sb setsid python3 -I "$HERE/drop-answer.py" "$SB_RT/lossy.sock" "$SB_RT/herdr-core/hchive-test.sock" "$text" "$SB/dropped" ${HOLD:+hold} </dev/null >/dev/null 2>&1 &
+  sb setsid python3 -I "$HERE/drop-answer.py" "$SB_RT/lossy.sock" "$SB_RT/herdr-core/hchive-test.sock" "$text" "$SB/dropped" $HOLD </dev/null >/dev/null 2>&1 &
   pid=$!
   wait_for 10 test -S "$SB_RT/lossy.sock"
   sb env HC_SOCKET="$SB_RT/lossy.sock" "$@"; rc=$?
@@ -57,9 +66,9 @@ lossy() {
   [ -e "$SB/dropped" ] && return $rc
 }
 # ended_waiting <command...>: the command starts a terminal and is ended once the core's answer to that is
-# held back; false when it did not wait for the answer.
+# held back; false when it did not wait for the answer. With HOLD=never the core has not heard of it.
 ended_waiting() {
-  HOLD=1 lossy terminal.run bash -c 'dropped=$1; shift; "$@" &
+  HOLD=${HOLD:-hold} lossy terminal.run bash -c 'dropped=$1; shift; "$@" &
     while kill -0 $! && [ ! -e "$dropped" ]; do sleep 0.1; done; kill $!; wait $!' _ "$SB/dropped" "$@"
   [ $? = 143 ] # SIGTERM
 }
@@ -150,10 +159,85 @@ check "far3 has read its own" wait_for 60 mailbox_empty far3
 check "each once" eval 'wait_for 30 read_once "$(coord_sid)" "far3 after the ear" && wait_for 30 read_once "$(far_sid far3)" "to far3, answer lost"'
 check "nothing is left in the outbox there" wait_for 30 mailbox_empty_in "$OUT" .out
 
+echo "--- 19d. opencode and codex drones there"
+mkdir -p "$SB/box/home/.config/opencode" "$H/text"
+cat >"$SB/box/home/.config/opencode/opencode.json" <<EOF
+{"providers": {"standin": {"name": "standin", "package": "@ai-sdk/anthropic",
+  "settings": {"baseURL": "http://127.0.0.1:$SB_PORT/v1", "apiKey": "$SB_KEY"}, "models": {"fake-1": {"name": "fake"}}}}}
+EOF
+cx_home "$SB/box/home/.codex"; cx_home "$SB/box/home/.codex-gone" out
+echo 'MARK-SITE: what this side adds' >"$H/text/drone.system_prompt.md"
+echo 'MARK-THERE: the rules of that machine' >"$SB/box/claude/CLAUDE.md"
+rbrief none 'FAKE-RUN: true'
+check "opencode without a model" refused 'needs a model' remote none --engine opencode
+check "a model opencode does not take" refused 'takes <provider>/<model>' remote none --engine opencode --model fake-1
+check "a model codex does not take" refused 'a Claude model' remote none --engine codex --model opus
+check "a codex account logged out there" refused "codex account 'gone' is logged out" remote none --engine codex --account gone
+mv "$SB/box/bin/codex" "$SB/box/codex.away"
+check "no codex there" refused 'codex is not on PATH' remote none --engine codex --model fake-1
+mv "$SB/box/codex.away" "$SB/box/bin/codex"
+check "nothing of it is here" test ! -e "$H/drones/none"
+rbrief lost 'FAKE-RUN: true'
+check "task lost, on a model opencode does not know" remote lost --engine opencode --model standin/nope
+# The longest name there is: the paths of its sockets are too long where it lives.
+CX=cx-whose-name-is-as-long-as-can
+for d in ox $CX; do rbrief $d "$(done_with $d "$d first")"; done
+check "task ox on opencode" sb env 'HIVE_OPENCODE_DENY=terraform apply*' hc-hive task ox "$SB/work/ox.md" --on box --cwd "$FW" --engine opencode --model standin/fake-1
+check "task cx on codex" remote $CX --engine codex --model fake-1
+says() { python3 -I -c 'import json,sys; r=[e for e in map(json.loads,open(sys.argv[1])) if e.get("session")==sys.argv[2] and e.get("tools")]; print(eval(sys.argv[3]))' "$SB_API_LOG" "$(far_sid "$1")" "$2"; }
+for d in ox $CX; do
+  check "$d reports, and the coordinator answers" wait_for 90 acked $d
+  check "$d reads the answer" wait_for 60 mailbox_empty $d
+  check "$d is a child of the coordinator" same "$(term box/$d 'd["parent"]')" "$(json "$H/coord.json" 'd["terminal"]')"
+  check "$d has the protocol, this side's text and that machine's rules" test "$(says $d 'r[0]["protocol_of"], r[0]["marks"], r[0]["model"]')" = "(['$d'], ['MARK-SITE', 'MARK-THERE'], 'fake-1')"
+  wait_for 60 idle box/$d
+done
+ox_denies() { tr '\0' '\n' <"/proc/$(term box/ox 'd["pid"]')/environ" | grep '^OPENCODE_CONFIG_CONTENT' | grep -q 'terraform apply'; }
+check "ox denies what its task said" ox_denies
+check "a task without that is refused" refused 'another HIVE_OPENCODE_DENY.*hc kill box/ox' hc-hive task ox "$SB/work/ox.md"
+sb_on box env HIVE_DIR="$OUT" HC_HIVE_ROLE=drone HIVE_DRONE=$CX HC_TERMINAL_ID="$(json "$OUT/drones/$CX/meta.json" 'd["terminal"]')" \
+  "$OUT/bin/hc-hive" hook drone-event decision <<<'{"tool_input": {"description": "may cx do it?"}}'
+check "a decision cx needs is asked of the coordinator" wait_for 60 read_letter $CX decision 'needs a decision: may cx do it'
+rbrief $CX "$(done_with $CX 'cx second')"
+check "a second task for cx, by letter" sb hc-hive task $CX "$SB/work/$CX.md"
+check "cx runs it" wait_for 90 grep -qs 'cx second' "$H/drones/$CX/report.md"
+wait_for 60 idle box/$CX; wait_for 60 mailbox_empty $CX
+check "the unknown model is reported" wait_for 60 read_letter lost done 'opencode knows no model standin/nope'
+check "and lost takes no other brief before that one" refused 'has not taken its brief yet' hc-hive task lost "$SB/work/lost.md"
+declare -A WAS
+for d in ox $CX; do
+  WAS[$d]=$(far_sid $d)
+  check "$d dies alone" kill -9 "$(term box/$d 'd["pid"]')"
+done
+for d in ox $CX; do
+  check "$d is revived, and the coordinator told" wait_for 90 read_letter $d died 'revived in box/'
+  wait_for 60 idle box/$d
+  check "a letter for $d" sb hc-hive send $d "to $d after its death" --body x
+  check "which it reads in its conversation" wait_for 60 carried $d "to $d after its death"
+  wait_for 60 idle box/$d
+  check "hc kill $d" sb hc kill box/$d
+  check "a revive by hand" sb hc-hive revive $d
+  wait_for 60 idle box/$d
+  check "a letter for $d" sb hc-hive send $d "to $d after its revive" --body x
+  check "which it reads there too" wait_for 60 carried $d "to $d after its revive"
+  check "$d has the session it began with" same "$(far_sid $d)" "${WAS[$d]}"
+  check "and runs once" one_live $d
+done
+check "ox still denies what its task said" ox_denies
+wait_for 60 idle box/ox; wait_for 60 idle box/$CX
+check "the core there stops" sb_on box hc server stop
+check "and starts" sb_on box hc server start
+wait_for 60 connected
+for d in ox $CX; do
+  check "$d comes back" wait_for 60 idle box/$d
+  check "a letter for $d" sb hc-hive send $d "to $d after the restart" --body x
+  check "which it reads in its conversation" wait_for 60 carried $d "to $d after the restart"
+done
+
 fi # part 10
 
 if part 11; then
-echo "--- 19d. drones that end"
+echo "--- 19e. drones that end"
 rbrief fast "FAKE-RUN: while [ ! -e $FW/gofast ]; do sleep 0.2; done; hc-hive send coord 'fast asks' --body x
 $(done_with fast 'fast first')
 FAKE-RUN: sleep 600"
@@ -163,9 +247,10 @@ check "nobody here knows fast's terminal" test -z "$(json "$H/drones/fast/meta.j
 touch "$FW/gofast"
 check "fast reports" wait_for 60 has_file "$OUT/drones/fast/report.md"
 check "and is killed there" sb_on box hc kill fast
-# Long after its start, somebody looks before its mail was fetched: a task, refused for its engine.
-python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["started"]="2026-01-01T00:00:00Z"; json.dump(d, open(p, "w"))' "$H/drones/fast/meta.json"
-check "a look at it" refused 'runs on Claude Code only' hc-hive task fast "$SB/work/fast.md" --engine opencode --model a/b
+# Long after its start, somebody looks before its mail was fetched: a task, refused for its directory. The
+# record is as v0.1.11 wrote it, without the start's id.
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["started"]="2026-01-01T00:00:00Z"; del d["start_id"]; json.dump(d, open(p, "w"))' "$H/drones/fast/meta.json"
+check "a look at it" refused 'needs --cwd' hc-hive task fast "$SB/work/fast.md" --cwd work
 check "coord-start" coord_up
 check "fast's letter is read" wait_for 30 read_letter fast msg 'fast asks'
 check "its report came" grep -qs 'fast first' "$H/drones/fast/report.md"
@@ -210,20 +295,65 @@ check "and no letter of its death" test "$(letter_in far5 died .)" = 0
 rbrief far6 'FAKE-RUN: sleep 600'
 check "task far6" remote far6
 check "far6 works" wait_for 60 working box/far6
+far6_sid=$(far_sid far6)
+to_far6() { sb hc-hive send far6 "$1" --body x && wait_for 60 carried far6 "$1" && same "$(far_sid far6)" "$far6_sid" && one_live far6; }
+check "a revive while it works is refused" refused 'far6 is working' hc-hive revive far6
 check "its Claude Code is killed alone" kill -9 "$(term box/far6 'd["pid"]')"
-check "the coordinator is told" wait_for 90 read_letter far6 died 'died alone on box'
+check "the coordinator is told it was revived" wait_for 90 read_letter far6 died 'revived in box/'
+wait_for 60 idle box/far6
+check "far6 goes on in its conversation" to_far6 'far6 after its death'
+wait_for 60 idle box/far6
+check "its Claude Code is killed again" kill -9 "$(term box/far6 'd["pid"]')"
+check "that is told, and no more" wait_for 90 read_letter far6 died 'died again after a revive, not revived'
 check "far6 is dead" state_is far6 dead
-rbrief far6 "$(done_with far6 'far6 again')"
-check "task far6 takes the place of the shell left there" sb hc-hive task far6 "$SB/work/far6.md"
-check "far6 reports" wait_for 90 acked far6
+check "after one revive" test "$(letter_in far6 died 'revived in')" = 1
+check "a revive by hand" sb hc-hive revive far6
+wait_for 60 idle box/far6
+check "brings it back in its conversation" to_far6 'far6 by hand'
+check "hc kill box/far6" sb hc kill box/far6
+check "somebody else takes its name there" sb_on box hc run --bg --no-parent --name far6 sleep 600
+check "a revive the core refuses" refused 'revive: box: ' hc-hive revive far6
+check "far6 is still the one that ended" state_is far6 dead
+sb_on box hc kill far6 >/dev/null
+check "a revive whose answer is lost finds the drone" lossy terminal.run hc-hive revive far6
+wait_for 60 idle box/far6
+check "in its conversation" to_far6 'far6 after a lost answer'
+wait_for 60 idle box/far6
+check "a revive of the idle far6 is ended while it waits for the answer" ended_waiting hc-hive revive far6
+check "far6 hears of a letter all the same" to_far6 'far6 after a revive cut short'
+wait_for 60 idle box/far6
+never() { local HOLD=never; ended_waiting "$@"; }
+check "a revive of it is ended before the core heard of the start" never hc-hive revive far6
+check "nothing runs" eval '! one_live far6'
+check "and another waits for the answer" refused 'has not been answered yet' hc-hive revive far6
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["started"]="2026-01-01T00:00:00Z"; json.dump(d, open(p, "w"))' "$H/drones/far6/meta.json"
+check "two minutes later it brings far6 back" sb hc-hive revive far6
+check "the coordinator was told that it had not started" test "$(letter_in far6 died 'it never started, or is gone again')" = 1
+wait_for 60 idle box/far6
+check "in the conversation it had" to_far6 'far6 after a start that never was'
+wait_for 60 idle box/far6
+wait_for 60 idle box/far1
+check "a revive of far1, which has reported, is ended the same way" never hc-hive revive far1
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["started"]="2026-01-01T00:00:00Z"; json.dump(d, open(p, "w"))' "$H/drones/far1/meta.json"
+check "another brings it back" sb hc-hive revive far1
+check "and the coordinator was told of the first, though there is a report" test "$(letter_in far1 died 'not back after its revive')" = 1
+wait_for 60 idle box/far1
+mkdir "$SB/box/home/.claude-share" "$SB/box/home/.claude-alone"
+for a in share alone; do echo '{}' >"$SB/box/home/.claude-$a/.credentials.json"; sb_seed "$SB/box/home/.claude-$a" "$SB/box/home/.claude-$a/.claude.json"; done
+ln -s "$SB/box/claude/projects" "$SB/box/home/.claude-share/projects"
+far6_at=$(term box/far6 'd["address"]')
+check "a revive onto an account there that does not see its session" refused 'does not see session' hc-hive revive far6 --account alone
+check "leaves it where it runs, on record by now" same "$(json "$H/drones/far6/meta.json" 'd["terminal"]')" "$far6_at"
+check "a revive onto one that does" sb hc-hive revive far6 --account share
+wait_for 60 idle box/far6
+check "goes on there" to_far6 'far6 on another account'
+check "with that account's directory, on record here" test "$(envof box/far6 CLAUDE_CONFIG_DIR) $(json "$H/drones/far6/meta.json" 'd["account"]')" = "$SB/box/home/.claude-share share"
 
-echo "--- 19e. refusals change nothing"
+echo "--- 19f. refusals change nothing"
 sums() { cat "$H/drones/far4/brief.md" "$OUT/drones/far4/brief.md" "$H/drones/far5/report.md" "$OUT/drones/far5/report.md" | sha256sum; ls "$H/drones" "$H/drones/far5" "$OUT/drones/far5"; }
 check "no --cwd" refused 'needs --cwd' hc-hive task new "$SB/work/far1.md" --on box
 check "a directory that is not there" refused "no directory $FW/none there" hc-hive task far5 "$SB/work/far1.md" --cwd "$FW/none"
 check "a machine hc does not have" refused 'no machine "nobox"; this core has: box' hc-hive task new "$SB/work/far1.md" --on nobox --cwd "$FW"
-check "opencode there" refused 'runs on Claude Code only' hc-hive task new "$SB/work/far1.md" --on box --cwd "$FW" --engine opencode --model a/b
-check "revive" refused 'runs on another machine' hc-hive revive far5
 check "--on for a drone that runs here" eval 'rbrief near "FAKE-RUN: true"; sb hc-hive task near "$SB/work/near.md" && wait_for 60 idle near && refused "near belongs to this machine" hc-hive task near "$SB/work/near.md" --on box --cwd "$FW"'
 before=$(sums)
 real=$(readlink "$SB/box/bin/claude"); rm "$SB/box/bin/claude"
@@ -233,10 +363,11 @@ check "no login there" refused 'is not logged in there' hc-hive task far5 "$SB/w
 ln -sf "$real" "$SB/box/bin/claude"
 cut_line; wait_for 30 disconnected
 check "a machine that does not answer" refused 'does not answer' hc-hive task far5 "$SB/work/far1.md"
+check "nor a revive" refused 'does not answer' hc-hive revive far5
 join_line; wait_for 60 connected
 check "briefs and reports are as they were" test "$(sums)" = "$before"
 
-echo "--- 19f. the machine's own hc-hive, and letters that are not its drones'"
+echo "--- 19g. the machine's own hc-hive, and letters that are not its drones'"
 check "box starts a coordinator of its own" sb_on box hc-hive coord-start
 printf -- '- Work only inside the sandbox.\n' >"$SB/box/herdr-hive/rules/sandbox.md"
 rbrief own "FAKE-RUN: printf 'STATUS: DONE\\n' > $SB/box/hc-hive/drones/own/report.md"
@@ -274,7 +405,7 @@ check "far9 has its own" same "$(json "$H/drones/far9/meta.json" 'd["name"] + " 
 mv "$OUT/bin/real" "$OUT/bin/hc-hive"
 sb hc kill box/far9 >/dev/null
 
-echo "--- 19g. a machine under a new name"
+echo "--- 19h. a machine under a new name"
 check "hc machine rename" sb hc machine rename box crate
 check "far1 is found there" wait_for 60 known far1
 check "and reads a letter" eval 'sb hc-hive send far1 "after the rename" --body x && wait_for 60 mailbox_empty far1 && wait_for 30 read_once "$(far_sid far1)" "after the rename"'

@@ -26,6 +26,11 @@ type Session struct {
 	// knows whether the drone started.
 	Machine   string `json:"machine,omitempty"`
 	MachineID string `json:"machine_id,omitempty"`
+	// StartID tells the last start of such a drone from its earlier ones, here and there: a revive keeps
+	// the session, and codex has none at first. It is LabelStart on the terminal.
+	StartID string `json:"start_id,omitempty"`
+	// Revived is a last start of such a drone that was a revive: the report there is may be from before it.
+	Revived bool `json:"revived,omitzero"`
 	// SessionID is the id of the agent's session, made by task: Claude Code's --session-id, the
 	// key of a later --resume; for opencode the id its plugin creates the session with. codex makes
 	// its own: empty until its first prompt.
@@ -64,8 +69,12 @@ type Session struct {
 	Extra map[string]jsontext.Value `json:",embed"`
 }
 
-// waitsForBrief reports whether drone s's engine is not on record as having taken its brief.
+// waitsForBrief reports whether drone s's engine is not on record as having taken its brief. Of a drone
+// on another machine only the record there tells (takesTask).
 func (s *Session) waitsForBrief() bool {
+	if s.remote() {
+		return false
+	}
 	eng, err := engineNamed(s.Engine)
 	return err == nil && eng.waitsForBrief(s)
 }
@@ -99,7 +108,7 @@ func dropForeign(b []byte) []byte {
 	}
 	foreign := false
 	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool), "entered": new(string),
-		"machine": new(string), "machine_id": new(string)} {
+		"machine": new(string), "machine_id": new(string), "start_id": new(string), "revived": new(bool)} {
 		if v, ok := m[k]; ok && json.Unmarshal(v, own) != nil {
 			delete(m, k)
 			foreign = true

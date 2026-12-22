@@ -317,7 +317,12 @@ func (e *Env) receiveTurn(from, name string, l mail.Letter) error {
 
 // followTurn starts the plugins' handling of a turn's end, a process of its own.
 func (e *Env) followTurn(from, name string) bool {
-	cmd := exec.Command(e.Exe, "hook", "remote-turn", from, name)
+	return e.aside("remote-turn", from, name)
+}
+
+// aside runs a hook of the coordinator's as a process of its own, which outlives the ear.
+func (e *Env) aside(args ...string) bool {
+	cmd := exec.Command(e.Exe, append([]string{"hook"}, args...)...)
 	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "HIVE_DRONE=") }),
 		RoleEnv+"="+RoleCoord, "HIVE_FRONT="+e.Front.Label())
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -530,8 +535,12 @@ func (e *Env) lastMail(d *Session) bool {
 	return false
 }
 
-// tellCoord writes a letter to the front's coordinator and reports whether it is there.
+// tellCoord writes a letter to the front's coordinator and reports whether it is there, in an outpost
+// whether it is on its way.
 func (e *Env) tellCoord(from, kind, subject, body string) bool {
+	if e.inOutpost() {
+		return e.post(from, "coord", kind, subject, body) == nil
+	}
 	_, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: from, To: "coord", Kind: kind, Subject: subject, Body: body})
 	return err == nil
 }

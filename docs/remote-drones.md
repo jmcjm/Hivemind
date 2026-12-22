@@ -1,7 +1,8 @@
 # Drones on another machine
 
-A coordinator on `hc-hive` can run Claude Code drones on another machine and work with them as with
-its own: briefs, letters, reports, the tree in `hc ls` and the app.
+A coordinator on `hc-hive` can run drones on another machine and work with them as with its own:
+briefs, letters, reports, revives, the tree in `hc ls` and the app. They run on Claude Code, opencode
+or codex.
 
 **Connect only a machine you trust as your own account.** `hc` lets a machine that runs a terminal of
 the coordinator's read the coordinator's screen and write into its prompt, and that holds for every
@@ -23,16 +24,28 @@ and `hc-hive send fixer …` need no `--on`. To `hc` the drone is `box/fixer` (`
 The machine needs:
 
 - Linux on the same architecture, and `hc` 0.1.23 or newer;
-- Claude Code in PATH, past its onboarding, and logged in on the account the drone gets;
+- the drone's agent in PATH: Claude Code, past its onboarding and logged in on the account the drone
+  gets; or codex, in a [version hc-hive takes](engines.md#codex) and logged in; or opencode with your
+  providers in its config there;
 - the repository and every file the brief names. `hc-hive` copies neither, and no credentials.
 
-`task` checks these and refuses before it changes a brief or a report. It warns when the machine has no
-global `CLAUDE.md`, and when its programs end at logout. It brings its own binary along (about 3 MB)
+`task` checks these and refuses before it changes a brief or a report. Only a login of opencode's is not
+checked: a model it cannot use is reported by letter. `task` warns when the machine has no global
+`CLAUDE.md`, and when its programs end at logout. It brings its own binary along (about 3 MB)
 and renews it after an update here.
 
 What belongs to the machine is taken from the machine: the accounts (`--account`, `HIVE_ACCOUNT`,
-`accounts.conf`), PATH, the global `CLAUDE.md`, the build gate. Model, effort, the context limit, the
-tools taken away and the boundary blocks come from here.
+`HIVE_CODEX_ACCOUNT`, `accounts.conf`), PATH, the global `CLAUDE.md`, the build gate. Engine, model,
+effort, the context limit, the tools taken away, the deny lists and the boundary blocks come from here.
+So do `HIVE_OPENCODE_RULES` and `HIVE_CODEX_RULES`, but the files they name are read there.
+
+## Bring one back
+
+`hc-hive revive fixer` brings the drone back in its conversation, on its machine: after `hc kill`, a
+crash, or onto another account there (`--account`). One whose agent died alone is revived by itself, as
+here. It is refused when the machine does not answer, and before anything is ended. A revive that is cut
+short, or whose answer is lost, starts no second drone: `hc-hive` finds the one that started once the
+machine answers, or a letter says that none did, and the next revive goes on in the same conversation.
 
 ## Mail and reports
 
@@ -48,18 +61,12 @@ When the machine does not answer:
 - `hc-hive state` and the panel show it as `unknown`, not `dead`;
 - after two minutes the coordinator gets a letter, and another when the machine is back. A machine
   removed from `hc` is reported at once;
-- `task` for a drone there is refused.
+- `task` and `revive` for a drone there are refused.
 
 A line that is dead without being broken takes `hc` up to 45 seconds to notice.
-
-## Not there yet
-
-- `hc-hive revive`, and the revive by itself after a crash: the coordinator gets a letter, and
-  `hc-hive task <drone> <brief>` starts the drone afresh.
-- opencode and codex drones.
 
 ## On the other machine
 
 The drones' files are in `~/.hc-hive/from/<id of the coordinator's core>/`, laid out as `~/.hc-hive`
 is. They do not mix with an `hc-hive` the machine has for itself. Once no drone of that coordinator
-runs there, the directory can be deleted.
+runs there, the directory can be deleted; its drones can then not be revived.
