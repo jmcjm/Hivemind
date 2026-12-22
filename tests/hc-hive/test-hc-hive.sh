@@ -14,7 +14,9 @@
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
 #      prompt, and the recorded argv a resume starts from keeps it. So does --effort, from
-#      HIVE_EFFORT (drones) and HIVE_COORD_EFFORT (the coordinator).
+#      HIVE_EFFORT (drones) and HIVE_COORD_EFFORT (the coordinator). The tools of
+#      HIVE_DRONE_DISALLOWED_TOOLS are gone from a drone's requests, also after a revive and beside
+#      a --disallowedTools given after --.
 #   4. fronts: a second front's coordinator runs beside the first, in a second tab of the app's
 #      one hive space; its drones nest under it, its mail stays in its front, hc's label filter
 #      lists only its own
@@ -294,6 +296,28 @@ check "d2's recorded argv (what a resume starts) keeps it" test "$(effort "${arg
 mapfile -t argv < <(term d1 '"\n".join(d["argv"][:d["argv"].index("--")])')
 check "d1, started with no HIVE_EFFORT, has no --effort" test "$(effort "${argv[@]}")" = none
 check "an effort Claude Code would not take is refused before a drone starts" refused_effort
+
+echo "=== 3c. HIVE_DRONE_DISALLOWED_TOOLS takes tools away from a Claude Code drone"
+# offered <drone> <tool...>: which of the tools the drone's last request offered the model.
+offered() {
+  local sid; sid=$(json "$H/drones/$1/meta.json" 'd["session_id"]'); shift
+  python3 -I -c 'import json, sys; r = [e for e in map(json.loads, open(sys.argv[1])) if e.get("session") == sys.argv[2] and e.get("tools")]
+print(" ".join(t for t in sys.argv[3:] if t in r[-1]["tool_names"]))' "$SB_API_LOG" "$sid" "$@"
+}
+brief lean "lean first" "$SB/work/lean.md"
+check "task lean with the setting and a list of its own after --" sb env HIVE_DRONE_DISALLOWED_TOOLS=Agent,Workflow hc-hive task lean "$SB/work/lean.md" -- --disallowedTools Skill
+check "lean writes its report" wait_for 90 has_file "$H/drones/lean/report.md"
+wait_for 60 idle lean
+check "lean has none of the tools of either list" test "$(offered lean Bash Edit Agent Workflow Skill)" = "Bash Edit"
+echo 'HIVE_DRONE_DISALLOWED_TOOLS=Edit' >"$H/hive.conf"
+check "revive lean, with another list in hive.conf" sb hc-hive revive lean
+wait_for 60 idle lean
+t0=$(turn lean)
+check "a letter wakes the revived lean" sb hc-hive send lean 'note for lean' --body x
+check "its woken turn ran" wait_for 60 turn_above lean "$t0"
+check "lean lost that tool too, and got none back" test "$(offered lean Bash Edit Agent Workflow Skill)" = Bash
+rm -f "$H/hive.conf"
+sb hc kill lean >/dev/null
 
 echo "=== 4. fronts: a second front beside the default one"
 W=$H/fronts/web

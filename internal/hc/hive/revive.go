@@ -145,9 +145,10 @@ func (claudeEngine) revive(e *Env, d *Session, o ReviveOptions) (launch, error) 
 	if _, err := e.writeSettings(RoleDrone); err != nil {
 		return launch{}, Die("revive: cannot write the drones' settings: %v", err)
 	}
-	recorded := onAccount(offAccount(d.Argv), accDir)
+	command := e.withoutTools(offAccount(d.Argv))
+	recorded := onAccount(command, accDir)
 	// No transcript: the first prompt never arrived, so it goes again.
-	argv := onAccount(ResumeArgv(offAccount(d.Argv), d.SessionID, d.Prompt, seen), accDir)
+	argv := onAccount(ResumeArgv(command, d.SessionID, d.Prompt, seen), accDir)
 	accounts.EnsureTrusted(e.Machine.Home, accDir, d.Cwd)
 	d.Argv, d.Account = recorded, label
 	return launch{argv: argv, env: claudeEnv(accDir), labels: map[string]string{LabelSession: d.SessionID}, where: "account " + label}, nil
