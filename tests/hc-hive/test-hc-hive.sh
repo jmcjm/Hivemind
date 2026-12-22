@@ -65,6 +65,8 @@
 #      after it names the limit.
 #  14. a letter a drone leaves unread past HIVE_MAIL_OVERDUE reaches the coordinator as a reminder.
 #  15. a letter for a coordinator that does not run raises a desktop notice.
+#  15b. a coordinator of the same front on a machine connected with hc machine add is not this
+#      machine's: coord-start starts one here, and that one runs on.
 #  16. opencode drones (opencode.sh): brief, letters, status, restarts, failures, denied commands,
 #      one brief whatever is lost on the way, and starts that fail.
 #  17. codex drones (codex.sh): the same points, and codex accounts.
@@ -1080,6 +1082,23 @@ check "raises no notice" test ! -e "$SB/notify.log"
 check "hc kill hive-coord" sb hc kill hive-coord
 check "a drone writes to the coordinator" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'nobody home' --body x
 check "a desktop notice names the letter" grep -q 'nobody home' "$SB/notify.log"
+
+echo "=== 15b. another machine's coordinator of the same front is not this one's"
+check "a second machine connects" sb_machine box
+check "it starts a coordinator of its own" sb_on box hc-hive coord-start
+THEIRS=box/$(json "$SB/box/hc-hive/coord.json" 'd["terminal"]')
+their_pid=$(term "$THEIRS" 'd["pid"]')
+# ours: a live coordinator of this core is on record.
+ours() { local t; t=$(json "$H/coord.json" 'd["terminal"]') && [[ $t = t* ]] && [ "$(term "$t" 'd["state"]')" = live ]; }
+check "this core lists it as a coordinator of the front" grep -q "\"$THEIRS\"" <<<"$(sb hc ls --json --label hive.role=coordinator --label hive.front=default)"
+check "coord-start after the kill of the one here" sb hc-hive coord-start
+check "starts one here" ours
+check "hc kill it" sb hc kill hive-coord
+# What a coord-start that did not get to its end leaves behind.
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d["terminal"]=""; json.dump(d, open(p, "w"))' "$H/coord.json"
+check "coord-start on a record without a terminal" sb hc-hive coord-start
+check "starts one here too" ours
+check "the other machine's runs on in the same process" test -n "$their_pid" -a "$(term "$THEIRS" '(d["state"], d["pid"])')" = "('live', $their_pid)"
 fi # part 5
 
 if part 6 || part 7; then source "$HERE/opencode.sh"; fi

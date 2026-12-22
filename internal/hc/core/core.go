@@ -218,6 +218,10 @@ type Foreground struct {
 // Live reports whether the terminal's program still runs.
 func (t Terminal) Live() bool { return t.State == "live" }
 
+// Local reports whether the terminal runs on this core. terminal.list also has those of the
+// machines connected to it (hc machine add), at machine/t7.
+func (t Terminal) Local() bool { return !strings.Contains(t.Address, "/") }
+
 // Run is terminal.run as hc-hive uses it: a program with its environment, labels and place in
 // the tree, started without waiting.
 type Run struct {
