@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -106,10 +107,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			e.markEnded(name, t.Address)
 			// A session that dies on every resume (out of memory on its transcript) would be
 			// revived without end, a letter each time.
-			again := time.Duration(e.Cfg.Secs("HIVE_REVIVE_AGAIN", 600)) * time.Second
-			if again <= 0 { // 0 would switch the limit off
-				again = 600 * time.Second
-			}
+			again := e.reviveAgain()
 			if fi, err := os.Stat(e.revivedPath(name)); err == nil && e.Now().Sub(fi.ModTime()) < again {
 				mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
 					Subject: "died again after a revive, not revived: " + why,
@@ -135,6 +133,16 @@ func (e *Env) reconcile(ctx context.Context) {
 				Body:    "The core's terminal fell back to a shell; hc-hive ended it and resumed the session in a new terminal. " + note})
 		}
 	}
+}
+
+// reviveAgain is the time in which a drone is not revived by itself twice. 0, and a value past
+// what a Duration holds, would switch the limit off: they take the default.
+func (e *Env) reviveAgain() time.Duration {
+	secs := e.Cfg.Secs("HIVE_REVIVE_AGAIN", 600)
+	if secs <= 0 || int64(secs) > math.MaxInt64/int64(time.Second) {
+		secs = 600
+	}
+	return time.Duration(secs) * time.Second
 }
 
 // died is the letter of a drone that ended without a report for its brief.

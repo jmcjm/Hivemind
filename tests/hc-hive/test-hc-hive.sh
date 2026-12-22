@@ -404,6 +404,13 @@ check "the plugin's ct command runs through hc-hive" grep -q 'tpl0001' <<<"$(cu 
 # hiveplugin.Send's call, as Slack's watch and ClickUp's sync make it: HIVE_DRONE=<sender> $HIVE_BIN --front F send coord …
 check "a plugin's letter reaches the coordinator of the front it names" sb env HIVE_DRONE=slack-watch hc-hive --front web send coord 'SLACK: sandbox' --body x
 check "in that front's mailbox" wait_for 30 grep -qs 'SLACK: sandbox' "$W/mail/coord/"*-slack-watch.json "$W/mail/.archive/"*-slack-watch.json
+# hc-hive rewrites the whole meta.json at a revive: the plugin's keys stay, and the empty "Extra"
+# older versions put in their place goes.
+wait_for 60 idle p1
+python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["Extra"] = {}; json.dump(d, open(p, "w"))' "$W/drones/p1/meta.json"
+check "revive p1" cu hc-hive --front web revive p1
+check "the plugin's keys survive hc-hive's rewrite of p1's meta.json, a stray Extra does not" test "$(json "$W/drones/p1/meta.json" 'd.get("clickup_task"), d.get("modules"), "Extra" in d')" = "('tpl0001', 'docs', False)"
+wait_for 90 idle p1
 rm -f "$H/hive.conf"
 
 echo "=== 6. restarts: the coordinator and the drones come back in their conversations"

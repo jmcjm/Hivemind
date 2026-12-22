@@ -132,7 +132,7 @@ func TestHCHiveDirRefused(t *testing.T) {
 	d := swarm(t)
 	os.Remove(filepath.Join(d, "coord.pane")) // hc-hive's directory knows no panes
 	os.RemoveAll(filepath.Join(d, "fronts"))
-	os.WriteFile(filepath.Join(d, "drones/beta/meta.json"), []byte(`{"name": "beta", "terminal": "t1"}`), 0o644)
+	os.WriteFile(filepath.Join(d, "drones/beta/meta.json"), []byte(`{"name": "beta", "terminal": "t1", "task": "pane_id"}`), 0o644)
 	os.WriteFile(filepath.Join(d, ".hc-hive-dir"), nil, 0o644)
 	code, out, errs := run(t, "send", "beta", "s", "--body", "b")
 	if code != 1 || !strings.Contains(errs, "is hc-hive's data directory") {
