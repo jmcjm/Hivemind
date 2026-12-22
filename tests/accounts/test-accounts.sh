@@ -78,7 +78,6 @@ account_home() {  # account_home <name> <email> — a logged-in, onboarded accou
     "$2" "$HOME" > "$cfg"
 }
 world() {  # a clean HOME, HIVE_DIR and stand-in state: accounts default, alpha, beta, gamma, delta
-  unset HIVE_NOW
   rm -rf "${T:?}"/*; mkdir -p "$HOME/.claude/projects" "$HIVE_DIR" "$FAKE_TMUX_DIR" "$FAKE_PANELS"
   : > "$FAKE_HERDR_LOG"; : > "$FAKE_TMUX_DIR/log"
   account_home default owner@example.com
@@ -87,18 +86,21 @@ world() {  # a clean HOME, HIVE_DIR and stand-in state: accounts default, alpha,
 conf() { cat > "$HIVE_DIR/accounts.conf"; }
 # cache <name>:<age s>:<session %|->:<session reset in s|->:<week %>:<week reset in s|-> ...
 # A session '-' is a measurement of a panel without a session limit (session fields null).
-# It freezes hive's clock at the moment the cache was written (HIVE_NOW, until the next world), so a
-# reset written as 'in 2h' renders as 'in 2h00m', not as 'in 1h59m' when a second ticks in between.
+# A reset ahead gets RESET_SLACK seconds on top: hive reads the clock after the cache is written, and a
+# reset 7200 s ahead must render as 'in 2h00m', not as 'in 1h59m' when a second ticks in between.
+RESET_SLACK=30
 cache() {
-  export HIVE_NOW; HIVE_NOW=$(date +%s)
-  python3 - "$HIVE_DIR/usage-cache.json" "$HIVE_NOW" "$@" <<'PY'
+  CACHE_NOW=$(date +%s)
+  python3 - "$HIVE_DIR/usage-cache.json" "$CACHE_NOW" "$RESET_SLACK" "$@" <<'PY'
 import json, sys
-now, acc = int(sys.argv[2]), {}
-for spec in sys.argv[3:]:
+now, slack, acc = int(sys.argv[2]), int(sys.argv[3]), {}
+def reset(s):
+    return None if s == '-' else now + int(s) + (slack if int(s) > 0 else 0)
+for spec in sys.argv[4:]:
     name, age, sp, sr, wp, wr = spec.split(':')
     acc[name] = {'measured_at': now - int(age),
-                 'session_pct': None if sp == '-' else int(sp), 'session_reset': None if sr == '-' else now + int(sr), 'session_reset_text': None,
-                 'week_pct': int(wp), 'week_reset': None if wr == '-' else now + int(wr), 'week_reset_text': None}
+                 'session_pct': None if sp == '-' else int(sp), 'session_reset': reset(sr), 'session_reset_text': None,
+                 'week_pct': int(wp), 'week_reset': reset(wr), 'week_reset_text': None}
 json.dump({'accounts': acc}, open(sys.argv[1], 'w'))
 PY
 }
@@ -303,7 +305,7 @@ account delta    prio=4  week_threshold=90  hard
 account default  prio=5  week_threshold=90
 account off      prio=6  week_threshold=90  disabled
 EOF
-cache alpha:240:24:16110:90:432000 beta:240:0:-:100:10800 gamma:240:100:7110:23:345600 \
+cache alpha:240:24:16080:90:432000 beta:240:0:-:100:10800 gamma:240:100:7080:23:345600 \
       delta:240:0:-:92:25200 default:240:0:-:28:500000 off:240:1:-:1:-
 run "$HIVE" accounts
 eq "table: exit 0"                               0 "$RC"
@@ -361,7 +363,7 @@ has "HIVE_ACCOUNT: the table says the selection is off" "HIVE_ACCOUNT=beta is se
 
 # a cache somebody edited by hand: valid JSON, wrong types
 printf '{"accounts":{"alpha":{"measured_at":"yesterday","session_pct":"12","week_pct":5},"beta":["x"],"gamma":{"measured_at":%s,"session_pct":10,"session_reset":"soon","week_pct":20,"week_reset":null},"delta":7}}' \
-  "${HIVE_NOW:-$(date +%s)}" > "$HIVE_DIR/usage-cache.json"
+  "$(date +%s)" > "$HIVE_DIR/usage-cache.json"
 run "$HIVE" accounts
 eq "a cache with wrong types: the table still comes out" 0 "$RC"
 hasnt "a cache with wrong types: no Python traceback" "Traceback" "$ERR$OUT"
@@ -483,7 +485,7 @@ run "$HIVE" accounts --pick
 like "the default account under its 60% is taken when the others have no room" '^default — prio 4, session 10%, week 59%, under its threshold \(week 60%\)' "$OUT"
 
 # no account has room: first full for another 2 h (session), the ceilings of the rest reset in 1, 3 and 5 days
-ceilings; cache alpha:60:100:7230:10:500000 beta:60:10:3600:85:86430 gamma:60:10:3600:90:259230 default:60:10:3600:60:432030
+ceilings; cache alpha:60:100:7200:10:500000 beta:60:10:3600:85:86400 gamma:60:10:3600:90:259200 default:60:10:3600:60:432000
 run "$HIVE" accounts --pick
 eq "every ceiling reached: nothing is taken, not even as a last resort" 1 "$RC"
 eq "every ceiling reached: nothing on stdout"    "" "$OUT"
@@ -500,7 +502,7 @@ hasnt "every ceiling reached: nothing is marked SELECTED" "SELECTED" "$OUT"
 like "every ceiling reached: the table shows the ceiling and what hit it" '^beta +claude +2 +week 80% hard .* 85% .* over threshold: week \(hard\)$' "$(row beta)"
 
 # the account that gets room first is the one whose blocking window ends first, not the first in the list
-ceilings; cache alpha:60:10:3600:100:500000 beta:60:10:3600:85:7230 gamma:60:10:3600:90:259230 default:60:10:3600:60:432030
+ceilings; cache alpha:60:10:3600:100:500000 beta:60:10:3600:85:7200 gamma:60:10:3600:90:259200 default:60:10:3600:60:432000
 run "$HIVE" accounts --pick
 like "refusal: the first reset can belong to an account further down" 'First to get room: beta, .* \(in 2h00m\)\.' "$ERR"
 
@@ -843,9 +845,8 @@ n=$(spawned)
 run "$HIVE" spawn d6
 eq "nothing selectable: spawn is refused"        1 "$RC"
 has "nothing selectable: spawn says nothing started" "spawn: no account for d6 — nothing started" "$ERR"
-# the cache above puts the resets exactly 5 days and 1 hour ahead, so the clock may tick over between the two
-like "nothing selectable: spawn says which account resets when" 'alpha: UNAVAILABLE: week 100% — room again [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in (5d0h|4d23h)\)' "$ERR"
-like "nothing selectable: spawn names the first account to get room" 'First to get room: beta, [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in (1h00m|59m)\)\.' "$ERR"
+like "nothing selectable: spawn says which account resets when" 'alpha: UNAVAILABLE: week 100% — room again [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in 5d0h\)' "$ERR"
+like "nothing selectable: spawn names the first account to get room" 'First to get room: beta, [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in 1h00m\)\.' "$ERR"
 eq "nothing selectable: no workspace is created" "$n" "$(spawned)"
 eq "nothing selectable: no drone is recorded"    no "$([ -e "$HIVE_DIR/drones/d6/meta.json" ] && echo yes || echo no)"
 n=$(spawned)
@@ -1031,7 +1032,7 @@ eq "week only: the first account full, the second taken under its 80%" \
 run "$HIVE" accounts
 like "week only: a full week is UNAVAILABLE"     '^alpha .* 100% .* UNAVAILABLE: week 100%$' "$(row alpha)"
 
-weekly; cache alpha:60:-:-:100:172830 default:60:-:-:80:86430
+weekly; cache alpha:60:-:-:100:172800 default:60:-:-:80:86400
 run "$HIVE" accounts --pick
 eq "week only, both at their limit: nothing is taken" 1 "$RC"
 like "week only refusal: the full account and when its week resets" 'alpha: UNAVAILABLE: week 100% — room again [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in 2d0h\)' "$ERR"
@@ -1095,8 +1096,8 @@ json.dump(c, open(sys.argv[1], 'w'))
 PY
 }
 cache alpha:60:-:-:40:172800 beta:60:-:-:10:172800 default:60:-:-:5:172800
-models alpha "[{\"name\": \"Fable\", \"pct\": 100, \"reset\": $((HIVE_NOW + 172800)), \"reset_text\": null}, {\"name\": \"Opus 5\", \"pct\": 3, \"reset\": $((HIVE_NOW - 60)), \"reset_text\": null}]"
-models beta "[{\"name\": \"Fable\", \"pct\": 12, \"reset\": $((HIVE_NOW + 3600)), \"reset_text\": null}, {\"name\": \"\", \"pct\": 1}, \"junk\"]"
+models alpha "[{\"name\": \"Fable\", \"pct\": 100, \"reset\": $((CACHE_NOW + RESET_SLACK + 172800)), \"reset_text\": null}, {\"name\": \"Opus 5\", \"pct\": 3, \"reset\": $((CACHE_NOW - 60)), \"reset_text\": null}]"
+models beta "[{\"name\": \"Fable\", \"pct\": 12, \"reset\": $((CACHE_NOW + RESET_SLACK + 3600)), \"reset_text\": null}, {\"name\": \"\", \"pct\": 1}, \"junk\"]"
 run "$HIVE" accounts
 eq "a cache with model_weeks: exit 0"            0 "$RC"
 run "$HIVE" accounts --pick
