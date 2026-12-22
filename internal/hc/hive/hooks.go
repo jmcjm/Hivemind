@@ -48,11 +48,15 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 		}
 		return 0
 	}
-	if name == "drone-event" { // an opencode plugin's payload, not Claude Code's
-		if d := e.Getenv("HIVE_DRONE"); d != "" && e.Getenv(RoleEnv) == RoleDrone {
-			return e.droneEvent(d, args, io.LimitReader(stdin, 1<<20))
+	if name == "drone-event" || name == "drone-deny" { // opencode's or codex's payload, not Claude Code's
+		d := e.Getenv("HIVE_DRONE")
+		if d == "" || e.Getenv(RoleEnv) != RoleDrone {
+			return 0
 		}
-		return 0
+		if name == "drone-deny" {
+			return e.codexDeny(stdin, stderr)
+		}
+		return e.droneEvent(d, args, io.LimitReader(stdin, 1<<20), stdout)
 	}
 	raw, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
 	p := readPayload(raw)
@@ -65,7 +69,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	forget := p.Event == "SessionStart" && (p.Source == "startup" || p.Source == "resume")
 	switch {
 	case name == "coord-ear" && role == RoleCoord && drone == "":
-		return e.ear(e.Front.Mailbox("coord"), forget, true, stderr)
+		return e.ear(hookOwner(), e.Front.Mailbox("coord"), forget, true, stderr)
 	case name == "coord-prompt" && coord:
 		e.promptReminder(stdout)
 	case name == "coord-compact" && coord:
@@ -73,7 +77,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	case name == "coord-creed" && coord:
 		e.creedInject(p.Source, stdout)
 	case name == "drone-ear" && role == RoleDrone && drone != "":
-		return e.ear(e.Front.Mailbox(drone), forget, false, stderr)
+		return e.ear(hookOwner(), e.Front.Mailbox(drone), forget, false, stderr)
 	case name == "resume" && (role == RoleCoord && drone == "" || role == RoleDrone && drone != ""):
 		e.resumeReport(p)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
@@ -88,11 +92,10 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 // has not been told about lands in box, then exits 2 with one HIVE-MAIL line on stderr. Claude
 // Code wakes the session with that line, idle or mid-turn, and the prompt is never touched. One
 // ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
-// the Claude Code it listens for. forget (a new or resumed process) drops the list of letters
+// owner, the agent it listens for. forget (a new or resumed process) drops the list of letters
 // already told. The coordinator's ear also watches the front's drones (watchDrones) and their
 // unread mail (strandedMail) while it listens.
-func (e *Env) ear(box string, forget, coord bool, stderr io.Writer) int {
-	owner := hookOwner()
+func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) int {
 	if owner <= 1 {
 		return 0
 	}

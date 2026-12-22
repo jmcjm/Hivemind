@@ -50,7 +50,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	if err != nil || d == nil {
 		return Die("revive: cannot read the meta of %s: %v", name, err)
 	}
-	if d.SessionID == "" || len(d.Argv) == 0 {
+	if d.SessionID == "" && !d.waitsForBrief() || len(d.Argv) == 0 {
 		return Die("revive: %s has no recorded session — hc-hive task %s <brief> starts it afresh", name, name)
 	}
 	ctx, cancel := e.ctx()
@@ -93,7 +93,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	}
 	how := "in its conversation"
 	if d.waitsForBrief() {
-		how = "with its brief, which opencode had not confirmed"
+		how = "with its brief, which " + titleOf(d) + " had not confirmed"
 	}
 	fmt.Fprintf(e.Out, "revive: drone %s back in %s, %s (session %s, %s)\n", name, d.Terminal, how, d.SessionID, l.where)
 	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": true, "engine": d.engineName(), "cwd": d.Cwd, "account": d.Account})

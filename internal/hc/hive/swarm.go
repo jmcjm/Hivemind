@@ -41,7 +41,7 @@ func coordProtocol(front string) string {
 Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
-A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code. The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
+A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code, '--engine codex [--model <slug>]' on codex (its accounts are codex's own). The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
 A drone that ends without a report sends you a 'died' letter; one whose Claude died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
 Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
@@ -445,20 +445,56 @@ func isTaskLetter(p string) bool {
 	return ok && k.Kind == pyjson.String && k.Str == "task"
 }
 
-// changedSettings names the settings that differ between was and now, one missing in either too.
+// changedSettings names the settings that mean something else in now than in was.
 func changedSettings(was, now map[string]string) []string {
 	var out []string
-	for k, v := range was {
-		if n, ok := now[k]; !ok || n != v {
+	for k := range was {
+		if !sameSetting(k, was, now) {
 			out = append(out, k)
 		}
 	}
 	for k := range now {
-		if _, ok := was[k]; !ok {
+		if _, ok := was[k]; !ok && !sameSetting(k, was, now) {
 			out = append(out, k)
 		}
 	}
 	slices.Sort(out)
+	return out
+}
+
+// sameSetting compares setting k as the engines read it: a list by its entries. An unset one is an
+// empty one, and the order of entries does not matter, except for the rules: they are read in
+// their order, and unset means the default file.
+func sameSetting(k string, a, b map[string]string) bool {
+	sep := func(r rune) bool { return r == ',' }
+	switch k {
+	case "HIVE_OPENCODE_RULES", "HIVE_CODEX_RULES":
+		_, inA := a[k]
+		_, inB := b[k]
+		return inA == inB && slices.Equal(entries(a[k], sep), entries(b[k], sep))
+	case "HIVE_DRONE_DISALLOWED_TOOLS":
+		sep = func(r rune) bool { return r == ',' || r == ' ' }
+	case "HIVE_OPENCODE_DENY", "HIVE_CODEX_DENY":
+	default:
+		return a[k] == b[k]
+	}
+	sorted := func(v string) []string {
+		out := slices.Compact(slices.Sorted(slices.Values(entries(v, sep))))
+		if k == "HIVE_DRONE_DISALLOWED_TOOLS" { // neither opencode nor codex has this one to lose
+			out = slices.DeleteFunc(out, func(t string) bool { return t == "PushNotification" })
+		}
+		return out
+	}
+	return slices.Equal(sorted(a[k]), sorted(b[k]))
+}
+
+func entries(v string, sep func(rune) bool) []string {
+	var out []string
+	for _, x := range strings.FieldsFunc(v, sep) {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
 	return out
 }
 
@@ -641,8 +677,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if running && o.Account != "" && accounts.Label(normalAccount(o.Account)) != accounts.Label(normalAccount(d.Account)) {
 			return Die("task: drone %s runs on account %s; --account applies only to a drone being started (hc kill %s first) — nothing changed", name, accounts.Label(normalAccount(d.Account)), name)
 		}
-		if running && model != "" && d.Model != "" && model != d.Model {
-			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, d.Model, name)
+		// Claude Code's model is not on record; codex without one runs on the account's.
+		if running && model != "" && d.engineName() != EngineClaude && model != d.Model {
+			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, cmp.Or(d.Model, "the account's model"), name)
 		}
 	}
 	if running {
@@ -661,7 +698,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 			return err
 		}
 		if kept {
-			fmt.Fprintf(e.Out, "task: %s stays on %s, model %s (--engine and --model change it)\n", name, o.Engine, o.Model)
+			fmt.Fprintf(e.Out, "task: %s stays on %s, model %s (--engine and --model change it)\n", name, o.Engine, cmp.Or(o.Model, "of the account"))
 		}
 	}
 	// The previous report is kept beside, not deleted: it is often the input to the next task.

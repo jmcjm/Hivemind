@@ -62,6 +62,11 @@ func droneGuard(e *Env, dir string, p payload) string {
 	return string(pyjson.PythonLine(v, false))
 }
 
+// GuardTurn is guardTurn for hc-hive, whose codex drones report their context in the same way.
+func GuardTurn(e *Env, dir string, tokens int64, continued bool) string {
+	return guardTurn(e, dir, tokens, continued)
+}
+
 // guardTurn is the guard at one turn end of the drone in dir, its context tokens big: it records
 // the state and returns the instruction to hold the turn with, "" when the turn ends as it is.
 // continued is a turn end that follows a held one; it is never held again.

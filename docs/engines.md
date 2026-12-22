@@ -59,7 +59,8 @@ does not run on another one.
 - `hc-hive task` records the three settings above with the drone, from its environment or
   `hive.conf`, and they hold for every later start of it. opencode takes them only at its start: a
   task that finds them changed while the drone runs is refused. `hc kill` the drone, then give the
-  task again.
+  task again. Lists are compared by their entries; order counts only for the rules. A setting that
+  was unset, and is in `hive.conf` when the drone starts again, is used and recorded.
 - A drone whose brief did not get in (an unknown model, say) reports it. `hc-hive revive` tries the
   same again; for another model or brief, `hc kill` it and give it the task anew.
 - `hc-hive task` for a drone that ended keeps its engine and model unless `--engine` says otherwise.
@@ -68,7 +69,6 @@ does not run on another one.
   is no install step. A core restart starts the drone with the plugins as they are.
 - `--account`, `--force` and `--remote-control` belong to Claude Code: hc-hive says that it ignores
   them. Arguments after `--` are refused.
-- hc-hive has no codex drones yet.
 
 ## codex
 
@@ -93,3 +93,41 @@ hive spawn review --engine codex --model <codex model slug>
 - `HIVE_CODEX_EFFORT` sets `model_reasoning_effort`. `hive ctx` and the soft context limit read
   the context from codex's rollout. `revive` resumes the thread. `adopt` takes a codex started
   outside hive, given `--account` when it runs on a named one.
+
+### In hc-hive
+
+```bash
+hc-hive task review brief.md --engine codex [--model <codex model slug>] [--account <name>]
+```
+
+`HIVE_ENGINE`, `HIVE_CODEX_MODEL` and `HIVE_CODEX_ACCOUNT` set the defaults (the account in the shared
+`~/.herdr-hive/hive.conf`, the others in hc-hive's own `hive.conf`). `HIVE_CODEX_EFFORT`, `HIVE_CODEX_RULES`,
+`HIVE_CODEX_DENY`, the version check and the accounts work as above. Without a model the drone runs on
+the account's own default.
+
+- The drone behaves like a Claude Code drone: it nests under the coordinator, codex reports its status
+  itself, and it comes back on its thread after a core restart, a crash or `hc-hive revive`. The
+  coordinator gets a letter for every turn's end, a failed turn (with the reason) and a drone that died.
+  The soft context limit works as for a Claude Code drone.
+- Nothing is typed into its prompt. The drone's terminal runs `hc-hive drone-run`, which starts a codex
+  app-server for this drone alone and codex's TUI on it (`--remote unix://…`). Letters go to the
+  thread through that server: they start a turn, or join the one that runs. The launcher, the server
+  and the TUI end together, so the death of any one is a drone that died, and is revived. A command
+  that still runs when the drone is killed, its core stops or its TUI ends is ended too.
+- `HIVE_CODEX_EFFORT`, `HIVE_CODEX_RULES`, `HIVE_CODEX_DENY` and `HIVE_DRONE_DISALLOWED_TOOLS` are
+  recorded by `hc-hive task` and hold for every later start, as for opencode: a task that finds them
+  changed while the drone runs is refused. The context limit is read at each turn's end.
+- codex cannot take a tool away: `HIVE_DRONE_DISALLOWED_TOOLS` may hold only `PushNotification`. With
+  another name in it a codex drone is refused.
+- A thread keeps the instructions it began with: a changed `HIVE_CODEX_RULES`, or a changed rules
+  file, does not reach a drone that comes back on its thread. `HIVE_CODEX_RULES` new in `hive.conf` is
+  then not recorded either. For other rules, `hc kill` the drone and give it the task anew. A new
+  `HIVE_CODEX_EFFORT` does apply when the drone comes back.
+- No profile file is written. The drone's settings go to its app-server on the command line, except
+  the instructions, which other users could read there: they go over its socket. The sockets and the
+  server's log (`codex-server.log`) are in the drone's directory.
+- After a `/new` typed in its terminal, letters still go to the old thread until the new one has had
+  its first prompt.
+- `revive --account <name>` works for an account that shares `sessions/` with the drone's own.
+- `--remote-control` belongs to Claude Code: hc-hive says that it ignores it. Arguments after `--` are
+  refused.

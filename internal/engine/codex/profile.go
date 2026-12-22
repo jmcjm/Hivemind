@@ -134,13 +134,7 @@ func Profile(s engine.LaunchSpec) string {
 	line("")
 	line("[projects.%s]", tomlKey(s.Cwd))
 	line(`trust_level = "trusted"`)
-	hive := shquote.Quote(s.HiveBin)
-	for _, h := range []struct{ event, cmd string }{
-		{"SessionStart", hive + " hook drone-event session-start --engine codex"},
-		{"Stop", hive + " hook drone-event turn --engine codex"},
-		{"PermissionRequest", hive + " hook drone-event decision --engine codex"},
-		{"PreToolUse", hive + " hook drone-deny --engine codex"},
-	} {
+	for _, h := range droneHooks(s.HiveBin) {
 		line("")
 		line("[[hooks.%s]]", h.event)
 		line("[[hooks.%s.hooks]]", h.event)
@@ -149,6 +143,48 @@ func Profile(s engine.LaunchSpec) string {
 		line("timeout = 20")
 	}
 	return b.String()
+}
+
+type hook struct{ event, cmd string }
+
+// droneHooks are the hooks of a drone, calling the hive binary hiveBin.
+func droneHooks(hiveBin string) []hook {
+	hive := shquote.Quote(hiveBin)
+	return []hook{
+		{"SessionStart", hive + " hook drone-event session-start --engine codex"},
+		{"Stop", hive + " hook drone-event turn --engine codex"},
+		{"PermissionRequest", hive + " hook drone-event decision --engine codex"},
+		{"PreToolUse", hive + " hook drone-deny --engine codex"},
+	}
+}
+
+// ServerOverrides are the profile's settings as key=value words for -c: codex's app-server takes
+// no profile, and a TUI attached to one does not hand its own on. YOLO mode is among them: a TUI
+// that resumes a thread on a server refuses the flag for it. The instructions are not: see
+// ThreadSettings.
+func ServerOverrides(s engine.LaunchSpec) []string {
+	out := []string{
+		`approval_policy="never"`,
+		`sandbox_mode="danger-full-access"`,
+		"project_doc_fallback_filenames=" + tomlArray([]string{"CLAUDE.md"}),
+		trustOverride(s.Cwd),
+	}
+	if v, ok := s.Setting("HIVE_CODEX_EFFORT"); ok && v != "" {
+		out = append(out, "model_reasoning_effort="+tomlString(v))
+	}
+	for _, h := range droneHooks(s.HiveBin) {
+		out = append(out, fmt.Sprintf(`hooks.%s=[{hooks=[{type="command",command=%s,timeout=20}]}]`, h.event, tomlString(h.cmd)))
+	}
+	return out
+}
+
+// TUIOverrides are the profile's settings that concern the TUI attached to such a server.
+func TUIOverrides(s engine.LaunchSpec) []string {
+	return []string{"check_for_update_on_startup=false", "tui.notifications=false", trustOverride(s.Cwd)}
+}
+
+func trustOverride(cwd string) string {
+	return "projects={" + tomlString(cwd) + `={trust_level="trusted"}}`
 }
 
 // Instructions are the drone's developer instructions: what a claude drone gets as its appended

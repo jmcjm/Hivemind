@@ -11,6 +11,8 @@ It plays the model just enough for a real Claude Code to run a swarm offline:
 It plays the model for opencode too (a provider with the same API in its config): there the shell
 tool is called "shell", the session id is in x-opencode-session, and a wake-up is a user message. A
 brief with a `FAKE-FAIL: <message>` line fails its turn with that message (HTTP 400).
+codex speaks the Responses API instead (/v1/responses): its input is read as the same conversation,
+its shell tool is "exec_command", and its session id is the prompt_cache_key.
 Every request is logged as one JSON line (the user texts it carried), so a test can tell which
 prompts Claude Code received and that nothing else was ever submitted.
 
@@ -109,16 +111,16 @@ def brief_commands(path):
 
 
 def shell_tool(req):
-    """The name of the shell tool the request offers: Claude Code's, opencode's, or None."""
+    """The name of the shell tool the request offers: Claude Code's, opencode's, codex's, or None."""
     tools = {t.get("name") for t in req.get("tools") or []}
-    return next((n for n in ("Bash", "shell") if n in tools), None)
+    return next((n for n in ("Bash", "shell", "exec_command") if n in tools), None)
 
 
 def conversation(req, session):
     """A conversation's key: its system prompt and Claude Code's session id (kept by a resume), so
     a second coordinator of the same front does not inherit the first one's state. opencode's session
-    id is enough: its system prompt is built anew on every start."""
-    if session.startswith("ses_"):
+    id is enough, and codex's thread id: their system prompt is built anew on every start."""
+    if session.startswith("ses_") or req.get("codex"):
         return session
     return hashlib.sha256((system_text(req) + "\0" + (session or "")).encode()).hexdigest()
 
@@ -160,6 +162,31 @@ def decide(req, session=""):
     return ("text", "FAKE-DONE after " + pend["kind"], None)
 
 
+def from_responses(req):
+    """A Responses API request as the Messages API one it corresponds to. The developer messages
+    that open it are the system prompt: codex sends the drone's instructions as one."""
+    system, messages = [req.get("instructions") or ""], []
+    for it in req.get("input") or []:
+        kind = it.get("type", "message")
+        if kind == "message":
+            text = "\n".join(c.get("text", "") for c in it.get("content") or [])
+            if it.get("role") in ("developer", "system"):
+                # Before the first prompt it is the drone's instructions, later a hook's context.
+                if any(m["role"] == "user" for m in messages):
+                    messages.append({"role": "system", "content": [{"type": "text", "text": text}]})
+                else:
+                    system.append(text)
+            else:
+                messages.append({"role": it.get("role"), "content": [{"type": "text", "text": text}]})
+        elif kind == "function_call":
+            messages.append({"role": "assistant", "content": [{"type": "tool_use", "id": it["call_id"], "name": it["name"]}]})
+        elif kind == "function_call_output":
+            out = it.get("output")
+            out = out if isinstance(out, str) else "\n".join(c.get("text", "") for c in out or [])
+            messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": it["call_id"], "content": out}]})
+    return {"codex": True, "model": req.get("model"), "effort": (req.get("reasoning") or {}).get("effort"), "stream": True, "tools": req.get("tools"), "system": "\n".join(system), "messages": messages}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -192,7 +219,10 @@ class Handler(BaseHTTPRequestHandler):
             req = {}
         if "count_tokens" in self.path:
             return self.reply(200, b'{"input_tokens":10}')
-        if not self.path.startswith("/v1/messages"):
+        codex = self.path.startswith("/v1/responses")
+        if codex:
+            session, req = req.get("prompt_cache_key") or "", from_responses(req)
+        elif not self.path.startswith("/v1/messages"):
             self.record({"method": "POST"})
             return self.reply(404, b'{"type":"error","error":{"type":"not_found_error","message":"fake"}}')
         messages = req.get("messages", [])
@@ -202,13 +232,14 @@ class Handler(BaseHTTPRequestHandler):
                 user_texts.extend(t for t in texts_of(m.get("content")) if t)
             elif m.get("role") == "system":
                 system_texts.extend(t for t in texts_of(m.get("content")) if t)
-        session = self.headers.get("X-Claude-Code-Session-Id") or self.headers.get("X-Opencode-Session") or ""
+        if not codex:
+            session = self.headers.get("X-Claude-Code-Session-Id") or self.headers.get("X-Opencode-Session") or ""
         action, arg, kind = decide(req, session)
         tool_id = "toolu_fake%d" % int(time.time() * 1e6)
         if action == "bash":
             with LOCK:
                 STATE[conversation(req, session)]["pending"] = {"id": tool_id, "kind": kind}
-        self.record({"method": "POST", "model": req.get("model"), "tools": bool(req.get("tools")),
+        self.record({"method": "POST", "model": req.get("model"), "effort": req.get("effort"), "tools": bool(req.get("tools")),
                      "tool_names": [t.get("name") for t in req.get("tools") or []],
                      "system_has_coordinator": "hc-hive coordinator" in system_text(req),
                      "user_texts": [t[:400] for t in user_texts], "system_texts": [t[:400] for t in system_texts], "wakes": [w for t in system_texts for w in WAKE.findall(t)],
@@ -218,6 +249,8 @@ class Handler(BaseHTTPRequestHandler):
                      "shape": [[m.get("role"), [b.get("type") for b in m.get("content")] if isinstance(m.get("content"), list) else "str"] for m in messages]})
         if action == "fail":
             return self.reply(400, json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": arg}}).encode())
+        if codex:
+            return self.reply_responses(action, arg, tool_id)
         model = req.get("model", "fake")
         usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 0}
@@ -251,6 +284,22 @@ class Handler(BaseHTTPRequestHandler):
         ]
         data = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
         self.reply(200, data, "text/event-stream")
+
+    def reply_responses(self, action, arg, tool_id):
+        if action == "bash":
+            item = {"type": "function_call", "id": "fc_" + tool_id, "call_id": tool_id, "name": "exec_command",
+                    "arguments": json.dumps({"cmd": arg, "yield_time_ms": 30000})}
+        else:
+            item = {"type": "message", "id": "msg_" + tool_id, "role": "assistant",
+                    "content": [{"type": "output_text", "text": arg, "annotations": []}]}
+        events = [
+            {"type": "response.created", "response": {"id": "resp_" + tool_id}},
+            {"type": "response.output_item.done", "output_index": 0, "item": item},
+            {"type": "response.completed", "response": {"id": "resp_" + tool_id, "usage": {
+                "input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
+                "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15}}},
+        ]
+        self.reply(200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode(), "text/event-stream")
 
 
 ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()

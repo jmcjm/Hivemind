@@ -1,7 +1,7 @@
 name: hc-hive
 
-# hc-hive against the pinned hc core, Claude Code and opencode, in a sandbox with loopback only: the suite
-# never reaches a provider; a local stand-in plays the Messages API. Today's hive has its own
+# hc-hive against the pinned hc core, Claude Code, opencode and codex, in a sandbox with loopback only:
+# the suite never reaches a provider; a local stand-in plays the Messages API. Today's hive has its own
 # workflows; this one builds and tests only cmd/hc-hive and internal/hc (and builds the ClickUp
 # plugin the suite runs against it).
 # The paths are cmd/hc-hive and every package it imports, plus the ClickUp plugin and its fake
@@ -121,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3, 4, 5, 6, 7] # the suite refuses to run when this is not every part it has
+        part: [1, 2, 3, 4, 5, 6, 7, 8] # the suite refuses to run when this is not every part it has
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -134,7 +134,7 @@ jobs:
           apt install -y zsh || { apt update && apt install -y zsh; }
       - name: unprivileged user namespaces (the sandbox's network namespace)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: pinned hc, Claude Code and opencode
+      - name: pinned hc, Claude Code, opencode and codex
         uses: actions/cache@v4
         with:
           path: ~/.cache/hc-hive-tests

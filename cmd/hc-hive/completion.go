@@ -87,7 +87,7 @@ func completions(root *cobra.Command) {
 		case "gate":
 			c.ValidArgsFunction = gateWords
 		case "hook":
-			c.ValidArgsFunction = positions(words("coord-ear", "drone-ear", "drone-stop", "drone-event", "resume"))
+			c.ValidArgsFunction = positions(words("coord-ear", "drone-ear", "drone-stop", "drone-event", "drone-deny", "resume"))
 		case "drone-run":
 			c.ValidArgsFunction = positions((*hive.Env).DroneNames)
 		case "plugin run":
