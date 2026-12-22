@@ -54,12 +54,13 @@ func (e *Env) coordPrompt() (string, error) {
 	return withSlot(withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), style), nil
 }
 
-// siteDirs are where the owner's style files are looked for: the front's coordinator home,
-// hc-hive's, then today's hive's, so one copy serves both hives.
+// siteDirs are where the owner's style files are looked for: the front's coordinator home in
+// hc-hive, then in today's hive, then the default front's in the same order, so one copy serves
+// both hives and a front's own file beats the common one.
 func (e *Env) siteDirs() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, d := range []string{e.coordHome(), e.Machine.CoordHome, e.Shared.CoordHome} {
+	for _, d := range []string{e.coordHome(), filepath.Join(e.Shared.CoordHome, e.Front.Name), e.Machine.CoordHome, e.Shared.CoordHome} {
 		if d != "" && !seen[d] {
 			seen[d] = true
 			out = append(out, d)
@@ -298,8 +299,9 @@ func regularFile(p string) bool {
 }
 
 // markDir leaves hc-hive's marker in its data directory, by which today's hive refuses to act on
-// it when an hc-hive session passes it on as HIVE_DIR. Never in today's own directory, which a
-// HIVE_DIR exported for today's hive would otherwise make hc-hive's.
+// it when an hc-hive session passes it on as HIVE_DIR. Never in a directory of today's hive, which
+// a HIVE_DIR exported for today's hive would otherwise make hc-hive's: the shared one, or any
+// other that holds a swarm of herdr panes.
 func (e *Env) markDir() {
 	fi, err := os.Stat(e.Machine.Dir)
 	if err != nil || !fi.IsDir() {
@@ -308,7 +310,7 @@ func (e *Env) markDir() {
 	if si, err := os.Stat(e.Shared.Dir); err == nil && os.SameFile(fi, si) {
 		return
 	}
-	if p := filepath.Join(e.Machine.Dir, paths.HCHiveMarker); !regularFile(p) {
+	if p := filepath.Join(e.Machine.Dir, paths.HCHiveMarker); !regularFile(p) && !e.Machine.HasPanes() {
 		os.WriteFile(p, []byte("hc-hive\n"), 0o644)
 	}
 }

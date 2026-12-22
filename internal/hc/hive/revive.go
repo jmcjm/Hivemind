@@ -26,8 +26,8 @@ type ReviveOptions struct {
 // Revive brings drone name back in its conversation (--resume of its session) in a new terminal
 // under the coordinator: a drone whose terminal ended (hc kill, an exit), one whose Claude died
 // alone and left a plain shell, or one that should go on on another account. A drone whose
-// Claude runs and works is refused: its turn would be lost. Every refusal comes before anything
-// is ended.
+// Claude works, or has not reported a state yet, is refused: its turn would be lost. Every
+// refusal comes before anything is ended.
 func (e *Env) Revive(name string, o ReviveOptions) error {
 	if reservedName(name) {
 		return Die("revive: invalid drone name %q", name)
@@ -63,7 +63,11 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 			old, live = t, t.Live()
 		}
 	}
-	if live && claudeIn(old) && old.Status != nil && old.Status.State == "working" {
+	// As task: a drone just started reports no state until Claude Code is up.
+	if live && claudeIn(old) && (old.Status == nil || old.Status.State == "") {
+		return Die("revive: drone %s has not reported a state yet (just started?) — a revive now would end it before its brief ran. Wait for it, or hc kill %s first", name, name)
+	}
+	if live && claudeIn(old) && old.Status.State == "working" {
 		return Die("revive: drone %s is working — a revive now would lose its turn. Wait for it, or hc kill %s first", name, name)
 	}
 

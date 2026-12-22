@@ -107,6 +107,9 @@ func (e *Env) reconcile(ctx context.Context) {
 			// A session that dies on every resume (out of memory on its transcript) would be
 			// revived without end, a letter each time.
 			again := time.Duration(e.Cfg.Secs("HIVE_REVIVE_AGAIN", 600)) * time.Second
+			if again <= 0 { // 0 would switch the limit off
+				again = 600 * time.Second
+			}
 			if fi, err := os.Stat(e.revivedPath(name)); err == nil && e.Now().Sub(fi.ModTime()) < again {
 				mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
 					Subject: "died again after a revive, not revived: " + why,

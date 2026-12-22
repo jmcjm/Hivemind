@@ -115,7 +115,10 @@ func (app *App) setup(cmd *cobra.Command, _ []string) error {
 	if !needsSetup(cmd) {
 		return nil
 	}
-	if _, err := os.Stat(filepath.Join(app.Config.Dir, paths.HCHiveMarker)); err == nil {
+	if marker := filepath.Join(app.Config.Dir, paths.HCHiveMarker); isFile(marker) {
+		if paths.NewMachine(app.Config).HasPanes() {
+			return fmt.Errorf("HIVE_DIR %s holds this hive's swarm, but an hc-hive command run with that HIVE_DIR marked it as hc-hive's: remove %s", app.Config.Dir, marker)
+		}
 		return fmt.Errorf("HIVE_DIR %s is hc-hive's data directory (inherited from an hc-hive session): use hc-hive here, or unset HIVE_DIR to reach this hive", app.Config.Dir)
 	}
 	if _, err := exec.LookPath("herdr"); err != nil {
