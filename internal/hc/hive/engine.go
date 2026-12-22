@@ -3,10 +3,12 @@ package hive
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
+	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
@@ -129,7 +131,7 @@ func (claudeEngine) start(e *Env, s *Session, o TaskOptions, accDir string) (lau
 		return launch{}, Die("task: cannot write the prompt of %s: %v", s.Name, err)
 	}
 	s.SessionID = newSessionID()
-	s.Argv = onAccount(claudeArgv(settings, s.SessionID, promptFile, o.LaunchOptions), accDir)
+	s.Argv = onAccount(e.withoutTools(claudeArgv(settings, s.SessionID, promptFile, o.LaunchOptions)), accDir)
 	accounts.EnsureTrusted(e.Machine.Home, accDir, s.Cwd)
 	return launch{
 		argv:   withPrompt(s.Argv, s.Prompt),
@@ -137,6 +139,22 @@ func (claudeEngine) start(e *Env, s *Session, o TaskOptions, accDir string) (lau
 		labels: map[string]string{LabelSession: s.SessionID},
 		where:  "account " + s.Account,
 	}, nil
+}
+
+// withoutTools adds the tools a drone runs without to argv, a claudeArgv, unless it names the same
+// list already. Claude Code adds up repeated --disallowedTools, so a list recorded earlier and one
+// among the arguments after -- hold beside it.
+func (e *Env) withoutTools(argv []string) []string {
+	list := strings.Join(engine.DisallowedTools(e.Cfg.Get), ",")
+	if list == "" {
+		return argv
+	}
+	for i, a := range argv[1:] {
+		if a == list && argv[i] == "--disallowedTools" {
+			return argv
+		}
+	}
+	return slices.Insert(slices.Clone(argv), 2, "--disallowedTools", list) // claude --dangerously-skip-permissions
 }
 
 func claudeEnv(accDir string) map[string]string {

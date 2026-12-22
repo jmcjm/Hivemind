@@ -136,7 +136,9 @@ func newRoot() *cobra.Command {
 			"is not a file). A drone name is also its hc terminal name: 1-32 of a-z 0-9 - _ starting with a\n" +
 			"letter, not coord/all/lock, and not shaped like an hc terminal id (t1, t2b).\n\n" +
 			"A drone runs Claude Code unless --engine (or HIVE_ENGINE) says opencode. --account, --force,\n" +
-			"--remote-control and the arguments after -- are for Claude Code only.",
+			"--remote-control and the arguments after -- are for Claude Code only.\n\n" +
+			"HIVE_DRONE_DISALLOWED_TOOLS (comma list, default PushNotification for Claude Code) names the tools\n" +
+			"a drone runs without; a --disallowedTools after -- adds to it.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			var err error
@@ -326,7 +328,7 @@ func newRoot() *cobra.Command {
 	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
-	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, droneRun, ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, droneRun, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

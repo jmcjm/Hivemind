@@ -190,6 +190,23 @@ type LaunchSpec struct {
 	Conf func(key string) (string, bool)
 }
 
+// DisallowedTools are the tools a drone runs without: HIVE_DRONE_DISALLOWED_TOOLS (comma list),
+// default PushNotification, so a drone cannot reach the human's phone or desktop on its own. Set
+// to the empty string it removes none.
+func DisallowedTools(conf func(key string) (string, bool)) []string {
+	v, ok := conf("HIVE_DRONE_DISALLOWED_TOOLS")
+	if !ok {
+		v = "PushNotification"
+	}
+	var out []string
+	for _, t := range strings.Split(v, ",") {
+		if t = strings.TrimSpace(t); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Setting is the spec's hive setting key, ok false when unset or when the spec carries no Conf.
 func (s LaunchSpec) Setting(key string) (string, bool) {
 	if s.Conf == nil {

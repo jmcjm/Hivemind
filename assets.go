@@ -1,5 +1,6 @@
 // Package hivemind holds the files the hive binary carries with it and writes out on
-// `hive install`: the skill's data files and the CLAUDE.md section of a non-managed install.
+// `hive install`: the skill's data files and the CLAUDE.md section of a non-managed install;
+// and the Herdr app's hive panel, which `hc-hive install` writes out.
 package hivemind
 
 import "embed"
@@ -16,3 +17,8 @@ var SkillFiles embed.FS
 //
 //go:embed CLAUDE-md-snippet.md
 var ClaudeMDSnippet []byte
+
+// PanelFiles are the hive panel of the Herdr app. Paths are app/hive/<name>.
+//
+//go:embed app/hive/main.js app/hive/mod.json app/hive/README.md
+var PanelFiles embed.FS

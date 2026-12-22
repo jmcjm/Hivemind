@@ -92,7 +92,7 @@ func completions(root *cobra.Command) {
 			c.ValidArgsFunction = positions((*hive.Env).DroneNames)
 		case "plugin run":
 			c.ValidArgsFunction = positions(func(e *hive.Env) []string { return plugin.Names(e.Cfg) })
-		case "coord-start", "inbox", "version", "state", "plugin":
+		case "coord-start", "inbox", "install", "version", "state", "plugin":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 		}
 		for _, name := range []string{"model", "remote-control", "body", "kind"} {
