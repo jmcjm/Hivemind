@@ -30,6 +30,38 @@ hive spawn review --engine opencode --model opencode/deepseek-v4.1-flash-free   
 Details and traps:
 [SKILL.md, opencode drones](../skill/SKILL.md#opencode-drones--a-second-engine).
 
+### In hc-hive
+
+```bash
+hc-hive task review brief.md --engine opencode --model <provider>/<model>
+```
+
+`HIVE_ENGINE` and `HIVE_OPENCODE_MODEL` in hc-hive's own `hive.conf` set the defaults, and
+`HIVE_OPENCODE_RULES`, `HIVE_OPENCODE_DENY` and `HIVE_DRONE_DISALLOWED_TOOLS` work as above. Without
+a model nothing starts. A model opencode does not know is reported to the coordinator, and the brief
+does not run on another one.
+
+- The drone behaves like a Claude Code drone: it nests under the coordinator, opencode reports its
+  status itself, and it comes back in its conversation after a core restart, a crash or
+  `hc-hive revive`. A turn that was cut short does not go on by itself: tell the drone to carry on.
+  The coordinator gets a letter for a turn's end, for a failed turn (with the reason) and for a
+  drone that ended without a report for its brief.
+- Nothing is typed into its prompt. A plugin in the drone's opencode hands over the brief, once,
+  whatever restarts in between. It announces loud letters in the session with a message of its own,
+  also in the middle of a turn: one line for all that arrived together, and possibly a second time
+  after a crash. Quiet letters wait in the mailbox, as for a Claude Code drone.
+- The three settings above, when they come from the environment of `hc-hive task`, are recorded with
+  the drone and hold for every later start of it. Those in `hive.conf` are read anew at each start.
+- A drone whose brief did not get in (an unknown model, say) reports it. `hc-hive revive` tries the
+  same again; for another model or brief, `hc kill` it and give it the task anew.
+- `hc-hive task` for a drone that ended keeps its engine and model unless `--engine` says otherwise.
+  A running drone's model cannot be changed: another `--model` is refused.
+- `hc-hive task` and `hc-hive revive` write hc-hive's plugins to `$HIVE_DIR/engines/opencode/`; there
+  is no install step. A core restart starts the drone with the plugins as they are.
+- `--account`, `--force` and `--remote-control` belong to Claude Code: hc-hive says that it ignores
+  them. Arguments after `--` are refused.
+- hc-hive has no codex drones yet.
+
 ## codex
 
 ```bash

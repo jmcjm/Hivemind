@@ -175,7 +175,7 @@ func TestCompletion(t *testing.T) {
 		{name: "send: the subject is free text", line: []string{"send", "coord", ""}, want: ""},
 		{name: "accounts", line: []string{"task", "kafka", "b.md", "--account", ""}, want: "alt default work"},
 		{name: "--cwd is a directory", line: []string{"task", "--cwd", ""}, want: "", directive: ":16"},
-		{name: "flags", line: []string{"task", "--"}, want: "--front --account --cwd --force --help --model --remote-control"},
+		{name: "flags", line: []string{"task", "--"}, want: "--front --account --cwd --engine --force --help --model --remote-control"},
 		{name: "gate", line: []string{"gate", ""}, want: "enter release status queue force-release"},
 		{name: "gate queue", line: []string{"gate", "queue", ""}, want: "list set pop clear"},
 		{name: "gate queue set", line: []string{"gate", "queue", "set", "kafka", ""}, want: "kafka kestrel"},

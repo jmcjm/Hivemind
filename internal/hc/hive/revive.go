@@ -3,7 +3,6 @@ package hive
 import (
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
@@ -63,14 +62,48 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 			old, live = t, t.Live()
 		}
 	}
-	// As task: a drone just started reports no state until Claude Code is up.
-	if live && claudeIn(old) && (old.Status == nil || old.Status.State == "") {
+	// As task: a drone just started reports no state until its agent is up.
+	if live && agentIn(old) && (old.Status == nil || old.Status.State == "") {
 		return Die("revive: drone %s has not reported a state yet (just started?) — a revive now would end it before its brief ran. Wait for it, or hc kill %s first", name, name)
 	}
-	if live && claudeIn(old) && old.Status.State == "working" {
+	if live && agentIn(old) && old.Status.State == "working" {
 		return Die("revive: drone %s is working — a revive now would lose its turn. Wait for it, or hc kill %s first", name, name)
 	}
 
+	eng, err := engineNamed(d.Engine)
+	if err != nil {
+		return err
+	}
+	l, err := eng.revive(e, d, o)
+	if err != nil {
+		return err
+	}
+
+	if live {
+		e.markEnded(name, old.Address)
+		if _, err := e.Core.Kill(ctx, old.Address); err != nil {
+			return Die("revive: cannot end %s's terminal %s: %v", name, old.Address, err)
+		}
+	}
+	if err := e.startDrone(d, coord, l); err != nil {
+		return Die("revive: %v", err)
+	}
+	if err := e.record(d); err != nil {
+		return Die("revive: cannot record drone %s: %v", name, err)
+	}
+	how := "in its conversation"
+	if d.waitsForBrief() {
+		how = "with its brief, which had not reached it"
+	}
+	fmt.Fprintf(e.Out, "revive: drone %s back in %s, %s (session %s, %s)\n", name, d.Terminal, how, d.SessionID, l.where)
+	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": true, "engine": d.engineName(), "cwd": d.Cwd, "account": d.Account})
+	return nil
+}
+
+// revive resumes the session with --resume on its account, or on the one o names or accounts.conf
+// picks; every refusal comes before anything is ended.
+func (claudeEngine) revive(e *Env, d *Session, o ReviveOptions) (launch, error) {
+	name := d.Name
 	acc := e.accountsEngine()
 	was := accounts.Label(normalAccount(d.Account))
 	label := was
@@ -84,7 +117,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 					fmt.Fprintln(e.Err, "hc-hive: accounts: checking on the measurements already stored")
 				}
 				if ok, why, err := acc.Room(label); err == nil && !ok {
-					return Die("revive: account %s has no room (%s) — nothing changed. Pass --force to revive there anyway", label, why)
+					return launch{}, Die("revive: account %s has no room (%s) — nothing changed. Pass --force to revive there anyway", label, why)
 				}
 			}
 		}
@@ -94,7 +127,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 			if _, print := accounts.ExitCode(err); print {
 				fmt.Fprintf(e.Err, "hc-hive: %s\n", err)
 			}
-			return Die("revive: no account for %s — nothing changed. To bring it back where it ran: hc-hive revive %s --account %s", name, name, was)
+			return launch{}, Die("revive: no account for %s — nothing changed. To bring it back where it ran: hc-hive revive %s --account %s", name, name, was)
 		}
 		if label = n; n != was {
 			fmt.Fprintf(e.Out, "revive: %s moves %s -> %s — %s\n", name, was, n, why)
@@ -102,51 +135,20 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	}
 	accDir, err := accounts.AccountDir(e.Machine.Home, normalAccount(label))
 	if err != nil {
-		return Die("revive: %v — nothing changed", err)
+		return launch{}, Die("revive: %v — nothing changed", err)
 	}
 	// A session resumes only where its transcript is: another account must share projects/.
 	seen := acc.SeesSession(accDir, d.SessionID)
 	if label != was && !seen {
-		return Die("revive: account %s does not see session %s of %s (projects/ not shared with account %s?) — nothing changed", label, d.SessionID, name, was)
+		return launch{}, Die("revive: account %s does not see session %s of %s (projects/ not shared with account %s?) — nothing changed", label, d.SessionID, name, was)
 	}
 	if _, err := e.writeSettings(RoleDrone); err != nil {
-		return Die("revive: cannot write the drones' settings: %v", err)
+		return launch{}, Die("revive: cannot write the drones' settings: %v", err)
 	}
-	launch := onAccount(offAccount(d.Argv), accDir)
+	recorded := onAccount(offAccount(d.Argv), accDir)
 	// No transcript: the first prompt never arrived, so it goes again.
 	argv := onAccount(ResumeArgv(offAccount(d.Argv), d.SessionID, d.Prompt, seen), accDir)
-	env := e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone)
-	if accDir != "" {
-		env["CLAUDE_CONFIG_DIR"] = accDir
-	}
 	accounts.EnsureTrusted(e.Machine.Home, accDir, d.Cwd)
-
-	if live {
-		e.markEnded(name, old.Address)
-		if _, err := e.Core.Kill(ctx, old.Address); err != nil {
-			return Die("revive: cannot end %s's terminal %s: %v", name, old.Address, err)
-		}
-	}
-	t, err := e.Core.Start(ctx, core.Run{
-		Argv:          argv,
-		Cwd:           d.Cwd,
-		Env:           env,
-		Labels:        map[string]string{LabelRole: RoleDrone, LabelDrone: name, LabelFront: e.Front.Label(), LabelSession: d.SessionID},
-		Name:          name,
-		Parent:        coord.Terminal,
-		OutliveParent: true,
-		NoNotify:      true,
-		Keep:          true,
-	})
-	if err != nil {
-		return Die("revive: %v", err)
-	}
-	d.Terminal, d.CoreID, d.Argv, d.Account = t.Address, coord.CoreID, launch, label
-	d.Started = e.Now().Format(time.RFC3339)
-	if err := writeSession(e.metaPath(name), d); err != nil {
-		return Die("revive: cannot record drone %s: %v", name, err)
-	}
-	fmt.Fprintf(e.Out, "revive: drone %s back in %s, in its conversation (session %s, account %s)\n", name, t.Address, d.SessionID, label)
-	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": true, "engine": "claude", "cwd": d.Cwd, "account": label})
-	return nil
+	d.Argv, d.Account = recorded, label
+	return launch{argv: argv, env: claudeEnv(accDir), labels: map[string]string{LabelSession: d.SessionID}, where: "account " + label}, nil
 }

@@ -62,6 +62,11 @@
 #      after it names the limit.
 #  14. a letter a drone leaves unread past HIVE_MAIL_OVERDUE reaches the coordinator as a reminder.
 #  15. a letter for a coordinator that does not run raises a desktop notice.
+#  16. opencode drones (opencode.sh): brief, letters, status, restarts, failures, denied commands,
+#      one brief whatever is lost on the way, and starts that fail.
+#
+# usage: test-hc-hive.sh [claude|opencode]    only sections 1-15, or only section 16 (each run has
+#                                             a sandbox of its own, so the two can run side by side)
 #
 # HC_HIVE_CACHE: where the pinned binaries are kept (default ~/.cache/hc-hive-tests).
 set -uo pipefail
@@ -146,6 +151,7 @@ EOF
 printf -- '- Work only inside the sandbox.\n' >"$SB/herdr-hive/rules/sandbox.md"
 cd "$SB/work" || exit 2
 
+if [ "${1:-}" != opencode ]; then
 echo "=== 1. swarm: coordinator, two nested drones, brief -> report -> mail -> wake-up"
 check "coord-start" sb env HIVE_COORD_EFFORT=high hc-hive coord-start --remote-control
 check "the coordinator settles" wait_for 60 idle hive-coord
@@ -988,6 +994,9 @@ check "raises no notice" test ! -e "$SB/notify.log"
 check "hc kill hive-coord" sb hc kill hive-coord
 check "a drone writes to the coordinator" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'nobody home' --body x
 check "a desktop notice names the letter" grep -q 'nobody home' "$SB/notify.log"
+fi
+
+[ "${1:-}" = claude ] || source "$HERE/opencode.sh"
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }
