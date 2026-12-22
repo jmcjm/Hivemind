@@ -122,18 +122,15 @@ type coordEngine interface {
 }
 
 // CoordEngines are the values coord-start's --engine takes.
-var CoordEngines = []string{EngineClaude, EngineCodex}
+var CoordEngines = []string{EngineClaude, EngineCodex, EngineOpencode}
 
 func coordEngineNamed(name string) (coordEngine, error) {
-	eng, err := engineNamed(name)
-	if err != nil {
-		return nil, Die("coord-start: unknown engine %q — a coordinator runs on %s", name, strings.Join(CoordEngines, " or "))
+	if eng, err := engineNamed(name); err == nil {
+		if c, ok := eng.(coordEngine); ok {
+			return c, nil
+		}
 	}
-	c, ok := eng.(coordEngine)
-	if !ok {
-		return nil, Die("coord-start: a coordinator cannot run on %s yet, only on %s; its drones can — nothing started", eng.title(), strings.Join(CoordEngines, " or "))
-	}
-	return c, nil
+	return nil, Die("coord-start: unknown engine %q — a coordinator runs on %s", name, strings.Join(CoordEngines, ", "))
 }
 
 // coordinator is the front's coordinator on record and its engine; without a record that can be

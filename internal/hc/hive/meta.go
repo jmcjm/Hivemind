@@ -49,6 +49,9 @@ type Session struct {
 	// second brief; Briefed is set once the engine has taken it.
 	PromptID string `json:"prompt_id,omitempty"`
 	Briefed  bool   `json:"briefed,omitzero"`
+	// Entered is the session an opencode coordinator was told its rules and the board in since it was
+	// last started ("" for none yet): the first message into another one brings them again.
+	Entered string `json:"entered,omitempty"`
 	// Account is the Claude account a drone runs on, as shown ("default" for ~/.claude).
 	Account string `json:"account,omitempty"`
 	// ConfigDir is the CLAUDE_CONFIG_DIR a coordinator runs with, "" for the default account; nil
@@ -95,7 +98,7 @@ func dropForeign(b []byte) []byte {
 		return b
 	}
 	foreign := false
-	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool),
+	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool), "entered": new(string),
 		"machine": new(string), "machine_id": new(string)} {
 		if v, ok := m[k]; ok && json.Unmarshal(v, own) != nil {
 			delete(m, k)

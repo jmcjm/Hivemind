@@ -77,6 +77,8 @@
 #  20. a coordinator on codex (coord-codex.sh): mail before the first prompt, beside a draft, mid-turn
 #      and after /new, compactions, the context guard, restarts, drones under it and their deaths, and
 #      which engine a coord-start picks.
+#  21. a coordinator on opencode (coord-opencode.sh): the same points, and mail after Esc, /new and /undo,
+#      a drone on another machine, and an opencode the coordinator runs itself.
 #
 # usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
 #                                     every part. A part has a sandbox of its own and needs nothing
@@ -89,7 +91,7 @@ HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CACHE=${HC_HIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hc-hive-tests}
 
-PARTS=13
+PARTS=15
 if [ $# = 0 ]; then
   source "$ROOT/tests/lib/parallel.sh"
   "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
@@ -1134,6 +1136,7 @@ if part 8; then source "$HERE/codex.sh"; fi
 if part 9; then source "$HERE/stuck.sh"; fi
 if part 10 || part 11; then source "$HERE/remote.sh"; fi
 if part 12 || part 13; then source "$HERE/coord-codex.sh"; fi
+if part 14 || part 15; then source "$HERE/coord-opencode.sh"; fi
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

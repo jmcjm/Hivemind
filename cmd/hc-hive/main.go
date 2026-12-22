@@ -132,8 +132,8 @@ func newRoot() *cobra.Command {
 	}
 	launchFlags(coordStart, &co)
 	coordStart.Flags().Lookup("remote-control").Usage = "the session's name in Claude Code's Remote Control, which is always on (default: hive-coord, hive-coord-<front> in a named front)"
-	coordStart.Flags().Lookup("model").Usage = "the model (Claude Code: default opus, HIVE_COORD_MODEL; codex: default the account's own)"
-	coordStart.Flags().StringVar(&co.Engine, "engine", "", "the agent the coordinator runs on: claude or codex (default: a lost coordinator's own, else claude)")
+	coordStart.Flags().Lookup("model").Usage = "the model (Claude Code: default opus, HIVE_COORD_MODEL; codex: default the account's own; opencode: <provider>/<model>, required)"
+	coordStart.Flags().StringVar(&co.Engine, "engine", "", "the agent the coordinator runs on: claude, codex or opencode (default: a lost coordinator's own, else claude)")
 	coordStart.Flags().BoolVar(&co.Fresh, "fresh", false, "start a new conversation although the lost coordinator's could be resumed")
 
 	var to hive.TaskOptions

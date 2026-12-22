@@ -283,6 +283,9 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	on := ""
 	if s.Engine != "" {
 		on = " --engine " + s.Engine
+		if s.Model != "" {
+			on += " --model " + s.Model
+		}
 	}
 	switch {
 	case o.resume:

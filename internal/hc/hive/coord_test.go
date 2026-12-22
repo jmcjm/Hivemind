@@ -8,7 +8,7 @@ import (
 )
 
 // hive.conf's HIVE_COORD_WARN_TOKENS has never reached Claude Code's guard in a named front; codex's
-// takes it there.
+// and opencode's take it there.
 func TestContextGuardInANamedFront(t *testing.T) {
 	for _, c := range []struct {
 		engine, transcript string
@@ -16,6 +16,7 @@ func TestContextGuardInANamedFront(t *testing.T) {
 	}{
 		{"", `{"type":"assistant","message":{"usage":{"input_tokens":50000,"output_tokens":1}}}`, false},
 		{EngineCodex, `{"type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":50000,"output_tokens":1},"model_context_window":258400}}}`, true},
+		{EngineOpencode, `{"tokens":50000,"window":200000}`, true},
 	} {
 		home := t.TempDir()
 		dir := filepath.Join(home, DirName)

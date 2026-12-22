@@ -5,7 +5,8 @@ stays the same for every engine: the tab, `brief.md` and `report.md`, mail, `hiv
 `hive wait`, `revive`, `move` and `kill`. An engine other than Claude Code needs a model:
 `--model`, or `HIVE_<ENGINE>_MODEL` in `hive.conf`.
 
-In `hc-hive` the coordinator can run on codex too: [A coordinator on codex](#a-coordinator-on-codex).
+In `hc-hive` the coordinator can run on them too: [on codex](#a-coordinator-on-codex),
+[on opencode](#a-coordinator-on-opencode).
 
 opencode and codex drones get the swarm protocol, your rules and the project's `CLAUDE.md` files
 as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULES` or
@@ -71,6 +72,49 @@ does not run on another one.
   is no install step. A core restart starts the drone with the plugins as they are.
 - `--account`, `--force` and `--remote-control` belong to Claude Code: hc-hive says that it ignores
   them. Arguments after `--` are refused.
+
+### A coordinator on opencode
+
+```bash
+hc-hive coord-start --engine opencode --model <provider>/<model>
+```
+
+Nobody has tried this with a real model yet. It is tested with the real opencode 2.5.1 against a
+stand-in API, in short sessions.
+
+It does what the coordinator on Claude Code does: its place in the app, the rules and the style card,
+the reminder lines, letters that wake it or join the turn that runs, drones of any engine under it, on
+other machines too, the watch over them, and its conversation back after a core restart or a crash.
+Nothing is denied to it: it runs with `--auto` and without the drones' deny list, as Claude Code's runs
+with skipped permissions, and it may ask you with opencode's question tool.
+
+- **Which engine.** As [on codex](#a-coordinator-on-codex): a lost coordinator comes back on opencode and
+  its model without flags. A new one needs `--model`; one that opencode does not list is refused.
+  `HIVE_OPENCODE_MODEL` is for drones only. `HIVE_COORD_EFFORT` does nothing here: name a variant of the
+  model instead, `<provider>/<model>#<variant>`.
+- **Letters** go to the session on the screen and leave a draft in the prompt alone. One that waited for
+  a turn you stopped, or for a question you dismissed, wakes the coordinator then. One announced before a
+  `/new` is announced again in the new session as long as it is in the mailbox. One whose turn fails at
+  the provider for good is not: it stays in the mailbox until the next letter or your next message. After `/new` there is no session yet: with an empty prompt a letter opens one; while a
+  draft is in it, letters wait. They also wait between `/undo` and your next message. A restart comes
+  back to the session that last got a message.
+- **Rules.** `HIVE_OPENCODE_RULES` names the owner's rules. hc-hive's plugin for the coordinator is
+  written to `$HIVE_DIR/engines/opencode/` at each `coord-start`. Your opencode config stays as it is and
+  applies underneath, a permission it denies included.
+- **Context.** Past 80% of the model's window the coordinator is asked once to save its state.
+  `HIVE_COORD_WARN_TOKENS` in `hive.conf` sets another limit, in tokens. opencode compacts at 90%. After
+  a compaction the coordinator gets its rules and the board again. For a model whose window opencode does
+  not know, the limit is 330k tokens and nothing compacts by itself.
+
+What it lacks beside the coordinator on Claude Code:
+
+- Remote Control: `--remote-control` is ignored with a message. Coordinators on other computers cannot
+  write to it either.
+- Arguments after `--` are refused.
+- Claude Code's skills, plugins and MCP servers. It has what your opencode config gives it.
+- A turn that is held: opencode cannot hold one, so the request to save the state starts another.
+- Control over the summary with a model that its provider compacts itself: hc-hive's list of what to keep
+  goes into opencode's own request for a summary only.
 
 ## codex
 
@@ -148,10 +192,11 @@ stand-in API, in short sessions.
 It does what the coordinator on Claude Code does: its place in the app, the rules and the style card,
 the reminder lines, letters that wake it or join the turn that runs, drones of any engine under it, the
 watch over them, and its conversation back after a core restart or a crash. Letters leave a draft in
-the prompt alone and go to the thread on the screen, also after `/new` and `/resume`. Nothing is denied
-to it: it runs in YOLO mode, as Claude Code's runs with skipped permissions.
+the prompt alone and go to the thread on the screen, also after `/new` and `/resume`. One whose turn
+fails at the provider for good stays in the mailbox until the next letter or your next message. Nothing
+is denied to it: it runs in YOLO mode, as Claude Code's runs with skipped permissions.
 
-- **Which engine.** `--engine` takes `claude` (the default) or `codex`. A lost coordinator comes back on
+- **Which engine.** `--engine` takes `claude` (the default), `codex` or `opencode`. A lost coordinator comes back on
   its own engine without the flag. With another `--engine` it starts a new conversation and says so.
   After `hc kill`, a `coord-start` without the flag starts Claude Code. `HIVE_ENGINE` is for drones only.
 - **Settings.** Without `--model` it runs on the account's default model; `HIVE_COORD_MODEL` is for

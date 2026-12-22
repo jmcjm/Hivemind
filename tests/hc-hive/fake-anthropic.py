@@ -11,12 +11,12 @@ It plays the model just enough for a real Claude Code to run a swarm offline:
 It plays the model for opencode too (a provider with the same API in its config): there the shell
 tool is called "shell", the session id is in x-opencode-session, and a wake-up is a user message. A
 brief with a `FAKE-FAIL: <message>` line fails its turn with that message (HTTP 400). One with a
-`FAKE-ASK: <question>` line has the model put that question to the person, with Claude Code's question
+`FAKE-ASK: <question>` line has the model put that question to the person, with the agent's question
 tool, one with `FAKE-BG: <command>` runs the command as a background shell and ends the turn, and one
 with `FAKE-THINK: <seconds>` has the model answer only after that time.
 codex speaks the Responses API instead (/v1/responses): its input is read as the same conversation,
 its shell tool is "exec_command", and its session id is the prompt_cache_key. A brief with a
-`FAKE-TOKENS: <n>` line makes each answer to that conversation report a context of n tokens, until codex
+`FAKE-TOKENS: <n>` line makes each answer to that conversation report a context of n tokens, until the agent
 asks for the summary of a compaction, which gets a short text. From a provider called OpenAI codex
 asks for it with a compaction_trigger item instead of a prompt, and gets a compaction item.
 Every request is logged as one JSON line (the user texts it carried), so a test can tell which
@@ -130,10 +130,13 @@ def brief_tokens(path):
 PARTS = {"rules": "You are the hc-hive coordinator of front", "creed": "coordinator discipline restored",
          "board": "--- Board (", "compact": "CONTEXT CHECKPOINT COMPACTION", "keep": "Every drone started"}
 
+# opencode's request for a summary, which must have the sections of its template.
+OPENCODE_SUMMARY = "<template>\n## Objective"
+
 
 def parts_of(req):
     text = system_text(req) + "\n".join(t for m in req.get("messages", []) for t in texts_of(m.get("content")))
-    return [k for k, v in PARTS.items() if v in text] + ["trigger"] * bool(req.get("compacts"))
+    return [k for k, v in PARTS.items() if v in text or k == "compact" and OPENCODE_SUMMARY in text] + ["trigger"] * bool(req.get("compacts"))
 
 
 def shell_tool(req):
@@ -146,7 +149,8 @@ def tool_call(req, action, arg):
     """The name and the input of the tool call an action makes, or None."""
     if action == "ask":
         options = [{"label": "yes", "description": "go on"}, {"label": "no", "description": "stop"}]
-        return "AskUserQuestion", {"questions": [{"question": arg, "header": "Fake", "options": options, "multiSelect": False}]}
+        name = "AskUserQuestion" if shell_tool(req) == "Bash" else "question"
+        return name, {"questions": [{"question": arg, "header": "Fake", "options": options, "multiSelect": False}]}
     if action in ("bash", "background"):
         more = {}
         if shell_tool(req) == "Bash":
@@ -172,6 +176,10 @@ def decide(req, session=""):
     messages = req.get("messages", [])
     key = conversation(req, session)
     last = texts_of(messages[-1].get("content")) if messages else []
+    if last and OPENCODE_SUMMARY in last[-1]:
+        with LOCK:
+            STATE.pop(key, None)
+        return ("text", "## Objective\n- FAKE-SUMMARY", None)
     if req.get("compacts") or req.get("codex") and last and PARTS["compact"] in last[-1]:
         with LOCK:
             STATE.pop(key, None)  # what follows is a new conversation: a few old prompts and the summary
@@ -182,6 +190,10 @@ def decide(req, session=""):
     with LOCK:
         st = STATE.setdefault(key, {"handled": 0, "pending": None})
         ops = openers(messages)
+        if session.startswith("ses_"):  # a person may take messages back (/undo): count what is still there
+            was = st.get("ops", [])
+            st["handled"] = min(st["handled"], next((i for i, (a, b) in enumerate(zip(was, ops)) if a != b), len(ops)))
+            st["ops"] = ops
         if len(ops) > st["handled"]:
             st["handled"], st["pending"] = len(ops), None
             prompt = ops[-1]
@@ -304,12 +316,12 @@ class Handler(BaseHTTPRequestHandler):
                      "shape": [[m.get("role"), [b.get("type") for b in m.get("content")] if isinstance(m.get("content"), list) else "str"] for m in messages]})
         if action == "fail":
             return self.reply(400, json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": arg}}).encode())
+        with LOCK:
+            tokens = STATE.get(conversation(req, session), {}).get("tokens", 15)
         if codex:
-            with LOCK:
-                tokens = STATE.get(conversation(req, session), {}).get("tokens", 15)
             return self.reply_responses(action, arg, tool_id, tokens)
         model = req.get("model", "fake")
-        usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
+        usage = {"input_tokens": tokens - 5, "output_tokens": 5, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 0}
         if call:
             block = {"type": "tool_use", "id": tool_id, "name": call[0], "input": call[1]}
