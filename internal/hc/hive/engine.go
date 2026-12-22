@@ -101,11 +101,15 @@ func agentIn(t core.Terminal) bool {
 	return claudeIn(t) || runsLauncher(t.Argv) || t.Foreground != nil && runsLauncher(t.Foreground.Argv)
 }
 
-// coordIn is agentIn for a coordinator, which does not run on opencode: a person may have started one
-// in the shell a lost coordinator left.
+// coordIn is agentIn for a coordinator: its launcher, or the opencode that becomes, under the command
+// line the launcher gives it. A person may have started an opencode of their own in the shell a lost
+// coordinator left.
 func coordIn(t core.Terminal) bool {
-	launcher := func(argv []string) bool { return len(argv) == 3 && argv[1] == launcherCmd && argv[2] == "coord" }
-	return claudeIn(t) || launcher(t.Argv) || t.Foreground != nil && launcher(t.Foreground.Argv)
+	runs := func(argv []string) bool {
+		return len(argv) == 3 && argv[1] == launcherCmd && argv[2] == "coord" ||
+			len(argv) == 5 && filepath.Base(argv[0]) == "opencode" && slices.Equal(argv[1:4], []string{"--standalone", "--auto", "--session"})
+	}
+	return claudeIn(t) || runs(t.Argv) || t.Foreground != nil && runs(t.Foreground.Argv)
 }
 
 // droneLabels are the labels of a drone's terminal.

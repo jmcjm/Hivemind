@@ -19,6 +19,9 @@ const ProtocolFile = "protocol.md"
 // PluginDir is where hive install puts the hive-drone plugin, under HIVE_DIR.
 const PluginDir = "engines/opencode/hive-drone"
 
+// CoordPluginDir is where hc-hive puts its coordinator's plugin, under HIVE_DIR.
+const CoordPluginDir = "engines/opencode/hc-hive-coord"
+
 // DefaultDeny are the shell commands an opencode drone is refused outright, a seatbelt under the
 // brief's boundaries: pushing, editing pull requests and the destructive git commands. Patterns
 // are opencode's globs ('*' is any text); HIVE_OPENCODE_DENY adds more (comma list). Each goes
@@ -124,12 +127,14 @@ func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
 		return engine.Launch{}, err
 	}
 	env := map[string]string{
-		"HIVE_DRONE":                          s.Drone,
 		"HIVE_DIR":                            s.HiveDir,
 		"HIVE_FRONT":                          s.Front,
 		"OPENCODE_CONFIG_CONTENT":             cfg,
 		"OPENCODE_DISABLE_AUTOUPDATE":         "1",
 		"OPENCODE_DISABLE_CLAUDE_CODE_PROMPT": "1",
+	}
+	if !s.Coordinator { // the hooks take whoever has it for a drone
+		env["HIVE_DRONE"] = s.Drone
 	}
 	// The plugin calls hive back by path: the pane's PATH is the herdr server's.
 	if s.HiveBin != "" {
@@ -216,6 +221,9 @@ func config(s engine.LaunchSpec, deny []string) (string, error) {
 
 	add(jsontext.BeginObject)
 	plugin := filepath.Join(s.HiveDir, PluginDir)
+	if s.Coordinator {
+		plugin = filepath.Join(s.HiveDir, CoordPluginDir)
+	}
 	if fi, err := os.Stat(plugin); err == nil && fi.IsDir() {
 		add(str("plugins"), jsontext.BeginArray, str(plugin), jsontext.EndArray)
 	}
@@ -227,6 +235,35 @@ func config(s engine.LaunchSpec, deny []string) (string, error) {
 	if s.Model != "" {
 		add(str("model"), str(s.Model))
 	}
+	if s.Coordinator {
+		coordConfig(add)
+	} else {
+		droneConfig(s, deny, add)
+	}
+	add(str("autoupdate"), jsontext.False)
+	add(jsontext.EndObject)
+	for _, t := range toks {
+		if err := enc.WriteToken(t); err != nil {
+			return "", err
+		}
+	}
+	return strings.TrimRight(buf.String(), "\n"), nil
+}
+
+// coordConfig is a coordinator's own part of the config. Nothing is denied to it, and a person sits at
+// it for the question tool. It compacts at 90% of the model's window, from what is there at that moment:
+// a summary written ahead would miss the state saved when the guard asked for it.
+func coordConfig(add func(...jsontext.Token)) {
+	add(jsontext.String("compaction"), jsontext.BeginObject,
+		jsontext.String("auto"), jsontext.True,
+		jsontext.String("background"), jsontext.False,
+		jsontext.String("buffer"), jsontext.String("10%"),
+		jsontext.EndObject)
+}
+
+// droneConfig is a drone's: what it is denied, and no compaction.
+func droneConfig(s engine.LaunchSpec, deny []string, add func(...jsontext.Token)) {
+	str := func(v string) jsontext.Token { return jsontext.String(v) }
 	add(str("permission"), jsontext.BeginObject, str("bash"))
 	if contains(deny, "bash") {
 		// No shell at all: one deny for every command.
@@ -260,14 +297,6 @@ func config(s engine.LaunchSpec, deny []string) (string, error) {
 	add(jsontext.EndObject)
 	// Claude drones run without auto-compaction; so do these.
 	add(str("compaction"), jsontext.BeginObject, str("auto"), jsontext.False, jsontext.EndObject)
-	add(str("autoupdate"), jsontext.False)
-	add(jsontext.EndObject)
-	for _, t := range toks {
-		if err := enc.WriteToken(t); err != nil {
-			return "", err
-		}
-	}
-	return strings.TrimRight(buf.String(), "\n"), nil
 }
 
 func contains(xs []string, x string) bool {

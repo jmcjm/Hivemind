@@ -7,9 +7,11 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -26,14 +28,14 @@ import (
 // opencodeEngine is opencode, on today's hive's engine for it: the per-drone config
 // (instructions, deny list, model) and the server plugin that reports turn ends are the same.
 // Its own here are the launcher (AgentRun), which reports the way back to the core, and the TUI
-// plugin (opencode/tui.ts), which hands over the brief and the letters.
+// plugin (opencode/drone), which hands over the brief and the letters.
 type opencodeEngine struct{}
 
 // tuiPluginDir is where the TUI plugin is written, under HIVE_DIR.
 const tuiPluginDir = "engines/opencode/hc-hive-drone"
 
-//go:embed opencode/tui.ts opencode/package.json
-var tuiPlugin embed.FS
+//go:embed opencode
+var hcPlugins embed.FS
 
 // opencodeSettings are the hive settings an opencode drone's config is made of. The drone's task
 // resolves and records them (Session.Settings); the launcher runs in the core's environment and a
@@ -84,7 +86,7 @@ func (opencodeEngine) check(e *Env, name string, o *TaskOptions, running bool) e
 	if o.Model == "" {
 		return Die("task: an opencode drone needs a model: --model <provider>/<model>, or HIVE_OPENCODE_MODEL — nothing started")
 	}
-	spec := e.opencodeSpec(&Session{Name: name, Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: opencodeEngine{}.settings(e)})
+	spec := e.opencodeSpec(e.agentNamed(name), &Session{Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: opencodeEngine{}.settings(e)})
 	if err := e.opencodeReady(spec); err != nil {
 		return Die("task: %v — nothing started", err)
 	}
@@ -161,7 +163,7 @@ func (opencodeEngine) revive(e *Env, s *Session, o ReviveOptions) (launch, error
 	if o.Account != "" || o.Force {
 		fmt.Fprintf(e.Out, "revive: --account and --force are ignored for %s: Claude accounts do not apply to opencode\n", s.Name)
 	}
-	if err := e.opencodeReady(e.opencodeSpec(s)); err != nil {
+	if err := e.opencodeReady(e.opencodeSpec(e.agentNamed(s.Name), s)); err != nil {
 		return launch{}, Die("revive: %v — nothing changed", err)
 	}
 	return e.opencodeLaunch(s), nil
@@ -207,36 +209,46 @@ func (e *Env) launcher(name string, s *Session, where string) launch {
 	return launch{argv: s.Argv, where: where}
 }
 
-// opencodeSpec is what today's engine builds a drone's config from.
-func (e *Env) opencodeSpec(s *Session) engine.LaunchSpec {
+// opencodeSpec is what today's engine builds the config of agent a, s on record, from.
+func (e *Env) opencodeSpec(a agent, s *Session) engine.LaunchSpec {
 	conf := e.setting(s)
+	if a.coord { // no deny list, no tool taken away
+		return engine.LaunchSpec{
+			Drone: a.name, Front: e.Front.Label(), HiveDir: e.Machine.Dir, DroneDir: a.dir, Coordinator: true,
+			Cwd: s.Cwd, SessionID: s.SessionID, Model: s.Model, Home: e.Machine.Home, HiveBin: e.Exe, Conf: conf,
+		}
+	}
 	tools, _ := conf("HIVE_DRONE_DISALLOWED_TOOLS")
 	sid := s.SessionID
 	if !s.Briefed { // the plugin makes the session, or shows the one it made before it was cut short
 		sid = ""
 	}
 	return engine.LaunchSpec{
-		Drone: s.Name, Front: e.Front.Label(), HiveDir: e.Machine.Dir, DroneDir: e.Front.DroneDir(s.Name),
+		Drone: a.name, Front: e.Front.Label(), HiveDir: e.Machine.Dir, DroneDir: a.dir,
 		Cwd: s.Cwd, SessionID: sid, Model: s.Model, Home: e.Machine.Home, HiveBin: e.Exe,
 		DisallowedTools: strings.FieldsFunc(tools, func(r rune) bool { return r == ',' || r == ' ' }),
 		Conf:            conf,
 	}
 }
 
-// installPlugins writes both plugins under HIVE_DIR, like the settings files of Claude Code
+// installPlugins writes the plugins under HIVE_DIR, like the settings files of Claude Code
 // drones: on every start, so they are always this binary's.
 func (e *Env) installPlugins() error {
 	if _, err := opencode.InstallPlugin(e.Machine.Dir); err != nil {
 		return err
 	}
-	dir := filepath.Join(e.Machine.Dir, tuiPluginDir)
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		return err
-	}
-	for _, n := range []string{"tui.ts", "package.json"} {
-		b, _ := tuiPlugin.ReadFile("opencode/" + n)
-		if err := tmpfile.Write(filepath.Join(dir, n), "."+n+".", b, 0o644); err != nil {
+	// Each plugin finds hook.ts beside it.
+	for dir, from := range map[string]string{tuiPluginDir: "drone", opencode.CoordPluginDir: "coord"} {
+		dir = filepath.Join(e.Machine.Dir, dir)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
 			return err
+		}
+		files, _ := fs.Glob(hcPlugins, "opencode/"+from+"/*")
+		for _, f := range append(files, "opencode/hook.ts") {
+			b, _ := hcPlugins.ReadFile(f)
+			if err := tmpfile.Write(filepath.Join(dir, path.Base(f)), "."+path.Base(f)+".", b, 0o644); err != nil {
+				return err
+			}
 		}
 	}
 	return nil
@@ -270,7 +282,10 @@ func (opencodeEngine) run(e *Env, a agent, s *Session) error {
 	if err != nil {
 		return Die("%s: opencode is not on PATH", launcherCmd)
 	}
-	spec := e.opencodeSpec(s)
+	if a.coord {
+		return e.runOpencodeCoord(bin, a, s)
+	}
+	spec := e.opencodeSpec(a, s)
 	if err := writePrompt(filepath.Join(spec.DroneDir, opencode.ProtocolFile), a.prompt(e)); err != nil {
 		return Die("%s: cannot write the protocol of %s: %v", launcherCmd, a.name, err)
 	}
@@ -294,8 +309,13 @@ func (opencodeEngine) run(e *Env, a agent, s *Session) error {
 		"HC_HIVE_PROMPT_ID":           s.PromptID,
 		"HC_HIVE_BRIEFED":             briefed,
 	})
+	return e.becomeOpencode(bin, s, l.Argv, env)
+}
+
+// becomeOpencode reports the launcher to the core and turns it into opencode.
+func (e *Env) becomeOpencode(bin string, s *Session, argv []string, env map[string]string) error {
 	e.reportLauncher(s, env)
-	return Die("%s: cannot run opencode: %v", launcherCmd, syscall.Exec(bin, append([]string{"opencode"}, l.Argv...), environ(env)))
+	return Die("%s: cannot run opencode: %v", launcherCmd, syscall.Exec(bin, append([]string{"opencode"}, argv...), environ(env)))
 }
 
 // reportLauncher tells the core that this process, the launcher, brings s's terminal back, and

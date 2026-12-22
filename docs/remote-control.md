@@ -7,7 +7,7 @@
 - Coordinators on different computers can write to each other directly, with nobody copying text
   between them.
 
-Drones start without it, and a coordinator on codex (`hc-hive coord-start --engine codex`) has none.
+Drones start without it, and a coordinator on codex or opencode (`hc-hive coord-start --engine`) has none.
 
 ## From a phone or a browser
 

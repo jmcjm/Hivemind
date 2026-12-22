@@ -83,6 +83,12 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 			e.self().update(e.Getenv("HC_TERMINAL_ID"), func(s *Session) { s.SessionID = p.SessionID })
 		}
 		e.creedInject(p.Source, stdout)
+	case name == "coord-enter" && coord: // opencode's plugins, before a message goes into a session
+		e.enterSession(p, stdout)
+	case name == "coord-forget" && coord:
+		if os.WriteFile(forgetPath(e.Front.Mailbox("coord")), nil, 0o644) != nil {
+			return 1
+		}
 	case name == "coord-compact" && coord:
 		e.compactBrief(stdout)
 	case name == "coord-creed" && coord:
@@ -144,6 +150,9 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 			lastStranded = time.Now()
 			e.strandedMail()
 		}
+		if os.Remove(forgetPath(box)) == nil {
+			os.Remove(toldPath(box))
+		}
 		var fresh []mail.Entry
 		told := toldIn(box) // each time: codexLine.ended takes letters off it
 		for _, en := range mail.Classify(mail.List(box), false) {
@@ -189,6 +198,10 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 
 // toldPath is the list of the letters in box its ear has told of, by file name.
 func toldPath(box string) string { return filepath.Join(box, ".ear.told") }
+
+// forgetPath asks the ear of box, from another process, to tell of every letter in it again: only the
+// ear itself takes the list away, never between its own reading and writing of it.
+func forgetPath(box string) string { return filepath.Join(box, ".ear.forget") }
 
 // toldMu is held from a read of the list to the write that follows from it: in a codex agent's
 // launcher the ear and the codexLine both change it.
