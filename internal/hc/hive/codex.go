@@ -3,6 +3,8 @@ package hive
 import (
 	"bytes"
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json/v2"
 	"fmt"
 	"io"
@@ -58,6 +60,10 @@ func (codexEngine) check(e *Env, name string, o *TaskOptions, running bool) erro
 	if o.Model == "" {
 		o.Model = e.Cfg.String("HIVE_CODEX_MODEL", "")
 	}
+	return nil
+}
+
+func (codexEngine) ready(e *Env, name string, o TaskOptions) error {
 	spec := e.codexSpec(e.agentNamed(name), &Session{Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: codexEngine{}.settings(e)}, "")
 	if err := e.codexReady(spec); err != nil {
 		return Die("task: %v — nothing started", err)
@@ -306,7 +312,11 @@ func (codexEngine) run(e *Env, a agent, s *Session) error {
 		// No thread on record: the brief never arrived, so it goes (again).
 		s.SessionID, prompt = "", s.Prompt
 	}
-	socket := filepath.Join(a.dir, "codex.sock")
+	sockets, err := a.socketDir()
+	if err != nil {
+		return Die("%s: %v", launcherCmd, err)
+	}
+	socket := filepath.Join(sockets, "codex.sock")
 	spec := e.codexSpec(a, s, home)
 	line := &codexLine{e: e, agent: a, socket: socket, settings: codex.ThreadSettingsOf(spec)}
 	if a.coord {
@@ -419,6 +429,29 @@ func (codexEngine) run(e *Env, a agent, s *Session) error {
 		dieBy(sig.(syscall.Signal))
 	}
 	return nil
+}
+
+// socketDir is where a codex agent's sockets are: its own directory, or, when their paths would be longer
+// than a socket's may be (107 bytes; an outpost's front is that deep), one of this user's in /tmp.
+func (a agent) socketDir() (string, error) {
+	if len(filepath.Join(a.dir, "codex.sock")) <= 107 {
+		return a.dir, nil
+	}
+	base := fmt.Sprintf("/tmp/hc-hive-%d", os.Getuid())
+	sum := sha256.Sum256([]byte(a.dir))
+	dir := filepath.Join(base, hex.EncodeToString(sum[:8]))
+	for _, d := range []string{base, dir} {
+		os.Mkdir(d, 0o700)
+		fi, err := os.Lstat(d)
+		if err != nil {
+			return "", err
+		}
+		// Whoever may connect to a socket there may type into the thread.
+		if st, ok := fi.Sys().(*syscall.Stat_t); !ok || !fi.IsDir() || int(st.Uid) != os.Getuid() || fi.Mode().Perm() != 0o700 {
+			return "", fmt.Errorf("%s is not a directory of this user's alone", d)
+		}
+	}
+	return dir, nil
 }
 
 // end kills the line's app-server, every process below it, and the files of its socket. SIGKILL,

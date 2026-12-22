@@ -8,6 +8,8 @@ stays the same for every engine: the tab, `brief.md` and `report.md`, mail, `hiv
 In `hc-hive` the coordinator can run on them too: [on codex](#a-coordinator-on-codex),
 [on opencode](#a-coordinator-on-opencode).
 
+In `hc-hive` a drone on any engine can also run on another machine: [remote-drones.md](remote-drones.md).
+
 opencode and codex drones get the swarm protocol, your rules and the project's `CLAUDE.md` files
 as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULES` or
 `HIVE_CODEX_RULES` names other files (comma separated). Both also get a deny list that refuses
@@ -173,7 +175,8 @@ the account's own default.
   no effort on record yet.
 - No profile file is written. The drone's settings go to its app-server on the command line, except
   the instructions, which other users could read there: they go over its socket. The sockets and the
-  server's log (`codex-server.log`) are in the drone's directory.
+  server's log (`codex-server.log`) are in the drone's directory; sockets whose path would be too long
+  for one are in `/tmp/hc-hive-<uid>/`.
 - After a `/new` typed in its terminal, letters still go to the old thread until the new one has had
   its first prompt.
 - `revive --account <name>` works for an account that shares `sessions/` with the drone's own.

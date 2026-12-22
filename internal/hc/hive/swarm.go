@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -607,7 +608,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	}
 	if d, _ := e.drone(name); d.remote() {
 		ctx, cancel := e.ctx()
-		e.followMachines(ctx)
+		e.followMachines(ctx, new(sync.Mutex))
 		cancel()
 	}
 	// A running drone keeps its engine, and so does one that ended on another engine than Claude
@@ -630,6 +631,11 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	}
 	if err := eng.check(e, name, &o, runs); err != nil {
 		return err
+	}
+	if on == nil && !runs { // another machine is asked further down
+		if err := eng.ready(e, name, o); err != nil {
+			return err
+		}
 	}
 	v := brief.VocabularyFrom(e.Cfg)
 	// The plugins' brief gates see the brief as written, its boundary blocks named, not expanded.
@@ -770,6 +776,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if err := eng.check(e, name, &o, false); err != nil {
 			return err
 		}
+		if err := eng.ready(e, name, o); err != nil {
+			return err
+		}
 	}
 	var account, accDir string
 	if !running {
@@ -783,12 +792,13 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		}
 	}
 	var prepared *prepareAnswer
+	start := newSessionID()
 	if on != nil {
 		// The last report may not have come yet, and is put away there in a moment.
 		if d != nil && !e.lastMail(d) {
 			return Die("task: machine %s does not answer — nothing changed", on.Name)
 		}
-		if prepared, err = e.prepareRemote(on, name, running, o, text); err != nil {
+		if prepared, err = e.prepareRemote(on, name, running, o, start, text); err != nil {
 			return err
 		}
 	}
@@ -819,12 +829,12 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 			return Die("task: cannot archive an earlier task letter of %s: %v — nothing started", name, err)
 		}
 		if on != nil {
-			s, refused, err := e.startRemote(on, coord, name, there.Account, o, text, prepared)
+			s, refused, err := e.startRemote(on, coord, name, start, o, text, prepared)
 			started = !refused
 			if err != nil {
 				return err
 			}
-			fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s (account %s there)\n", name, s.Terminal, coord.Terminal, s.Account)
+			fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s (%s)\n", name, s.Terminal, coord.Terminal, s.whereThere())
 			e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": false, "engine": s.engineName(), "cwd": s.Cwd, "account": s.Account})
 		} else if err := e.start(name, coord, eng, o, account, accDir, taskPrompt(dir)); err != nil {
 			return err

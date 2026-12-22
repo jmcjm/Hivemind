@@ -39,8 +39,10 @@ const (
 	LabelDrone   = "hive.drone"
 	LabelFront   = "hive.front"
 	LabelSession = "claude.session"
-	RoleCoord    = "coordinator"
-	RoleDrone    = "drone"
+	// LabelStart is on a drone on another machine: Session.StartID.
+	LabelStart = "hive.start"
+	RoleCoord  = "coordinator"
+	RoleDrone  = "drone"
 	// CoordName is the coordinator's terminal name (names are unique among live terminals).
 	CoordName = "hive-coord"
 	// RoleEnv marks a session started by hc-hive: coordinator or drone. The hooks act only on it.
@@ -65,7 +67,9 @@ type Env struct {
 	Now func() time.Time
 
 	// texts are slots whose text the coordinator's side sent along (an outpost has no plugins).
-	texts   map[string]string
+	texts map[string]string
+	// sent are the settings of its engine it sent along; nil on its own side.
+	sent    map[string]string
 	plugins *plugin.Registry
 }
 

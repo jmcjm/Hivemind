@@ -35,10 +35,13 @@ func (e *Env) self() agent { return e.agentNamed(e.me()) }
 
 // prompt is what the swarm adds to the agent's instructions. The coordinator's is the one its
 // coord-start wrote, as for Claude Code: a style card that has grown too large since must not keep
-// it from coming back.
+// it from coming back. In an outpost it is the one the coordinator's side had a part in.
 func (a agent) prompt(e *Env) string {
 	if a.coord {
 		return strings.TrimRight(string(mustRead(e.coordPromptPath())), "\n")
+	}
+	if e.inOutpost() {
+		return strings.TrimRight(string(mustRead(e.dronePromptPath(a.name))), "\n")
 	}
 	return e.dronePrompt(a.name)
 }

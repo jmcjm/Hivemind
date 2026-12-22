@@ -64,7 +64,7 @@ func (e *Env) pluginText(name, drone string) []string {
 // ownKeys are the meta.json keys hc-hive writes and reads besides today's hive's (plugin.CoreKey):
 // a plugin setting "terminal" would send every later task to another terminal.
 var ownKeys = map[string]bool{"role": true, "terminal": true, "core_id": true, "argv": true, "started": true, "task": true, "prompt": true,
-	"settings": true, "prompt_id": true, "briefed": true, "machine": true, "machine_id": true}
+	"settings": true, "prompt_id": true, "briefed": true, "machine": true, "machine_id": true, "start_id": true, "revived": true}
 
 func coreKey(k string) bool { return ownKeys[k] || plugin.CoreKey(k) }
 

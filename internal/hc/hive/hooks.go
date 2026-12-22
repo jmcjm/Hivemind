@@ -43,6 +43,9 @@ func readPayload(b []byte) payload {
 // (HC_HIVE_ROLE), and never for a subagent.
 func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	coord := e.Getenv(RoleEnv) == RoleCoord && e.Getenv("HIVE_DRONE") == ""
+	if d := e.Getenv("HIVE_DRONE"); d != "" && e.Getenv(RoleEnv) == RoleDrone {
+		e.claimStart(d)
+	}
 	if name == "coord-guard" { // reads its payload itself, subagents included
 		if coord {
 			return e.contextGuard(stdin, stdout)
@@ -78,6 +81,8 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 		}
 	case name == "remote-turn" && coord && len(args) == 2:
 		e.remoteTurn(args[0], args[1])
+	case name == "remote-revive" && coord && len(args) == 2:
+		e.remoteRevive(args[0], args[1])
 	case name == "coord-session" && coord: // codex, whose launcher reports the way back
 		if p.SessionID != "" {
 			e.self().update(e.Getenv("HC_TERMINAL_ID"), func(s *Session) { s.SessionID = p.SessionID })
@@ -345,10 +350,6 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 	// they run in a follow-up of their own, which sends the letter with their notes, so the hook
 	// returns at once.
 	if e.Plugins().Subscribed(hiveplugin.EventTurnEnded) && e.followUp("drone-turn", subject, body) {
-		return
-	}
-	if e.inOutpost() {
-		e.post(name, "coord", "done", subject, body)
 		return
 	}
 	if e.tellCoord(name, "done", subject, body) && !quietTurn(subject) {

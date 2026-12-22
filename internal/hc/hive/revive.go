@@ -1,8 +1,10 @@
 package hive
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
+	"sync"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
@@ -20,7 +22,12 @@ type ReviveOptions struct {
 	// stay keeps the drone on its account with no look at accounts.conf: the ear's revive of a
 	// Claude that died alone must not wait for a usage refresh.
 	stay bool
+	// of is the terminal whose end the revive is for: one that has another by now is left alone.
+	of string
 }
+
+// errReplaced is a revive for a terminal that another start replaces, or did.
+var errReplaced = errors.New("it is being started anew already")
 
 // Revive brings drone name back in its conversation (--resume of its session) in a new terminal
 // under the coordinator: a drone whose terminal ended (hc kill, an exit), one whose Claude died
@@ -38,9 +45,17 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	if err != nil {
 		return err
 	}
+	if d, _ := e.drone(name); d.remote() {
+		ctx, cancel := e.ctx()
+		e.followMachines(ctx, new(sync.Mutex))
+		cancel()
+	}
 	unlock, ok, err := lock.TryFlock(filepath.Join(e.Front.DroneDir(name), ".task.lock"))
 	if err != nil {
 		return Die("revive: cannot lock %s: %v", name, err)
+	}
+	if !ok && o.of != "" {
+		return errReplaced
 	}
 	if !ok {
 		return Die("revive: a task or revive for drone %s is under way right now — retry", name)
@@ -50,8 +65,11 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	if err != nil || d == nil {
 		return Die("revive: cannot read the meta of %s: %v", name, err)
 	}
+	if o.of != "" && d.Terminal != o.of {
+		return errReplaced
+	}
 	if d.remote() {
-		return Die("revive: %s runs on another machine (%s), where a drone cannot be revived — hc-hive task %s <brief> starts it afresh there", name, d.Machine, name)
+		return e.reviveRemote(d, coord, o)
 	}
 	if d.SessionID == "" && !d.waitsForBrief() || len(d.Argv) == 0 {
 		return Die("revive: %s has no recorded session — hc-hive task %s <brief> starts it afresh", name, name)
@@ -65,12 +83,10 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 			old, live = t, t.Live()
 		}
 	}
-	// As task: a drone just started reports no state until its agent is up.
-	if live && agentIn(old) && (old.Status == nil || old.Status.State == "") {
-		return Die("revive: drone %s has not reported a state yet (just started?) — a revive now would end it before its brief ran. Wait for it, or hc kill %s first", name, name)
-	}
-	if live && agentIn(old) && old.Status.State == "working" {
-		return Die("revive: drone %s is working — a revive now would lose its turn. Wait for it, or hc kill %s first", name, name)
+	if live {
+		if err := d.revivable(old); err != nil {
+			return err
+		}
 	}
 
 	eng, err := engineNamed(d.Engine)
@@ -100,6 +116,20 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	}
 	fmt.Fprintf(e.Out, "revive: drone %s back in %s, %s (session %s, %s)\n", name, d.Terminal, how, d.SessionID, l.where)
 	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": true, "engine": d.engineName(), "cwd": d.Cwd, "account": d.Account})
+	return nil
+}
+
+// revivable refuses drone d, live in t, while its agent works or is not up yet. As task: a drone just
+// started reports no state until its agent is up.
+func (d *Session) revivable(t core.Terminal) error {
+	switch {
+	case !agentIn(t):
+		return nil
+	case t.Status == nil || t.Status.State == "":
+		return Die("revive: drone %s has not reported a state yet (just started?) — a revive now would end it before its brief ran. Wait for it, or hc kill %s first", d.Name, d.hcName())
+	case t.Status.State == "working":
+		return Die("revive: drone %s is working — a revive now would lose its turn. Wait for it, or hc kill %s first", d.Name, d.hcName())
+	}
 	return nil
 }
 

@@ -16,11 +16,14 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/brief"
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/shquote"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
@@ -133,9 +136,6 @@ func (e *Env) placeTask(name string, o *TaskOptions) (*core.Machine, error) {
 	if err := e.stays(d, m); err != nil {
 		return nil, err
 	}
-	if o.Engine != EngineClaude {
-		return nil, Die("task: a drone on another machine runs on Claude Code only, not on %s (--engine claude) — nothing changed", o.Engine)
-	}
 	if d.remote() {
 		o.Cwd = cmp.Or(o.Cwd, d.Cwd)
 	}
@@ -227,8 +227,20 @@ func (e *Env) callOutpost(ctx context.Context, limit time.Duration, m core.Machi
 			}
 			continue
 		}
-		return errors.New(cmp.Or(strings.TrimPrefix(strings.TrimSpace(string(r.Stderr)), "hc-hive: "), fmt.Sprintf("hc-hive there exited with %d", *r.Code)))
+		return errors.New(cmp.Or(refusal(string(r.Stderr)), fmt.Sprintf("hc-hive there exited with %d", *r.Code)))
 	}
+}
+
+// refusal is what an outpost said, without what the command here says around it.
+func refusal(said string) string {
+	said = strings.TrimPrefix(strings.TrimSpace(said), "hc-hive: ")
+	for _, cmd := range []string{"task: ", "revive: "} {
+		said = strings.TrimPrefix(said, cmd)
+	}
+	for _, end := range []string{" — nothing changed", " — nothing started"} {
+		said = strings.TrimSuffix(said, end)
+	}
+	return cut(said, 2000)
 }
 
 // deliver puts this hc-hive into the outpost, under a running one's feet if need be (a rename).
@@ -264,16 +276,31 @@ func (e *Env) deliver(ctx context.Context, m core.Machine, bin string) error {
 // remoteTask is what a task sends to m for drone name.
 func (e *Env) remoteTask(name string, running bool, o TaskOptions) *taskRequest {
 	r := &taskRequest{Front: e.Front.Label(), Drone: name, Running: running, Options: o}
-	if running {
-		return r
+	if !running {
+		e.addSettings(r, o.Engine)
+		if eng, err := engineNamed(o.Engine); err == nil {
+			r.Recorded = eng.settings(e)
+		}
 	}
-	// "," is an empty list: without a value the default one would hold there.
-	r.Settings = map[string]string{"HIVE_DRONE_DISALLOWED_TOOLS": cmp.Or(strings.Join(engine.DisallowedTools(e.Cfg.Get), ","), ",")}
+	return r
+}
+
+// addSettings adds to r what of this side's settings and texts a start on engine takes along.
+func (e *Env) addSettings(r *taskRequest, engineName string) {
+	r.Settings = map[string]string{}
+	switch engineName {
+	case "", EngineClaude:
+		// "," is an empty list: without a value the default one would hold there.
+		r.Settings["HIVE_DRONE_DISALLOWED_TOOLS"] = cmp.Or(strings.Join(engine.DisallowedTools(e.Cfg.Get), ","), ",")
+	case EngineCodex:
+		if v := e.Getenv("HIVE_CODEX_VERSION_OK"); v != "" {
+			r.Settings["HIVE_CODEX_VERSION_OK"] = v
+		}
+	}
 	if v, ok := e.Cfg.Get("HIVE_DRONE_WARN_TOKENS"); ok {
 		r.Settings["HIVE_DRONE_WARN_TOKENS"] = v
 	}
-	r.Prompt = withSlot("The coordinator is on another machine: of your files it gets letters and report.md, nothing else, and the paths it names may be its own. 'hc ls' shows this machine only, and so does the gate.", e.slot(hiveplugin.SlotSystemPrompt, name))
-	return r
+	r.Prompt = withSlot("The coordinator is on another machine: of your files it gets letters and report.md, nothing else, and the paths it names may be its own. 'hc ls' shows this machine only, and so does the gate.", e.slot(hiveplugin.SlotSystemPrompt, r.Drone))
 }
 
 // checkRemote asks machine m whether drone name can start there, or only where it lives when it
@@ -290,17 +317,18 @@ func (e *Env) checkRemote(m *core.Machine, name string, running bool, o *TaskOpt
 		if d, _ := e.drone(name); err == nil && t.Live() && (!d.remote() || t.Address != d.Terminal) {
 			return nil, Die("task: %s has a terminal %s already (%s) — nothing changed", m.Name, name, t.Address)
 		}
-		o.Model = cmp.Or(o.Model, e.Cfg.String("HIVE_MODEL", "opus"))
+		if o.Engine == EngineClaude {
+			o.Model = cmp.Or(o.Model, e.Cfg.String("HIVE_MODEL", "opus"))
+		}
 	}
 	var a checkAnswer
 	if err := e.callOutpost(context.Background(), checkLimit, *m, "check", e.remoteTask(name, running, *o), &a, true); err != nil {
 		return nil, Die("task: %s: %v — nothing changed", m.Name, err)
 	}
-	for _, l := range strings.Split(strings.TrimSpace(a.Notes), "\n") {
-		if l != "" {
-			fmt.Fprintf(e.Out, "%s: %s\n", m.Name, l)
-		}
+	if !validAccount(a.Account) {
+		return nil, Die("task: %s answered with no account's name — nothing changed", m.Name)
 	}
+	e.relay(m, a.Notes)
 	if !running && m.KeepsRunning != nil && !*m.KeepsRunning {
 		a.Warnings = append(a.Warnings, "its programs end when "+cmp.Or(m.LingerUser, "its user")+" logs out there; loginctl enable-linger on that machine keeps them")
 	}
@@ -310,10 +338,22 @@ func (e *Env) checkRemote(m *core.Machine, name string, running bool, o *TaskOpt
 	return &a, nil
 }
 
-// prepareRemote installs drone name's brief on m, and what a start needs.
-func (e *Env) prepareRemote(m *core.Machine, name string, running bool, o TaskOptions, text []byte) (*prepareAnswer, error) {
+// relay prints what an outpost said.
+func (e *Env) relay(m *core.Machine, notes string) {
+	for _, l := range strings.Split(strings.TrimSpace(notes), "\n") {
+		if l != "" {
+			fmt.Fprintf(e.Out, "%s: %s\n", m.Name, l)
+		}
+	}
+}
+
+// validAccount: opencode has no account.
+func validAccount(label string) bool { return label == "" || accounts.ValidName(label) }
+
+// prepareRemote installs drone name's brief on m, and what the start with this id needs.
+func (e *Env) prepareRemote(m *core.Machine, name string, running bool, o TaskOptions, start string, text []byte) (*prepareAnswer, error) {
 	r := e.remoteTask(name, running, o)
-	r.Brief = text
+	r.Start, r.Brief = start, text
 	var a prepareAnswer
 	if err := e.callOutpost(context.Background(), prepareLimit, *m, "prepare", r, &a, true); err != nil {
 		return nil, Die("task: %s: %v", m.Name, err)
@@ -321,16 +361,21 @@ func (e *Env) prepareRemote(m *core.Machine, name string, running bool, o TaskOp
 	return &a, nil
 }
 
-// startRemote runs prepared drone name on m, a child of the coordinator here. The record is written
-// first, still without a terminal: whatever happens to this command, the drone's letters find their
-// drone, and followMachines its terminal. Only a start that was refused for certain takes the record
-// back. Of the machine's answer only the command, its environment and the session id are used.
-func (e *Env) startRemote(m *core.Machine, coord *Session, name, account string, o TaskOptions, text []byte, a *prepareAnswer) (s *Session, refused bool, err error) {
-	if !sessionID.MatchString(a.SessionID) {
+// startRemote runs prepared drone name on m. Of the machine's answer only the command, its environment
+// and the session id are used.
+func (e *Env) startRemote(m *core.Machine, coord *Session, name, start string, o TaskOptions, text []byte, a *prepareAnswer) (s *Session, refused bool, err error) {
+	s = &Session{Name: name, Role: RoleDrone, CoreID: coord.CoreID, Machine: m.Name, MachineID: m.ID, StartID: start,
+		SessionID: a.SessionID, Cwd: o.Cwd, Account: o.Account, Task: brief.Title(text)}
+	if o.Engine != EngineClaude {
+		eng, err := engineNamed(o.Engine)
+		if err != nil {
+			return nil, true, err
+		}
+		s.Engine, s.Model, s.Settings = o.Engine, o.Model, eng.settings(e)
+	}
+	if !s.validSession() {
 		return nil, true, Die("task: %s answered with no session id — nothing started", m.Name)
 	}
-	s = &Session{Name: name, Role: RoleDrone, CoreID: coord.CoreID, Machine: m.Name, MachineID: m.ID,
-		SessionID: a.SessionID, Cwd: o.Cwd, Account: account, Started: e.Now().Format(time.RFC3339), Task: brief.Title(text)}
 	old, err := e.drone(name)
 	if err != nil {
 		return nil, true, Die("task: cannot read the meta of %s: %v — nothing started", name, err)
@@ -339,12 +384,27 @@ func (e *Env) startRemote(m *core.Machine, coord *Session, name, account string,
 		s.Extra = old.Extra
 	}
 	os.Remove(e.stampPath(name))
-	if err := e.agentNamed(name).write(s); err != nil {
-		return nil, true, Die("task: cannot record drone %s: %v — nothing started", name, err)
+	if refused, err = e.runRemote(m, coord, s, old, a); err != nil {
+		return s, refused, Die("task: %v", err)
+	}
+	return s, false, nil
+}
+
+// runRemote runs s on m, a child of the coordinator here. The record is written first, still without a
+// terminal: whatever happens to this command, the drone's letters find their drone, and followMachines
+// its terminal. Only a start that was refused for certain puts back old, the record there was (nil: none).
+func (e *Env) runRemote(m *core.Machine, coord, s, old *Session, a *prepareAnswer) (refused bool, err error) {
+	s.Terminal, s.Started = "", e.Now().Format(time.RFC3339)
+	if err := e.agentNamed(s.Name).write(s); err != nil {
+		return true, fmt.Errorf("cannot record drone %s: %v — nothing started", s.Name, err)
+	}
+	labels := map[string]string{LabelStart: s.StartID}
+	if s.Engine == "" {
+		labels[LabelSession] = s.SessionID
 	}
 	ctx, cancel := e.ctx()
 	t, err := e.Core.Start(ctx, core.Run{
-		Argv: a.Argv, Cwd: s.Cwd, Env: a.Env, Labels: e.droneLabels(name, map[string]string{LabelSession: s.SessionID}), Name: name,
+		Argv: a.Argv, Cwd: s.Cwd, Env: a.Env, Labels: e.droneLabels(s.Name, labels), Name: s.Name,
 		On: m.Name, Caller: coord.Terminal,
 		OutliveParent: true, NoNotify: true, Keep: true,
 	})
@@ -352,23 +412,153 @@ func (e *Env) startRemote(m *core.Machine, coord *Session, name, account string,
 	if err != nil {
 		if k := core.Kind(err); k != "" && k != "unavailable" || errors.Is(err, core.ErrNoCore) {
 			if old != nil {
-				e.agentNamed(name).write(old)
+				e.agentNamed(s.Name).write(old)
 			} else {
-				os.Remove(e.metaPath(name))
+				os.Remove(e.metaPath(s.Name))
 			}
-			return nil, true, Die("task: %s: %v", m.Name, err)
+			return true, fmt.Errorf("%s: %v", m.Name, err)
 		}
 		found := false
 		if t, found = e.lookForStart(s); !found {
-			return s, false, Die("task: the answer to the start of %s on %s was lost (%v). If it did start, it is found once the machine answers; if not, a letter says so", name, m.Name, err)
+			return false, fmt.Errorf("the answer to the start of %s on %s was lost (%v). If it did start, it is found once the machine answers; if not, a letter says so", s.Name, m.Name, err)
 		}
 	}
 	s.Terminal = t.Address
-	if err := e.agentNamed(name).write(s); err != nil {
-		return s, false, Die("task: cannot record drone %s: %v", name, err)
+	if err := e.agentNamed(s.Name).write(s); err != nil {
+		return false, fmt.Errorf("cannot record drone %s: %v", s.Name, err)
 	}
-	return s, false, nil
+	return false, nil
 }
+
+// reviveRemote is Revive for drone d on another machine: prepared there, started from here. What it runs
+// in is ended only when all is ready, and is still on record then: a revive cut short leaves a drone that
+// is known to have ended, or one whose start is unanswered.
+func (e *Env) reviveRemote(d, coord *Session, o ReviveOptions) error {
+	ctx, cancel := e.ctx()
+	defer cancel()
+	m, err := e.machineByID(ctx, d.MachineID)
+	if err != nil {
+		return Die("revive: %s belongs to machine %s, which %v — nothing changed", d.Name, d.Machine, err)
+	}
+	if d.starting(e.Now()) {
+		return Die("revive: the start of drone %s on %s has not been answered yet — nothing changed. A letter tells if it never started", d.Name, d.Machine)
+	}
+	var old core.Terminal
+	if d.Terminal != "" {
+		if old, err = e.Core.Get(ctx, d.Terminal); core.NotFound(err) {
+			err = nil
+		}
+	} else if old, _, err = e.startedAs(ctx, m, d); old.Address != "" {
+		d.Terminal = old.Address
+	}
+	if err != nil {
+		return Die("revive: cannot tell whether %s runs on %s: %v — nothing changed", d.Name, m.Name, err)
+	}
+	live := old.Live() && old.Labels[LabelDrone] == d.Name
+	if live {
+		if err := d.revivable(old); err != nil {
+			return err
+		}
+	}
+
+	s := *d
+	s.CoreID, s.StartID, s.Revived, s.Settings = coord.CoreID, newSessionID(), true, e.settingsAgain(d)
+	r := &taskRequest{Front: e.Front.Label(), Drone: d.Name, Options: TaskOptions{Account: o.Account, Force: o.Force},
+		Start: s.StartID, Was: d.StartID, Stay: o.stay, Recorded: s.Settings}
+	e.addSettings(r, d.Engine)
+	var a prepareAnswer
+	if err := e.callOutpost(context.Background(), checkLimit, m, "revive", r, &a, true); err != nil {
+		return Die("revive: %s: %v — nothing changed", m.Name, err)
+	}
+	if s.SessionID, s.Account = a.SessionID, a.Account; !s.validSession() || !validAccount(a.Account) {
+		return Die("revive: %s answered with no session id or account — nothing changed", m.Name)
+	}
+	e.relay(&m, a.Notes)
+
+	if live {
+		kctx, cancel := e.ctx()
+		_, err := e.Core.Kill(kctx, old.Address)
+		cancel()
+		if err != nil {
+			return Die("revive: cannot end %s's terminal %s: %v — nothing started", d.Name, old.Address, err)
+		}
+	}
+	if refused, err := e.runRemote(&m, coord, &s, d, &a); err != nil {
+		if refused && live {
+			e.markEnded(d.Name, old.Address) // this command tells
+		}
+		return Die("revive: %v", err)
+	}
+	how := "in its conversation"
+	if a.Briefs {
+		how = "with its brief, which " + titleOf(&s) + " had not confirmed"
+	}
+	fmt.Fprintf(e.Out, "revive: drone %s back in %s, %s (session %s, %s)\n", s.Name, s.Terminal, how, s.SessionID, s.whereThere())
+	e.emit(hiveplugin.EventDroneSpawned, s.Name, map[string]any{"resumed": true, "engine": s.engineName(), "cwd": s.Cwd, "account": s.Account})
+	return nil
+}
+
+// settingsAgain are the settings drone d comes back with: those on record, and those hive.conf has
+// since. Rules are none of them: a codex thread keeps the ones it began with (codexEngine.run).
+func (e *Env) settingsAgain(d *Session) map[string]string {
+	out := maps.Clone(d.Settings)
+	for _, k := range map[string][]string{EngineOpencode: opencodeSettings, EngineCodex: codexSettings}[d.Engine] {
+		v, ok := e.Cfg.File(k)
+		if _, has := d.Settings[k]; has || !ok || k == "HIVE_CODEX_RULES" {
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[k] = v
+	}
+	return out
+}
+
+// remoteRevive is a process of its own (aside) that handles a drone on another machine whose agent died
+// alone and left terminal a plain shell there. One runs at a time, and the first settles it.
+func (e *Env) remoteRevive(name, terminal string) {
+	unlock, ok, err := lock.TryFlock(filepath.Join(e.Front.DroneDir(name), ".revive.lock"))
+	if err != nil || !ok {
+		return
+	}
+	defer unlock()
+	ctx, cancel := e.ctx()
+	t, err := e.Core.Get(ctx, terminal)
+	cancel()
+	if d, _ := e.drone(name); err == nil && d.remote() && d.Terminal == terminal && e.ended(name) != terminal && t.Live() && bareShell(t) {
+		e.diedAlone(name, d, t)
+	}
+}
+
+// whereThere says what drone s, on another machine, runs on.
+func (s *Session) whereThere() string {
+	var parts []string
+	if s.Engine != "" {
+		parts = append(parts, s.Engine)
+	}
+	if s.Account != "" {
+		parts = append(parts, "account "+s.Account+" there")
+	}
+	if s.Model != "" {
+		parts = append(parts, s.Model)
+	}
+	return strings.Join(parts, ", ")
+}
+
+// validSession reports whether s's session id is one as its engine makes them; codex has none before
+// its first prompt.
+func (s *Session) validSession() bool {
+	switch s.Engine {
+	case EngineOpencode:
+		return opencodeSession.MatchString(s.SessionID)
+	case EngineCodex:
+		return s.SessionID == "" || sessionID.MatchString(s.SessionID)
+	}
+	return sessionID.MatchString(s.SessionID)
+}
+
+var opencodeSession = regexp.MustCompile(`^ses_[0-9a-zA-Z]{1,64}$`)
 
 // sessionID is a session id as newSessionID makes them.
 var sessionID = regexp.MustCompile(`^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$`)
@@ -382,7 +572,7 @@ func (s *Session) starting(now time.Time) bool {
 	return err == nil && now.Sub(began) <= startLimit
 }
 
-// lookForStart finds the terminal of drone s by its session after the answer to its start was lost.
+// lookForStart finds the terminal of drone s by its start's id after the answer to its start was lost.
 func (e *Env) lookForStart(s *Session) (core.Terminal, bool) {
 	for until, seen := time.Now().Add(adoptLimit), 0; time.Now().Before(until) && seen < 5; time.Sleep(time.Second) {
 		ctx, cancel := e.ctx()
@@ -404,10 +594,18 @@ func (e *Env) lookForStart(s *Session) (core.Terminal, bool) {
 	return core.Terminal{}, false
 }
 
-// startedAs is the terminal on m that runs drone s's session, or ran it: a drone may be done before
+// startKey is what .ended names a start by whose terminal nobody knows. Up to v0.1.11 a start had no id
+// and went by its session.
+func (s *Session) startKey() string { return cmp.Or(s.StartID, s.SessionID) }
+
+// startedAs is the terminal on m of drone s's last start, live or not: a drone may be done before
 // anybody here knew its terminal.
 func (e *Env) startedAs(ctx context.Context, m core.Machine, s *Session) (core.Terminal, bool, error) {
-	ts, err := e.Core.List(ctx, map[string]string{LabelSession: s.SessionID, LabelDrone: s.Name}, true)
+	labels := map[string]string{LabelStart: s.StartID, LabelDrone: s.Name}
+	if s.StartID == "" {
+		labels = map[string]string{LabelSession: s.SessionID, LabelDrone: s.Name}
+	}
+	ts, err := e.Core.List(ctx, labels, true)
 	for _, t := range ts {
 		if strings.HasPrefix(t.Address, m.Name+"/") {
 			return t, true, nil
@@ -417,8 +615,8 @@ func (e *Env) startedAs(ctx context.Context, m core.Machine, s *Session) (core.T
 }
 
 // followMachines brings the records of drones on other machines up to date: the address of one whose
-// machine was renamed, the terminal of one whose start was never answered.
-func (e *Env) followMachines(ctx context.Context) {
+// machine was renamed, the terminal of one whose start was never answered. busy is as in reconcileFar.
+func (e *Env) followMachines(ctx context.Context, busy sync.Locker) {
 	var ms []core.Machine
 	for _, name := range e.droneNames() {
 		d, _ := e.drone(name)
@@ -447,14 +645,16 @@ func (e *Env) followMachines(ctx context.Context) {
 			switch {
 			case found:
 				d.Terminal = t.Address
-			case err == nil && !d.starting(e.Now()) && e.ended(name) != d.SessionID && e.lastMail(d):
-				if now, _ := e.drone(name); now == nil || now.SessionID != d.SessionID || now.Terminal != "" {
-					continue // found or given a new task meanwhile
-				}
-				e.markEnded(name, d.SessionID)
-				if !reported(e.Front.DroneDir(name)) {
-					e.died(name, "the line to "+d.Machine+" broke at its start, and it is not there: it never started, or is gone again", "Start it again: hc-hive task "+name+" <brief>")
-				}
+			case err == nil && !d.starting(e.Now()) && e.ended(name) != d.startKey() && e.lastMail(d):
+				e.ifStill(ctx, busy, name, d, func() {
+					e.markEnded(name, d.startKey())
+					if d.Revived {
+						e.tellCoord(name, KindDied, "not back after its revive: the line to "+d.Machine+" broke at its start, and it is not there: it never started, or is gone again",
+							"Its conversation is kept: hc-hive revive "+name+" brings it back in it.")
+					} else if !reported(e.Front.DroneDir(name)) {
+						e.died(name, "the line to "+d.Machine+" broke at its start, and it is not there: it never started, or is gone again", "Start it again: hc-hive task "+name+" <brief>, or hc-hive revive "+name+" for the same brief.")
+					}
+				})
 			}
 		}
 		if d.Machine == was.Machine && d.Terminal == was.Terminal {
@@ -474,22 +674,11 @@ func (e *Env) replace(name string, was, d *Session) bool {
 	}
 	defer unlock()
 	now, err := readSession(e.metaPath(name))
-	if err != nil || now.SessionID != was.SessionID || now.Terminal != was.Terminal || now.MachineID != was.MachineID {
+	if err != nil || now.StartID != was.StartID || now.Terminal != was.Terminal || now.MachineID != was.MachineID {
 		return false
 	}
 	now.Machine, now.Terminal = d.Machine, d.Terminal
 	return writeSession(e.metaPath(name), now) == nil
-}
-
-// remoteLost is the letter about a drone on another machine whose agent died alone: its terminal is a
-// plain shell there.
-func (e *Env) remoteLost(name string, d *Session, t core.Terminal) {
-	note := "It has no report for its brief."
-	if reported(e.Front.DroneDir(name)) {
-		note = "It reported before, nothing is lost."
-	}
-	e.tellCoord(name, KindDied, "died: its "+titleOf(d)+" died alone on "+d.Machine+" (killed by a signal, the OOM killer?)",
-		note+" Its terminal "+t.Address+" is a plain shell now. A drone on another machine is not revived; hc-hive task "+name+" <brief> starts it afresh there.")
 }
 
 // dronesOn are the front's drones on the machine with this id.
@@ -506,7 +695,7 @@ func (e *Env) dronesOn(id string) map[string]*Session {
 // activeOn are the names of those whose end has not been seen, sorted.
 func (e *Env) activeOn(id string) []string {
 	ds := e.dronesOn(id)
-	maps.DeleteFunc(ds, func(name string, d *Session) bool { return e.ended(name) == cmp.Or(d.Terminal, d.SessionID) })
+	maps.DeleteFunc(ds, func(name string, d *Session) bool { return e.ended(name) == cmp.Or(d.Terminal, d.startKey()) })
 	return slices.Sorted(maps.Keys(ds))
 }
 
