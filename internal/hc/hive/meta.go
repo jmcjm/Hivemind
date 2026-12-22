@@ -23,6 +23,12 @@ type Session struct {
 	// coordinator's terminal: one that got no further is finished by the next.
 	Terminal string `json:"terminal"`
 	CoreID   string `json:"core_id"`
+	// Machine and MachineID are where a drone on another machine runs (task --on): what this core
+	// calls the machine, the first part of Terminal, and its core's id, which stays when the name
+	// changes. Cwd, Argv, Prompt and Account are that machine's. Terminal is empty while nobody
+	// knows whether the drone started.
+	Machine   string `json:"machine,omitempty"`
+	MachineID string `json:"machine_id,omitempty"`
 	// SessionID is the id of the agent's session, made by task: Claude Code's --session-id, the
 	// key of a later --resume; for opencode the id its plugin creates the session with. codex makes
 	// its own: empty until its first prompt.
@@ -99,7 +105,8 @@ func dropForeign(b []byte) []byte {
 		return b
 	}
 	foreign := false
-	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool)} {
+	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool),
+		"machine": new(string), "machine_id": new(string)} {
 		if v, ok := m[k]; ok && json.Unmarshal(v, own) != nil {
 			delete(m, k)
 			foreign = true

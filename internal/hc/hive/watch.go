@@ -81,6 +81,7 @@ func (e *Env) reconcile(ctx context.Context) {
 	for _, t := range ts {
 		byAddr[t.Address] = t
 	}
+	e.followMachines(ctx)
 	since := e.watchSince()
 	for _, name := range e.droneNames() {
 		d, _ := e.drone(name)
@@ -94,12 +95,20 @@ func (e *Env) reconcile(ctx context.Context) {
 		switch {
 		case t.Live() && !bareShell(t):
 			e.stuck(name, t)
+		case !e.lastMail(d): // its report may still be there: the next look tells
 		case !t.Live():
 			e.markEnded(name, t.Address)
 			if t.FinishedMS != nil && int64(*t.FinishedMS) < since || reported(e.Front.DroneDir(name)) {
 				continue
 			}
-			e.died(name, deathOf(t, titleOf(d)), "")
+			extra := ""
+			if d.remote() {
+				extra = "hc-hive task " + name + " <brief> starts it afresh on " + d.Machine + "."
+			}
+			e.died(name, deathOf(t, titleOf(d)), extra)
+		case bareShell(t) && d.remote():
+			e.markEnded(name, t.Address)
+			e.remoteLost(name, d, t)
 		case bareShell(t):
 			// A coordinator just started may not be recorded yet: the next look revives it.
 			if _, _, err := e.liveCoord(); err != nil {
@@ -244,7 +253,7 @@ func (e *Env) strandedMail() {
 		}
 		if _, err := mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: "hc-hive", To: "coord", Kind: "stranded",
 			Subject: fmt.Sprintf("%s has not read %d letter(s) for %s: %s", name, len(items), overdue.Round(time.Minute), strings.Join(items, "; ")),
-			Body:    "Is it alive and listening? hc get " + name + "; its mailbox: " + box}); err == nil {
+			Body:    "Is it alive and listening? hc get " + e.hcName(name) + "; its mailbox: " + box}); err == nil {
 			tmpfile.Write(mark, ".reminded.", []byte(strings.Join(keep, "\n")+"\n"), 0o644)
 		}
 	}

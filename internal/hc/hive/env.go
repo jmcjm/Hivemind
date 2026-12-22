@@ -64,6 +64,8 @@ type Env struct {
 	Err io.Writer
 	Now func() time.Time
 
+	// texts are slots whose text the coordinator's side sent along (an outpost has no plugins).
+	texts   map[string]string
 	plugins *plugin.Registry
 }
 

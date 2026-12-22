@@ -22,7 +22,8 @@ TUI hive (`~/.herdr-hive`).
   the STATUS line of `report.md`).
   - hc-hive drones come from `hc-hive state --json`, with the live status taken from the core's
     terminals. A dead drone shows `killed` when hc-hive marked it so, `gone` when it ended after
-    writing a report, `crashed` when it ended without one. Click a live drone to focus it.
+    writing a report, `crashed` when it ended without one. One on another machine (`task --on`) has the
+    machine beside its name, and is `unknown` while that does not answer. Click a live drone to focus it.
   - TUI drones come from their files only (`.killed`, `report.md`): their live status would need
     `hive state --json`, which asks the TUI about every pane and takes seconds.
   - Finished drones stay listed for two hours; killed ones are counted on one line.

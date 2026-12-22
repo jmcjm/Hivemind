@@ -137,25 +137,29 @@ func stuckLetter(name string, t core.Terminal, m stuckMark, now time.Time) (subj
 	if t.Status != nil {
 		msg, app = strings.Join(strings.Fields(t.Status.Msg), " "), t.Status.App
 	}
-	look := "Look: hc read " + name + ". "
+	term, back := name, "hc-hive revive "+name
+	if machine, _, there := strings.Cut(t.Address, "/"); there {
+		term, back = machine+"/"+name, "hc-hive task "+name+" <brief>"
+	}
+	look := "Look: hc read " + term + ". "
 	switch m.State {
 	case stuckSilent:
 		return "no state reported since its start, seen " + at + ", no report",
 			look + "It probably stands at a dialog that comes before its first turn (a login, a permission mode, a trusted folder), so its brief has not run. Ask the human to answer it in " + name + "'s terminal (" + t.Address +
-				"); or settle the cause, then hc kill " + name + " and give it the task again: hc-hive task " + name + " <brief>. Until then task and revive refuse it, and a letter is not read."
+				"); or settle the cause, then hc kill " + term + " and give it the task again: hc-hive task " + name + " <brief>. Until then task and revive refuse it, and a letter is not read."
 	case stuckBlocked:
 		subject = "blocked on a dialog " + at + ", no report"
 		if msg != "" {
 			subject += ": " + cut(msg, 160)
 		}
 		return subject, look + "A letter does not get past a dialog. Ask the human to answer it in " + name + "'s terminal (" + t.Address +
-			"); or end it: hc kill " + name + ", hc-hive revive " + name + ", then hc-hive send " + name + " with the answer."
+			"); or end it: hc kill " + term + ", " + back + ", then hc-hive send " + name + " with the answer."
 	case stuckIdle:
 		if app != "claude-code" { // only Claude Code says that it waits for one
 			look += "It may wait for a background shell of its own, which " + app + " does not report. "
 		}
 		return "idle " + at + " without a report",
-			look + "Its turn ended and its brief has no report. Answer what it asked, or tell it to go on or to write the report: hc-hive send " + name + " '<subject>' --body '<text>'. Not needed any more: hc kill " + name
+			look + "Its turn ended and its brief has no report. Answer what it asked, or tell it to go on or to write the report: hc-hive send " + name + " '<subject>' --body '<text>'. Not needed any more: hc kill " + term
 	case stuckBackground:
 		return "idle " + at + " on background work, no report: " + cut(msg, 160),
 			look + "Its turn is over and it waits for its own background shells. A hung test or watcher? Tell it to check: hc-hive send " + name + " '<subject>' --body '<text>'."
@@ -164,5 +168,5 @@ func stuckLetter(name string, t core.Terminal, m stuckMark, now time.Time) (subj
 		look += "It may have ended its turn and wait for a subagent in the background, which Claude Code reports as work; hc kill would end the subagent too. "
 	}
 	return "working in one turn " + at + ", no report",
-		look + "Long tasks happen. If this one should not take that long, ask it: hc-hive send " + name + " '<subject>' --body '<text>' (it reads the letter after its next tool call); a command that hangs is ended only with the drone: hc kill " + name + ", then hc-hive revive " + name + "."
+		look + "Long tasks happen. If this one should not take that long, ask it: hc-hive send " + name + " '<subject>' --body '<text>' (it reads the letter after its next tool call); a command that hangs is ended only with the drone: hc kill " + term + ", then " + back + "."
 }

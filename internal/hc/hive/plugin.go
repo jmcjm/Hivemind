@@ -46,6 +46,9 @@ func (e *Env) emit(ev string, name string, data map[string]any) []string {
 
 // slot is a text slot: the site's $HIVE_DIR/text/<slot>.md, then the plugins' texts.
 func (e *Env) slot(name, drone string) string {
+	if t, ok := e.texts[name]; ok {
+		return t
+	}
 	ctx, cancel := e.ctx()
 	defer cancel()
 	return e.Plugins().Slot(ctx, e.Machine.Dir, plugin.TextCtx{Slot: name, Drone: drone, Front: e.Front.Label()})
@@ -61,7 +64,7 @@ func (e *Env) pluginText(name, drone string) []string {
 // ownKeys are the meta.json keys hc-hive writes and reads besides today's hive's (plugin.CoreKey):
 // a plugin setting "terminal" would send every later task to another terminal.
 var ownKeys = map[string]bool{"role": true, "terminal": true, "core_id": true, "argv": true, "started": true, "task": true, "prompt": true,
-	"settings": true, "prompt_id": true, "briefed": true}
+	"settings": true, "prompt_id": true, "briefed": true, "machine": true, "machine_id": true}
 
 func coreKey(k string) bool { return ownKeys[k] || plugin.CoreKey(k) }
 
@@ -116,11 +119,12 @@ func (h *host) Config(section string) (map[string]string, error) {
 
 // State is the swarm as `hive state --json` gives it, filled from the core: a drone's status is
 // the state its Claude Code reports (idle, working, blocked, done), dead when its terminal does
-// not run. HerdrReachable keeps its name from the protocol and means "the core answered": when it
+// not run, unknown when it is on a machine that does not answer. HerdrReachable keeps its name from the protocol and means "the core answered": when it
 // did not, every drone reads as dead and a plugin must not act on that.
 func (e *Env) State(ctx context.Context) hiveplugin.Swarm {
 	s := hiveplugin.Swarm{Protocol: hiveplugin.Protocol, Dir: e.Machine.Dir, Fronts: []hiveplugin.FrontState{}}
 	byAddr := map[string]core.Terminal{}
+	var machines []core.Machine
 	coreID := ""
 	if st, err := e.Core.Status(ctx); err == nil {
 		coreID = st.Core.ID
@@ -131,6 +135,7 @@ func (e *Env) State(ctx context.Context) hiveplugin.Swarm {
 				byAddr[t.Address] = t
 			}
 		}
+		machines, _ = e.Core.Machines(ctx)
 	}
 	// A terminal address names a terminal only on the core that gave it.
 	term := func(sess *Session) (core.Terminal, bool) {
@@ -141,8 +146,13 @@ func (e *Env) State(ctx context.Context) hiveplugin.Swarm {
 		return t, ok
 	}
 	status := func(sess *Session) string {
-		if t, ok := term(sess); ok {
+		switch t, ok := term(sess); {
+		case ok && sess.remote() && bareShell(t):
+			return "dead"
+		case ok:
 			return state(t)
+		case s.HerdrReachable && (unreachable(sess, machines) || sess != nil && sess.starting(e.Now())):
+			return "unknown"
 		}
 		return "dead"
 	}
