@@ -79,6 +79,9 @@ sb_up() {
   ln -s "$bin/claude" "$SB/bin/claude"
   ln -s "$hchive" "$SB/bin/hc-hive"
   printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
+  # zsh reads the machine's rc files too: Ubuntu's /etc/zsh/zshrc runs compinit, which stops at a
+  # question when /usr/share/zsh is world-writable, as on GitHub's runners.
+  echo 'skip_global_compinit=1' >"$SB/home/.zshenv"
   ln -s "$SB/claude" "$SB/home/.claude"
   sb_seed "$SB/claude" "$SB/home/.claude.json"
   sb_trust "$SB/work"
