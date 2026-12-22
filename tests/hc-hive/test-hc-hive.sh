@@ -573,6 +573,9 @@ EOF
 }
 
 echo "--- 4a. hc server stop, a letter while it is down, hc server start"
+# A session stopped amid its inbox call would come back with Claude Code's note about it, a prompt to api_untyped.
+wait_for 60 mailbox_empty coord; wait_for 60 mailbox_empty_in "$W" coord
+for t in $SESSIONS; do wait_for 60 idle "$t"; done
 check "the core stops" sb hc server stop
 check "a letter for d1 is written while the core is down" sb hc-hive send d1 'while down' --body 'sent with the core stopped'
 check "a letter for w1 in front web, too" sb env HIVE_FRONT=web hc-hive send w1 'web while down' --body 'sent with the core stopped'
@@ -589,7 +592,8 @@ check "the web coordinator's prompt file names its front" grep -q web "$W/coord-
 check "d1's ear hears the letter sent while it was down" wait_for 60 mailbox_empty d1
 check "the letter is read once" test "$(archived 'while down')" = 1
 check "d1 is woken for it once" test "$(wakes d1 'while down')" = 1
-check "d1's conversation survived: the request carried its brief turn" history 'while down' "drones/d1/brief.md"
+# The request with the letter's text goes out only after the inbox call that emptied the mailbox.
+check "d1's conversation survived: the request carried its brief turn" wait_for 30 history 'while down' "drones/d1/brief.md"
 check "w1's ear, on front web's mail, hears its letter" wait_for 60 mailbox_empty_in "$W" w1
 check "w1 reads it once, woken once" test "$(archived 'web while down') $(wakes w1 'web while down')" = "1 1"
 
@@ -618,7 +622,7 @@ check "the coordinator's ear wakes it and it reads the letter" wait_for 60 read_
 check "the coordinator's woken turn ran" wait_for 60 turn_above hive-coord "$tc"
 check "the web coordinator writes to w1" sb env HIVE_FRONT=web hc-hive send w1 'after the crash too' --body 'keep going'
 check "w1's ear wakes it and it reads the letter" wait_for 60 mailbox_empty_in "$W" w1
-check "w1's conversation survived" history 'after the crash too' "fronts/web/drones/w1/brief.md"
+check "w1's conversation survived" wait_for 30 history 'after the crash too' "fronts/web/drones/w1/brief.md"
 tw=$(turn hive-coord-web)
 check "w1 writes to its coordinator" sb env HIVE_DRONE=w1 HIVE_FRONT=web hc-hive send coord 'web after the crash' --body x
 check "the web coordinator's ear wakes it and it reads the letter" wait_for 60 read_once 'web after the crash'
@@ -972,7 +976,7 @@ check "dk resumes its session in a new terminal" wait_for 90 back dk
 check "under the coordinator" same "$(term dk 'd["parent"]')" "$(json "$H/coord.json" 'd["terminal"]')"
 check "the coordinator writes to dk" sb hc-hive send dk 'after revive' --body 'go on'
 check "dk reads it" wait_for 60 mailbox_empty dk
-check "dk's conversation survived the kill: the request carried its brief turn" history 'after revive' "drones/dk/brief.md"
+check "dk's conversation survived the kill: the request carried its brief turn" wait_for 30 history 'after revive' "drones/dk/brief.md"
 check "one letter for one death" test "$(letter_in dk died 'died without a report')" = 1
 
 echo "--- 10b. a lone SIGKILL of a drone's Claude Code: revived by itself, in its conversation"
@@ -986,7 +990,7 @@ check "the shell its old terminal fell back to is ended" test "$(term "$dk_t" 'd
 check "no letter that dk died" test "$(letter_in dk died 'died without a report')" = 1
 check "the coordinator writes to dk again" sb hc-hive send dk 'after sigkill' --body 'go on'
 check "dk reads it" wait_for 60 mailbox_empty dk
-check "dk's conversation survived the SIGKILL" history 'after sigkill' "drones/dk/brief.md"
+check "dk's conversation survived the SIGKILL" wait_for 30 history 'after sigkill' "drones/dk/brief.md"
 wait_for 60 idle dk
 dk_t=$(term dk 'd["address"]')
 check "kill -9 dk's Claude Code again, right after the revive" kill -9 "$(term dk 'd["pid"]')"
@@ -1022,7 +1026,7 @@ check "with no CLAUDE_CONFIG_DIR" test -z "$(envof dr CLAUDE_CONFIG_DIR)"
 check "its meta names the default account" test "$(account_of dr)" = default
 check "the coordinator writes to dr" sb hc-hive send dr 'dr after the move' --body 'go on'
 check "dr reads it" wait_for 60 mailbox_empty dr
-check "dr's conversation came along" history 'dr after the move' "drones/dr/brief.md"
+check "dr's conversation came along" wait_for 30 history 'dr after the move' "drones/dr/brief.md"
 
 fi # part 4
 
