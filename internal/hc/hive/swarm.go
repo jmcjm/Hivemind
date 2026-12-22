@@ -233,7 +233,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		return Die("coord-start: cannot tell whether a coordinator runs: %v — nothing started", err)
 	}
 	for _, t := range ts {
-		if t.Live() && !(stale && t.Address == ot.Address) {
+		if t.Live() && t.Local() && !(stale && t.Address == ot.Address) {
 			return Die("coord-start: %s is a live terminal of this front's coordinator that %s does not name — nothing started. If it is not wanted: hc kill %s, then hc-hive coord-start again", t.Address, e.coordPath(), t.Address)
 		}
 	}
@@ -297,7 +297,7 @@ func (e *Env) adoptCoord(ctx context.Context, coreID string) error {
 		return Die("coord-start: cannot look for the coordinator's terminal: %v — nothing started", err)
 	}
 	for _, t := range ts {
-		if t.Live() {
+		if t.Live() && t.Local() {
 			c.Name, c.Terminal, c.CoreID = t.Name, t.Address, coreID
 			if err := writeSession(e.coordPath(), c); err != nil {
 				return Die("coord-start: cannot record the coordinator: %v — nothing started", err)

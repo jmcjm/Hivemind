@@ -2,7 +2,9 @@
 #
 #   sb_up <bin-dir> <hc-hive>   start the sandbox: <bin-dir> holds the pinned hc, claude, opencode and codex
 #   sb <cmd...>                 run a command inside it, with the sandbox environment only
-#   sb_down                     stop the core, the stand-in API and the namespace
+#   sb_machine <name>           connect a second machine to the sandbox's core (hc machine add --via)
+#   sb_on <name> <cmd...>       run a command on that machine
+#   sb_down                     stop the cores, the stand-in API and the namespace
 #
 # What isolates it: a throwaway HOME and XDG dirs, HC_SESSION=hchive-test with a runtime dir of its
 # own (which also keeps hc out of systemd and lingering), and a network namespace with only
@@ -11,32 +13,38 @@
 # ~/.claude linked to $SB/claude), with onboarding, the dummy API key and folder trust settled, so
 # no dialog waits for a person; sb_account adds a named one (~/.claude-<name>).
 #
+# A machine is a core of its own in the same namespace, with the same stand-in API: its root is
+# $SB/<name>, laid out as $SB is, its runtime dir $SB_RT/<name>.
+#
 # Sets SB (sandbox root), SB_RT (runtime dir), SB_API_LOG.
 
 SB_HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SB_PORT=${SB_PORT:-18555}
 SB_KEY=sk-ant-api03-hchive-sandbox-not-a-real-key-0123456789
 
-sb_env() {
+sb_env() { # sb_env <root> <runtime dir>
   printf '%s\n' \
-    "HOME=$SB/home" "USER=${USER:-tester}" "LOGNAME=${USER:-tester}" SHELL=/bin/bash TERM=xterm-256color \
-    "XDG_CONFIG_HOME=$SB/home/.config" "XDG_STATE_HOME=$SB/home/.local/state" \
-    "XDG_DATA_HOME=$SB/home/.local/share" "XDG_CACHE_HOME=$SB/home/.cache" \
-    "XDG_RUNTIME_DIR=$SB_RT" HC_SESSION=hchive-test \
-    "PATH=$SB/bin:/usr/local/bin:/usr/bin:/bin" LC_ALL=C.UTF-8 TZ=UTC DO_NOT_TRACK=1 \
+    "HOME=$1/home" "USER=${USER:-tester}" "LOGNAME=${USER:-tester}" SHELL=/bin/bash TERM=xterm-256color \
+    "XDG_CONFIG_HOME=$1/home/.config" "XDG_STATE_HOME=$1/home/.local/state" \
+    "XDG_DATA_HOME=$1/home/.local/share" "XDG_CACHE_HOME=$1/home/.cache" \
+    "XDG_RUNTIME_DIR=$2" HC_SESSION=hchive-test \
+    "PATH=$1/bin:/usr/local/bin:/usr/bin:/bin" LC_ALL=C.UTF-8 TZ=UTC DO_NOT_TRACK=1 \
     "ANTHROPIC_API_KEY=$SB_KEY" \
     "ANTHROPIC_BASE_URL=http://127.0.0.1:$SB_PORT" CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1 \
-    DISABLE_AUTOUPDATER=1 "HIVE_DIR=$SB/hc-hive" "HIVE_SHARED_DIR=$SB/herdr-hive"
+    DISABLE_AUTOUPDATER=1 "HIVE_DIR=$1/hc-hive" "HIVE_SHARED_DIR=$1/herdr-hive"
 }
 
 # The net namespace is owned by the outer user namespace: setns into it needs a capability there,
 # so it is entered from the outer one first (older nsenter cannot do it from the inner one).
-sb() {
+sb_in() { # sb_in <root> <runtime dir> <cmd...>
   local -a envv
-  mapfile -t envv < <(sb_env)
+  mapfile -t envv < <(sb_env "$1" "$2")
+  shift 2
   nsenter -t "$(cat "$SB/keeper.pid")" -U -n --preserve-credentials -- \
     nsenter -t "$(cat "$SB/inner.pid")" -U --preserve-credentials -- env -i "${envv[@]}" "$@"
 }
+sb() { sb_in "$SB" "$SB_RT" "$@"; }
+sb_on() { local m=$1; shift; sb_in "$SB/$m" "$SB_RT/$m" "$@"; }
 
 # sb_alive: the sandbox's namespace keepers still run.
 sb_alive() { kill -0 "$(cat "$SB/keeper.pid")" 2>/dev/null && kill -0 "$(cat "$SB/inner.pid")" 2>/dev/null; }
@@ -68,26 +76,30 @@ sb_account() {
   sb_seed "$d" "$d/.claude.json"
 }
 
+sb_root() { # sb_root <root> <bin-dir> <hc-hive>: a machine's HOME, programs and hive directories
+  mkdir -p "$1/bin" "$1/home/.config/herdr-core" "$1/claude" "$1/work" "$1/hc-hive" "$1/herdr-hive/rules"
+  ln -s "$2/hc" "$1/bin/hc"
+  ln -s "$2/claude" "$1/bin/claude"
+  ln -s "$2/opencode" "$1/bin/opencode"
+  ln -s "$2/codex" "$1/bin/codex"
+  ln -s "$3" "$1/bin/hc-hive"
+  printf 'shell = ["/bin/bash"]\n' >"$1/home/.config/herdr-core/config.toml"
+  # zsh reads the machine's rc files too: Ubuntu's /etc/zsh/zshrc runs compinit, which stops at a
+  # question when /usr/share/zsh is world-writable, as on GitHub's runners.
+  echo 'skip_global_compinit=1' >"$1/home/.zshenv"
+  ln -s "$1/claude" "$1/home/.claude"
+  sb_seed "$1/claude" "$1/home/.claude.json"
+  sb_trust "$1/work" "$1/home/.claude.json"
+  sb_trust "$1/hc-hive/coord" "$1/home/.claude.json"
+}
+
 sb_up() {
   local bin=$1 hchive=$2
   SB=$(mktemp -d)
   # Socket paths are capped at 107 bytes: the runtime dir must be short.
   SB_RT=$(mktemp -d /tmp/hch.XXXXXX)
   SB_API_LOG=$SB/api.log
-  mkdir -p "$SB/bin" "$SB/home/.config/herdr-core" "$SB/claude" "$SB/work" "$SB/hc-hive" "$SB/herdr-hive/rules"
-  ln -s "$bin/hc" "$SB/bin/hc"
-  ln -s "$bin/claude" "$SB/bin/claude"
-  ln -s "$bin/opencode" "$SB/bin/opencode"
-  ln -s "$bin/codex" "$SB/bin/codex"
-  ln -s "$hchive" "$SB/bin/hc-hive"
-  printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
-  # zsh reads the machine's rc files too: Ubuntu's /etc/zsh/zshrc runs compinit, which stops at a
-  # question when /usr/share/zsh is world-writable, as on GitHub's runners.
-  echo 'skip_global_compinit=1' >"$SB/home/.zshenv"
-  ln -s "$SB/claude" "$SB/home/.claude"
-  sb_seed "$SB/claude" "$SB/home/.claude.json"
-  sb_trust "$SB/work"
-  sb_trust "$SB/hc-hive/coord"
+  sb_root "$SB" "$bin" "$hchive"
   # The keeper is the namespace: loopback up, then a user namespace mapped back to our own uid,
   # because hc refuses to resume terminals for an elevated core. The outer keeper stays alive, as
   # the owner of the net namespace; the inner one is the namespace the sandbox runs in.
@@ -112,9 +124,30 @@ sb_up() {
   sb hc server start >/dev/null || { echo "sb_up: the hc core does not start" >&2; return 1; }
 }
 
+sb_machine() {
+  local root=$SB/$1 rt=$SB_RT/$1
+  local -a envv
+  mkdir "$root" "$rt" || return 1
+  sb_root "$root" "$(dirname "$(readlink "$SB/bin/hc")")" "$(readlink "$SB/bin/hc-hive")"
+  ln -s hc "$root/bin/herdr-core" # the name the core looks for at the other end
+  mapfile -t envv < <(sb_env "$root" "$rt")
+  printf '#!/bin/bash\nexec env -i %s sh -c "$1"\n' "${envv[*]@Q}" >"$root/via"
+  chmod +x "$root/via"
+  # Started here, not by the link, which would leave the core without the stand-in API's variables.
+  sb_on "$1" hc server start >/dev/null && sb hc machine add --name "$1" --via "$root/via" >/dev/null ||
+    { echo "sb_machine: $1 does not connect" >&2; return 1; }
+}
+
 sb_down() {
   [ -n "${SB:-}" ] && [ -f "$SB/keeper.pid" ] || return 0
   sb hc server stop >/dev/null 2>&1 || true
+  # After the sandbox's own core, whose link would start a machine's again.
+  local via m
+  for via in "$SB"/*/via; do
+    [ -e "$via" ] || continue
+    m=${via%/via}
+    sb_on "${m##*/}" hc server stop >/dev/null 2>&1 || true
+  done
   kill "$(cat "$SB/inner.pid" 2>/dev/null)" "$(cat "$SB/keeper.pid")" 2>/dev/null || true
   # The core, its holders, Claude Code, hooks and the stand-in API are started with setsid and
   # outlive the keeper: whatever still names the sandbox's paths goes.
