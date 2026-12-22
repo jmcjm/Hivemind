@@ -130,6 +130,24 @@ func (m Machine) FrontOfPane(pane string) (front string, ok bool) {
 	return "", false
 }
 
+// HasPanes reports whether today's hive keeps a swarm here: a front with a registered coordinator
+// pane, or a drone whose meta.json names its pane. hc-hive writes neither.
+func (m Machine) HasPanes() bool {
+	for _, name := range m.FrontNames() {
+		f := m.Front(name)
+		if _, err := os.Stat(f.CoordPane); err == nil {
+			return true
+		}
+		drones, _ := os.ReadDir(f.Drones)
+		for _, d := range drones {
+			if b, err := os.ReadFile(filepath.Join(f.DroneDir(d.Name()), "meta.json")); err == nil && strings.Contains(string(b), `"pane_id"`) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // DroneFront returns the front a drone's directory lives in ("" for the default front). A name that
 // is not one path component lives nowhere.
 func (m Machine) DroneFront(drone string) (front string, ok bool) {

@@ -742,6 +742,14 @@ refused_in_coord() { ! hive_in_coord >"$SB/hs.out" 2>&1 && grep -q "is hc-hive's
 check "today's 'hive status' in the coordinator's environment refuses hc-hive's HIVE_DIR" refused_in_coord
 check "  and lists none of hc-hive's drones" test "$(grep -cw 'd1\|w1\|p1' "$SB/hs.out")" = 0
 check "  while today's hive works on its own HIVE_DIR" gate_rc 0 tui_hive hive gate status
+# HIVE_DIR exported for a hive of today's kept elsewhere: hc-hive run in that shell leaves it usable.
+T=$SB/tui-elsewhere
+mkdir -p "$T/drones/tp" && printf '{"name": "tp", "pane_id": "w1:p1"}\n' >"$T/drones/tp/meta.json"
+check "hc-hive runs with HIVE_DIR on a directory of today's hive" gate_rc 0 sb env "HIVE_DIR=$T" hc-hive state --json
+check "  and today's hive still works there" gate_rc 0 tui_hive "HIVE_DIR=$T" hive gate queue
+: >"$T/.hc-hive-dir"
+check "  and names the marker to remove when an older hc-hive left one" grep -q "remove $T/.hc-hive-dir" <<<"$(tui_hive "HIVE_DIR=$T" hive gate queue 2>&1)"
+rm -rf "$T"
 coord_hook() { # coord_hook <hook> <payload>: an hc-hive hook as the par coordinator runs it
   local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" hc-hive hook "$1" <<<"$2"
 }
