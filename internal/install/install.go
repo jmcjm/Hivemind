@@ -310,23 +310,35 @@ func (r *run) binary() error {
 		return fmt.Errorf("cannot link %s: %v", link, err)
 	}
 	r.ok("symlink %s", link)
-	if !strings.Contains(":"+r.getenv("PATH")+":", ":"+r.BinDir()+":") {
-		r.warn("%s is NOT in PATH — add to ~/.zshrc: export PATH=\"$HOME/.local/bin:$PATH\"", r.BinDir())
-	}
+	r.checkPath()
 	return nil
 }
 
+func (r *run) checkPath() {
+	if !strings.Contains(":"+r.getenv("PATH")+":", ":"+r.BinDir()+":") {
+		r.warn("%s is NOT in PATH — add to ~/.zshrc: export PATH=\"$HOME/.local/bin:$PATH\"", r.BinDir())
+	}
+}
+
 // completion writes the generated scripts where the shells look on their own: bash-completion
-// loads its user directory on the first Tab after 'hive', compinit autoloads every _<command> on
-// fpath. Both scripts only ask 'hive __complete' what to offer, so they never go stale when the
+// loads its user directory on the first Tab after the command, compinit autoloads every _<command> on
+// fpath. Both scripts only ask '<command> __complete' what to offer, so they never go stale when the
 // swarm changes. The files replace the hand-written ones of the bash hive.
 func (r *run) completion() error {
+	return r.completionOf("hive", func(path string, script []byte) error {
+		_, err := putFile(path, script, 0o644, "")
+		return err
+	})
+}
+
+// completionOf is completion for the command cmd, hive or hc-hive (see RunHC); put writes a script.
+func (r *run) completionOf(cmd string, put func(path string, script []byte) error) error {
 	data := r.dataHome()
-	bashFile := filepath.Join(data, "bash-completion", "completions", "hive")
+	bashFile := filepath.Join(data, "bash-completion", "completions", cmd)
 	if err := os.MkdirAll(filepath.Dir(bashFile), 0o755); err != nil {
 		return err
 	}
-	if _, err := putFile(bashFile, r.Completion["bash"], 0o644, ""); err != nil {
+	if err := put(bashFile, r.Completion["bash"]); err != nil {
 		return err
 	}
 	r.ok("bash completion in %s (needs the bash-completion package)", bashFile)
@@ -336,12 +348,12 @@ func (r *run) completion() error {
 		return err
 	}
 	zshScript := r.Completion["zsh"]
-	if _, err := putFile(filepath.Join(fnDir, "_hive"), zshScript, 0o644, ""); err != nil {
+	if err := put(filepath.Join(fnDir, "_"+cmd), zshScript); err != nil {
 		return err
 	}
 	zsh, err := exec.LookPath(prog(r.Zsh, "zsh"))
 	if err != nil {
-		r.ok("zsh completion in %s/_hive", fnDir)
+		r.ok("zsh completion in %s/_%s", fnDir, cmd)
 		return nil
 	}
 	p := askZsh(zsh, r.Home)
@@ -357,28 +369,28 @@ func (r *run) completion() error {
 	}
 	hint := fmt.Sprintf("add before compinit in ~/.zshrc: fpath=(\"%s\" $fpath)", fnDir)
 	// A copy an earlier install left in oh-my-zsh is refreshed every time, so it never goes stale.
-	if fi, err := os.Stat(filepath.Join(omzDst, "_hive")); err == nil && fi.Mode().IsRegular() {
-		if _, err := putFile(filepath.Join(omzDst, "_hive"), zshScript, 0o644, ""); err != nil {
+	if fi, err := os.Stat(filepath.Join(omzDst, "_"+cmd)); err == nil && fi.Mode().IsRegular() {
+		if err := put(filepath.Join(omzDst, "_"+cmd), zshScript); err != nil {
 			return err
 		}
 	}
 	switch {
 	case p.has(fnDir):
-		r.ok("zsh completion in %s/_hive", fnDir)
+		r.ok("zsh completion in %s/_%s", fnDir, cmd)
 	case isDir(omzHome):
 		if err := os.MkdirAll(omzDst, 0o755); err != nil {
 			return err
 		}
-		if _, err := putFile(filepath.Join(omzDst, "_hive"), zshScript, 0o644, ""); err != nil {
+		if err := put(filepath.Join(omzDst, "_"+cmd), zshScript); err != nil {
 			return err
 		}
 		if p.has(omzDst) {
-			r.ok("zsh completion in %s/_hive (oh-my-zsh; %s is not on fpath)", omzDst, fnDir)
+			r.ok("zsh completion in %s/_%s (oh-my-zsh; %s is not on fpath)", omzDst, cmd, fnDir)
 		} else {
-			r.warn("zsh completion is in %s/_hive and %s/_hive, but zsh's fpath has neither — %s", omzDst, fnDir, hint)
+			r.warn("zsh completion is in %s/_%s and %s/_%s, but zsh's fpath has neither — %s", omzDst, cmd, fnDir, cmd, hint)
 		}
 	default:
-		r.warn("zsh completion is in %s/_hive, which is not on fpath — %s", fnDir, hint)
+		r.warn("zsh completion is in %s/_%s, which is not on fpath — %s", fnDir, cmd, hint)
 	}
 	return nil
 }

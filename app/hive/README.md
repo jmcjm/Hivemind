@@ -26,6 +26,9 @@ starts or kills nothing.
 
 ## Install
 
+`hc-hive install` writes the panel to `~/.config/herdr-app/mods/hive`, if the app has been started
+once, and leaves files you edited as they are. By hand, from a clone:
+
 ```sh
 cp -r app/hive ~/.config/herdr-app/mods/hive
 herdr-app check ~/.config/herdr-app/mods/hive

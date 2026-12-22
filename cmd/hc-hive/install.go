@@ -1,0 +1,50 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"os"
+
+	"github.com/spf13/cobra"
+
+	"github.com/jmcjm/Hivemind/internal/hc/hive"
+	"github.com/jmcjm/Hivemind/internal/install"
+)
+
+// installCmd is `hc-hive install`. See install.RunHC.
+func installCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "install",
+		Short: "install this hc-hive on the machine (binary, completion, app panel)",
+		Long: "Installs this binary as ~/.local/bin/hc-hive, keeping the one it replaces as hc-hive.prev, with bash\n" +
+			"and zsh completion and, where the Herdr app is set up, its hive panel. A panel file you edited is\n" +
+			"left as it is. No Claude Code settings and no CLAUDE.md are touched: hc-hive passes its hooks to the\n" +
+			"sessions it starts. Running it again changes nothing that is already in place.",
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			e, err := hive.LoadReadOnly(os.Getenv, c.OutOrStdout(), c.ErrOrStderr())
+			if err != nil {
+				return err
+			}
+			var bashC, zshC bytes.Buffer
+			if err := c.Root().GenBashCompletionV2(&bashC, true); err != nil {
+				return err
+			}
+			if err := c.Root().GenZshCompletion(&zshC); err != nil {
+				return err
+			}
+			err = install.RunHC(context.Background(), install.Options{
+				Home:       e.Machine.Home,
+				HiveDir:    e.Shared.Dir,
+				Exe:        e.Exe,
+				Completion: map[string][]byte{"bash": bashC.Bytes(), "zsh": zshC.Bytes()},
+				Out:        c.OutOrStdout(),
+				Err:        c.ErrOrStderr(),
+			})
+			if err != nil {
+				return hive.Die("install: %v", err)
+			}
+			return nil
+		},
+	}
+}

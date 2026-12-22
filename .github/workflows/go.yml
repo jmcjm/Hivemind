@@ -50,6 +50,8 @@ jobs:
           file hive-clickup_linux_amd64 | grep -q 'statically linked'
           go build -trimpath -ldflags "-s -w" -o hive-slack_linux_amd64 ./cmd/hive-slack
           file hive-slack_linux_amd64 | grep -q 'statically linked'
+          go build -trimpath -ldflags "-s -w" -o hc-hive_linux_amd64 ./cmd/hc-hive
+          file hc-hive_linux_amd64 | grep -q 'statically linked'
       - name: smoke test
         run: |
           ./hive_linux_amd64 version
