@@ -2,8 +2,11 @@ package hive
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
@@ -100,6 +103,43 @@ func claudeIn(t core.Terminal) bool {
 func bareShell(t core.Terminal) bool {
 	fg := t.Foreground
 	return !claudeIn(t) && fg != nil && t.PID != nil && fg.PID == *t.PID && slices.Equal(fg.Argv, t.Argv)
+}
+
+// busyShell reports whether t is such a fallback shell with another program at its front. The
+// foreground alone does not tell it from a terminal on its way back whose rc runs a command; the
+// terminal's own process does: there it is the core's resume step, here the plain shell.
+func busyShell(t core.Terminal) bool {
+	fg := t.Foreground
+	return !claudeIn(t) && fg != nil && t.PID != nil && fg.PID != *t.PID && slices.Equal(procWords(*t.PID, "cmdline"), t.Argv)
+}
+
+// procWords are the NUL-ended words of /proc/<pid>/<file> (cmdline, environ), nil when unreadable.
+func procWords(pid int, file string) []string {
+	b, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), file))
+	if err != nil || len(b) == 0 {
+		return nil
+	}
+	return strings.Split(strings.TrimSuffix(string(b), "\x00"), "\x00")
+}
+
+// ranOn is the config dir ("" the default account) of the coordinator s, whose terminal was t.
+// A record from before ConfigDir tells only the default account; a named one is in the
+// environment of the shell the terminal fell back to. False when neither says.
+func ranOn(s *Session, t core.Terminal) (string, bool) {
+	if s.ConfigDir != nil {
+		return *s.ConfigDir, true
+	}
+	if len(offAccount(s.Argv)) != len(s.Argv) {
+		return "", true
+	}
+	if t.PID != nil {
+		for _, kv := range procWords(*t.PID, "environ") {
+			if dir, ok := strings.CutPrefix(kv, "CLAUDE_CONFIG_DIR="); ok {
+				return dir, true
+			}
+		}
+	}
+	return "", false
 }
 
 func normalAccount(a string) string {

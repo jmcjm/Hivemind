@@ -14,9 +14,11 @@ import (
 // Session is what hc-hive knows about one Claude Code it started: the coordinator's
 // HIVE_DIR/coord.json, a drone's drones/<name>/meta.json.
 type Session struct {
-	Name     string `json:"name"`
-	Role     string `json:"role"`
-	Terminal string `json:"terminal"` // the core's address, t7
+	Name string `json:"name"`
+	Role string `json:"role"`
+	// Terminal is the core's address, t7. Empty in coord.json while coord-start replaces the
+	// coordinator's terminal: one that got no further is finished by the next.
+	Terminal string `json:"terminal"`
 	CoreID   string `json:"core_id"`
 	// SessionID is Claude Code's session id (--session-id), the key of a later --resume.
 	SessionID string `json:"session_id"`
@@ -29,8 +31,11 @@ type Session struct {
 	Cwd    string `json:"cwd"`
 	// Account is the Claude account a drone runs on, as shown ("default" for ~/.claude).
 	Account string `json:"account,omitempty"`
-	Started string `json:"started"`
-	Task    string `json:"task,omitempty"`
+	// ConfigDir is the CLAUDE_CONFIG_DIR a coordinator runs with, "" for the default account; nil
+	// in a record from before it was kept.
+	ConfigDir *string `json:"config_dir,omitzero"`
+	Started   string  `json:"started"`
+	Task      string  `json:"task,omitempty"`
 	// Extra are the keys plugins wrote (a brief gate's clickup_task, modules …): kept on every
 	// rewrite.
 	Extra map[string]jsontext.Value `json:",unknown"`
