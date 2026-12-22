@@ -877,7 +877,8 @@ check "task de --account default" sb env "CLAUDE_CONFIG_DIR=$SB/home/.claude-spa
 check "de runs with no CLAUDE_CONFIG_DIR" wait_for 90 grep -qx 'cfg=unset' "$H/drones/de/report.md"
 sb hc server stop >/dev/null 2>&1
 check "a core started with CLAUDE_CONFIG_DIR in its own environment" sb env "CLAUDE_CONFIG_DIR=$SB/home/.claude-spare" hc server start
-check "coord-start on it" sb hc-hive coord-start
+# Stopped twice within 10 s, the core leaves a bare shell: no coordinator that "runs already".
+check "coord-start on it leaves a coordinator that runs" coord_up
 envbrief df "$SB/work/df.md"
 check "task df --account default" sb hc-hive task df "$SB/work/df.md" --account default
 check "df runs with no CLAUDE_CONFIG_DIR, whatever the core carries" wait_for 90 grep -qx 'cfg=unset' "$H/drones/df/report.md"
