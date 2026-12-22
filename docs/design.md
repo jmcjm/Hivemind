@@ -70,6 +70,38 @@ on or `[ui.sound]` enabled (herdr's default), herdr announces every turn every d
 `hive install` checks the herdr config and warns. Turn both off and run
 `herdr server reload-config`.
 
+### Stuck drones in hc-hive
+
+hc-hive has no sweep. The coordinator's mail listener looks at the front's drones once a minute, by
+the status they report to the core, and writes the coordinator a loud `stuck` letter about one that
+has a brief, no report for it, and
+
+| State | Letter after | Setting |
+|---|---|---|
+| has reported no state since its start: probably a dialog before its first turn | 2 min | |
+| waits on a dialog (`blocked`; codex and opencode drones run without any) | 2 min | |
+| ended its turn (`idle`, `done`) | 2 min | |
+| ended its turn, and its background shells still run (Claude Code only) | 2 h | `HIVE_SWEEP_BGWAIT` |
+| is in one turn | 1 h | `HIVE_WORKING_WARN` |
+
+codex and opencode do not say that a background shell still runs: such a drone reads as idle and is
+reported after 2 minutes, with a hint to look for the shell first. opencode wakes its drone when the
+shell ends; codex does not, so a codex drone would wait for good.
+
+A Claude Code drone that ended its turn and waits for a subagent in the background reads as working in
+one turn, and is reported after `HIVE_WORKING_WARN`. Look before you `hc kill` it: that ends the
+subagent too.
+
+The letter says since when and what to do. There is one per drone and state; the next comes when the
+drone left the state and came back to it, got a new brief, or after `HIVE_SWEEP_RENOTIFY` (1 h). A drone that got a
+brief, or has a letter it has not read, less than two minutes ago is left alone. One that was killed
+sends a `died` letter instead.
+
+Nobody looks while no coordinator listens. What was told is kept beside the drone, so the next
+listener repeats nothing, and reports at its first look whoever is blocked or idle by then. Of a time
+without looks (no coordinator, a suspended machine) at most 15 minutes count as work or as a wait on
+background shells.
+
 ## The coordinator's context
 
 The coordinator's context runs out first. Every notification, every report and every `CLAUDE.md`

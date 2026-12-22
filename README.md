@@ -107,6 +107,9 @@ stay as they are. It creates `~/.herdr-hive`, which holds what both hives share,
 touches no Claude Code settings and no `CLAUDE.md`, so a dotfile manager can
 run it as it is. Running it again is safe.
 
+While the coordinator runs, a drone that ends without a report, or runs and gets nowhere, sends it a
+letter that wakes it ([when](docs/design.md#stuck-drones-in-hc-hive)).
+
 ### After a herdr update
 
 After a herdr update, restart its server (`herdr server stop`, which ends every pane process, then

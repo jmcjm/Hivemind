@@ -27,10 +27,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/internal/spawn"
+	"github.com/jmcjm/Hivemind/internal/stall"
 )
-
-// RenotifyDefault is HIVE_SWEEP_RENOTIFY's default: one letter per drone and state per hour.
-const RenotifyDefault = 3600
 
 // Sweeper runs sweep passes.
 type Sweeper struct {
@@ -89,10 +87,6 @@ func (s *Sweeper) Run(ctx context.Context) {
 			io.WriteString(s.Out, l)
 		}
 	}
-}
-
-func (s *Sweeper) renotify() int64 {
-	return int64(s.Cfg.Secs("HIVE_SWEEP_RENOTIFY", RenotifyDefault))
 }
 
 func mtime(p string) (int64, bool) {
@@ -188,7 +182,7 @@ func (s *Sweeper) front(ctx context.Context, f paths.Front, out io.Writer) {
 	}
 	mark := filepath.Join(f.Dir, ".overdue-notice")
 	if due {
-		if t, ok := mtime(mark); ok && now-t < s.renotify() {
+		if t, ok := mtime(mark); ok && now-t < stall.Renotify(s.Cfg) {
 			due = false
 		}
 	}
@@ -321,7 +315,7 @@ func (s *Sweeper) alert(ctx context.Context, title, body string) (string, bool) 
 // mailbox does not keep its marker: the next pass tries again.
 func (s *Sweeper) sweepAlert(ctx context.Context, f paths.Front, name, state, subject, body string, out io.Writer) {
 	mark := filepath.Join(f.DroneDir(name), ".sweep-"+state)
-	if t, ok := mtime(mark); ok && s.now().Unix()-t < s.renotify() {
+	if t, ok := mtime(mark); ok && s.now().Unix()-t < stall.Renotify(s.Cfg) {
 		return
 	}
 	touch(mark)
@@ -463,7 +457,7 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 		if !ok {
 			since = now
 		}
-		if now-since >= int64(s.Cfg.Secs("HIVE_SWEEP_BGWAIT", 7200)) {
+		if now-since >= stall.BackgroundWait(s.Cfg) {
 			s.sweepAlert(ctx, f, name, "bgstall", fmt.Sprintf("SWEEP: drone %s idle %d min on %d background shell(s), no report", name, (now-since)/60, bg),
 				"Its turn ended long ago and its background shells still run. A hung test or watcher? Check hive peek "+name, out)
 		}
@@ -494,7 +488,7 @@ func (s *Sweeper) drone(ctx context.Context, f paths.Front, name string, now int
 		}
 		s.sweepAlert(ctx, f, name, "idle", "SWEEP: drone "+name+" sits "+st+" without a report", body, out)
 	case "working":
-		if age := workedFor(d, now); age >= int64(s.Cfg.Secs("HIVE_WORKING_WARN", 3600)) {
+		if age := workedFor(d, now); age >= stall.WorkingWarn(s.Cfg) {
 			s.sweepAlert(ctx, f, name, "working", fmt.Sprintf("SWEEP: drone %s working %d min, no report yet", name, age/60),
 				"Long tasks happen; if this one should not be one, check hive peek "+name, out)
 		}
@@ -518,15 +512,10 @@ func digits(s string) bool {
 	return true
 }
 
-// WorkGap is the longest silence between two sweep passes that still counts as working time. The
-// timer runs every 5 minutes; a longer silence means the machine, or its sweep, was off (a night
-// of suspend), and those hours are no drone's work.
-const WorkGap = 15 * 60
-
 // workedFor is how long, in seconds, the drone in dir has worked on its current brief as the
 // sweep passes saw it: the time between passes that found it working, each gap counted up to
-// WorkGap. Its .worktime keeps "<seconds> <last pass> <brief mtime>"; a new brief starts over.
-// The first pass counts the brief's age, up to WorkGap.
+// stall.WorkGap. Its .worktime keeps "<seconds> <last pass> <brief mtime>"; a new brief starts over.
+// The first pass counts the brief's age, up to stall.WorkGap.
 func workedFor(dir string, now int64) int64 {
 	bt, ok := mtime(filepath.Join(dir, "brief.md"))
 	if !ok {
@@ -544,7 +533,7 @@ func workedFor(dir string, now int64) int64 {
 	if brief != bt {
 		acc, last = 0, bt
 	}
-	acc += min(max(now-last, 0), WorkGap)
+	acc = stall.Worked(acc, last, now)
 	os.WriteFile(p, []byte(fmt.Sprintf("%d %d %d\n", acc, now, bt)), 0o666)
 	return acc
 }
