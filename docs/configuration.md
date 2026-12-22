@@ -36,8 +36,8 @@ pointing elsewhere, set the keys in its own file.
 | `HIVE_NO_RULES` | `0` | `1` lets a brief without boundaries through |
 | `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit |
 | `HIVE_COORD_DIR` | `~/.herdr-hive/coord` | the coordinator's home |
-| `HIVE_COORD_MODEL` | `opus` | the coordinator's model |
-| `HIVE_COORD_EFFORT` | unset | the coordinator's reasoning effort, as `HIVE_EFFORT` (`hive coord-start` and `hc-hive coord-start`) |
+| `HIVE_COORD_MODEL` | `opus` | the coordinator's model on Claude Code; one on codex takes `--model` or the account's own |
+| `HIVE_COORD_EFFORT` | unset | the coordinator's reasoning effort, as `HIVE_EFFORT` (`hive coord-start` and `hc-hive coord-start`); a coordinator on codex passes it to codex as it is |
 | `HIVE_COORD_GUARD_MSG` | built in | the context guard's text; `{k}` is the context in thousands. Name the place you keep coordinator state |
 | `HIVE_COORD_GUARD_NOTIFY` | on | `0` keeps the guard off the desktop |
 | `HIVE_WATCH_ALL` | off | `1` makes quiet letters loud again |

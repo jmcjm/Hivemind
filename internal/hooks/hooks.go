@@ -41,6 +41,10 @@ type Env struct {
 	// Plugins are the machine's plugins: drone events, text slots. nil: none.
 	Plugins *plugin.Registry
 
+	// Context reads a coordinator's transcript for the context guard: its size, and the size it
+	// warns at when no setting names one (0: the usual one). nil reads Claude Code's.
+	Context func(transcript string) (tokens, warn int64, ok bool)
+
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer

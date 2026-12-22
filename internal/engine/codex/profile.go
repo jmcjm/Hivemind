@@ -158,6 +158,18 @@ func droneHooks(hiveBin string) []hook {
 	}
 }
 
+// coordHooks are the hooks of a coordinator (hc-hive): SessionStart records the thread and restates
+// the rules and the board, UserPromptSubmit adds the owner's reminder line, Stop has the state saved
+// before a compaction. Nothing is denied.
+func coordHooks(hiveBin string) []hook {
+	hive := shquote.Quote(hiveBin)
+	return []hook{
+		{"SessionStart", hive + " hook coord-session"},
+		{"UserPromptSubmit", hive + " hook coord-prompt"},
+		{"Stop", hive + " hook coord-guard"},
+	}
+}
+
 // ServerOverrides are the profile's settings as key=value words for -c: codex's app-server takes
 // no profile, and a TUI attached to one does not hand its own on. YOLO mode is among them: a TUI
 // that resumes a thread on a server refuses the flag for it. The instructions are not: see
@@ -172,7 +184,11 @@ func ServerOverrides(s engine.LaunchSpec) []string {
 	if v, ok := s.Setting("HIVE_CODEX_EFFORT"); ok && v != "" {
 		out = append(out, "model_reasoning_effort="+tomlString(v))
 	}
-	for _, h := range droneHooks(s.HiveBin) {
+	hooks := droneHooks(s.HiveBin)
+	if s.Coordinator {
+		hooks = coordHooks(s.HiveBin)
+	}
+	for _, h := range hooks {
 		out = append(out, fmt.Sprintf(`hooks.%s=[{hooks=[{type="command",command=%s,timeout=20}]}]`, h.event, tomlString(h.cmd)))
 	}
 	return out
@@ -180,6 +196,9 @@ func ServerOverrides(s engine.LaunchSpec) []string {
 
 // TUIOverrides are the profile's settings that concern the TUI attached to such a server.
 func TUIOverrides(s engine.LaunchSpec) []string {
+	if s.Coordinator { // a person sits at it: the notifications are as their config has them
+		return []string{"check_for_update_on_startup=false", trustOverride(s.Cwd)}
+	}
 	return []string{"check_for_update_on_startup=false", "tui.notifications=false", trustOverride(s.Cwd)}
 }
 
@@ -187,11 +206,13 @@ func trustOverride(cwd string) string {
 	return "projects={" + tomlString(cwd) + `={trust_level="trusted"}}`
 }
 
-// Instructions are the drone's developer instructions: what a claude drone gets as its appended
+// Instructions are the agent's developer instructions: what Claude Code gets as its appended
 // system prompt and its CLAUDE.md files.
 func Instructions(s engine.LaunchSpec) string {
-	out := s.SystemPrompt
-	if extra, ok := brief.Slot(s.HiveDir, SlotSystemPrompt); ok {
+	out, who := s.SystemPrompt, "drones do"
+	if s.Coordinator {
+		who = "does"
+	} else if extra, ok := brief.Slot(s.HiveDir, SlotSystemPrompt); ok {
 		out += "\n\n" + extra
 	}
 	for _, f := range engine.RuleFiles(s, "HIVE_CODEX_RULES") {
@@ -199,7 +220,7 @@ func Instructions(s engine.LaunchSpec) string {
 		if err != nil {
 			continue
 		}
-		out += "\n\nContents of " + f + " (instructions you follow, as Claude Code drones do):\n\n" +
+		out += "\n\nContents of " + f + " (instructions you follow, as Claude Code " + who + "):\n\n" +
 			strings.TrimRight(string(data), "\n")
 	}
 	return out

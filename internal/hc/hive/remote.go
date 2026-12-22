@@ -339,7 +339,7 @@ func (e *Env) startRemote(m *core.Machine, coord *Session, name, account string,
 		s.Extra = old.Extra
 	}
 	os.Remove(e.stampPath(name))
-	if err := e.record(s); err != nil {
+	if err := e.agentNamed(name).write(s); err != nil {
 		return nil, true, Die("task: cannot record drone %s: %v — nothing started", name, err)
 	}
 	ctx, cancel := e.ctx()
@@ -352,7 +352,7 @@ func (e *Env) startRemote(m *core.Machine, coord *Session, name, account string,
 	if err != nil {
 		if k := core.Kind(err); k != "" && k != "unavailable" || errors.Is(err, core.ErrNoCore) {
 			if old != nil {
-				e.record(old)
+				e.agentNamed(name).write(old)
 			} else {
 				os.Remove(e.metaPath(name))
 			}
@@ -364,7 +364,7 @@ func (e *Env) startRemote(m *core.Machine, coord *Session, name, account string,
 		}
 	}
 	s.Terminal = t.Address
-	if err := e.record(s); err != nil {
+	if err := e.agentNamed(name).write(s); err != nil {
 		return s, false, Die("task: cannot record drone %s: %v", name, err)
 	}
 	return s, false, nil
@@ -468,7 +468,7 @@ func (e *Env) followMachines(ctx context.Context) {
 
 // replace writes d over drone name's record if that is still was's start.
 func (e *Env) replace(name string, was, d *Session) bool {
-	unlock, err := e.lockMeta(name)
+	unlock, err := e.agentNamed(name).lock()
 	if err != nil {
 		return false
 	}

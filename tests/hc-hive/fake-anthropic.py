@@ -15,7 +15,10 @@ brief with a `FAKE-FAIL: <message>` line fails its turn with that message (HTTP 
 tool, one with `FAKE-BG: <command>` runs the command as a background shell and ends the turn, and one
 with `FAKE-THINK: <seconds>` has the model answer only after that time.
 codex speaks the Responses API instead (/v1/responses): its input is read as the same conversation,
-its shell tool is "exec_command", and its session id is the prompt_cache_key.
+its shell tool is "exec_command", and its session id is the prompt_cache_key. A brief with a
+`FAKE-TOKENS: <n>` line makes each answer to that conversation report a context of n tokens, until codex
+asks for the summary of a compaction, which gets a short text. From a provider called OpenAI codex
+asks for it with a compaction_trigger item instead of a prompt, and gets a compaction item.
 Every request is logged as one JSON line (the user texts it carried), so a test can tell which
 prompts Claude Code received and that nothing else was ever submitted.
 
@@ -114,6 +117,25 @@ def brief_commands(path):
         return []
 
 
+def brief_tokens(path):
+    try:
+        with open(path) as f:
+            return next((int(l[len("FAKE-TOKENS: "):]) for l in f if l.startswith("FAKE-TOKENS: ")), None)
+    except OSError:
+        return None
+
+
+# What a request holds, wherever in it: a coordinator's rules, its creed and board, and what a
+# compaction's summary must keep.
+PARTS = {"rules": "You are the hc-hive coordinator of front", "creed": "coordinator discipline restored",
+         "board": "--- Board (", "compact": "CONTEXT CHECKPOINT COMPACTION", "keep": "Every drone started"}
+
+
+def parts_of(req):
+    text = system_text(req) + "\n".join(t for m in req.get("messages", []) for t in texts_of(m.get("content")))
+    return [k for k, v in PARTS.items() if v in text] + ["trigger"] * bool(req.get("compacts"))
+
+
 def shell_tool(req):
     """The name of the shell tool the request offers: Claude Code's, opencode's, codex's, or None."""
     tools = {t.get("name") for t in req.get("tools") or []}
@@ -148,11 +170,15 @@ def decide(req, session=""):
     """The next action: ("bash" or "background", command, kind), ("ask", question, kind),
     ("think", seconds, kind), ("fail", message, kind) or ("text", reply, None)."""
     messages = req.get("messages", [])
+    key = conversation(req, session)
+    last = texts_of(messages[-1].get("content")) if messages else []
+    if req.get("compacts") or req.get("codex") and last and PARTS["compact"] in last[-1]:
+        with LOCK:
+            STATE.pop(key, None)  # what follows is a new conversation: a few old prompts and the summary
+        return ("compaction" if req.get("compacts") else "text", "FAKE-SUMMARY", None)
     if not shell_tool(req) or not messages:
         return ("text", "FAKE-REPLY", None)
-    system = system_text(req)
-    coordinator = "hc-hive coordinator" in system
-    key = conversation(req, session)
+    coordinator = "hc-hive coordinator" in system_text(req) or "rules" in parts_of(req)
     with LOCK:
         st = STATE.setdefault(key, {"handled": 0, "pending": None})
         ops = openers(messages)
@@ -160,6 +186,8 @@ def decide(req, session=""):
             st["handled"], st["pending"] = len(ops), None
             prompt = ops[-1]
             m = BRIEF.search(prompt)
+            if m and brief_tokens(m.group(1)):
+                st["tokens"] = brief_tokens(m.group(1))
             for mark, action in (("FAKE-FAIL", "fail"), ("FAKE-ASK", "ask"), ("FAKE-BG", "background"),
                                  ("FAKE-THINK", "think")):
                 if m and brief_line(m.group(1), mark):
@@ -206,7 +234,8 @@ def from_responses(req):
             out = it.get("output")
             out = out if isinstance(out, str) else "\n".join(c.get("text", "") for c in out or [])
             messages.append({"role": "user", "content": [{"type": "tool_result", "tool_use_id": it["call_id"], "content": out}]})
-    return {"codex": True, "model": req.get("model"), "effort": (req.get("reasoning") or {}).get("effort"), "stream": True, "tools": req.get("tools"), "system": "\n".join(system), "messages": messages}
+    compacts = any(it.get("type") == "compaction_trigger" for it in req.get("input") or [])
+    return {"codex": True, "compacts": compacts, "model": req.get("model"), "effort": (req.get("reasoning") or {}).get("effort"), "stream": True, "tools": req.get("tools"), "system": "\n".join(system), "messages": messages}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -269,13 +298,16 @@ class Handler(BaseHTTPRequestHandler):
                      "system_has_coordinator": "hc-hive coordinator" in system_text(req),
                      "user_texts": [t[:400] for t in user_texts], "system_texts": [t[:400] for t in system_texts], "wakes": [w for t in system_texts for w in WAKE.findall(t)],
                      "session": session, "marks": sorted(set(re.findall(r"MARK-[A-Z]+", system_text(req)))),
+                     "parts": parts_of(req),
                      "protocol_of": re.findall(r"You are drone '([^']+)'", system_text(req)),
                      "action": action, "arg": arg[:400],
                      "shape": [[m.get("role"), [b.get("type") for b in m.get("content")] if isinstance(m.get("content"), list) else "str"] for m in messages]})
         if action == "fail":
             return self.reply(400, json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": arg}}).encode())
         if codex:
-            return self.reply_responses(action, arg, tool_id)
+            with LOCK:
+                tokens = STATE.get(conversation(req, session), {}).get("tokens", 15)
+            return self.reply_responses(action, arg, tool_id, tokens)
         model = req.get("model", "fake")
         usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 0}
@@ -309,10 +341,12 @@ class Handler(BaseHTTPRequestHandler):
         data = "".join(f"event: {e}\ndata: {json.dumps(d)}\n\n" for e, d in events).encode()
         self.reply(200, data, "text/event-stream")
 
-    def reply_responses(self, action, arg, tool_id):
+    def reply_responses(self, action, arg, tool_id, tokens):
         if action in ("bash", "background"):
             item = {"type": "function_call", "id": "fc_" + tool_id, "call_id": tool_id, "name": "exec_command",
                     "arguments": json.dumps({"cmd": arg, "yield_time_ms": 1000 if action == "background" else 30000})}
+        elif action == "compaction":
+            item = {"type": "compaction", "id": "cmp_" + tool_id, "encrypted_content": arg}
         else:
             item = {"type": "message", "id": "msg_" + tool_id, "role": "assistant",
                     "content": [{"type": "output_text", "text": arg, "annotations": []}]}
@@ -320,8 +354,8 @@ class Handler(BaseHTTPRequestHandler):
             {"type": "response.created", "response": {"id": "resp_" + tool_id}},
             {"type": "response.output_item.done", "output_index": 0, "item": item},
             {"type": "response.completed", "response": {"id": "resp_" + tool_id, "usage": {
-                "input_tokens": 10, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
-                "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": 15}}},
+                "input_tokens": tokens - 5, "input_tokens_details": {"cached_tokens": 0}, "output_tokens": 5,
+                "output_tokens_details": {"reasoning_tokens": 0}, "total_tokens": tokens}}},
         ]
         self.reply(200, "".join(f"event: {e['type']}\ndata: {json.dumps(e)}\n\n" for e in events).encode(), "text/event-stream")
 

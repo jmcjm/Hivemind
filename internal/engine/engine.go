@@ -186,6 +186,8 @@ type LaunchSpec struct {
 	DisallowedTools []string
 	// HiveBin is the absolute path of the running hive, for agents that call it back by path.
 	HiveBin string
+	// Coordinator marks the start of a swarm's coordinator, not of a drone (hc-hive only).
+	Coordinator bool
 	// Conf reads a hive setting (hive.conf, environment wins); nil reads nothing.
 	Conf func(key string) (string, bool)
 }

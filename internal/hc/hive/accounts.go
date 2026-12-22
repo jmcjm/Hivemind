@@ -111,7 +111,7 @@ func bareShell(t core.Terminal) bool {
 // terminal's own process does: there it is the core's resume step, here the plain shell.
 func busyShell(t core.Terminal) bool {
 	fg := t.Foreground
-	return !claudeIn(t) && fg != nil && t.PID != nil && fg.PID != *t.PID && slices.Equal(procWords(*t.PID, "cmdline"), t.Argv)
+	return !coordIn(t) && fg != nil && t.PID != nil && fg.PID != *t.PID && slices.Equal(procWords(*t.PID, "cmdline"), t.Argv)
 }
 
 // procWords are the NUL-ended words of /proc/<pid>/<file> (cmdline, environ), nil when unreadable.

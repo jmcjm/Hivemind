@@ -27,18 +27,14 @@ func (e *Env) resumeReport(p payload) {
 	if token == "" || p.SessionID == "" {
 		return
 	}
-	path := e.coordPath()
-	if d := e.Getenv("HIVE_DRONE"); d != "" {
-		path = e.metaPath(d)
-	}
-	s, err := readSession(path)
+	a := e.self()
+	s, err := readSession(a.record)
 	if err != nil || len(s.Argv) == 0 {
 		return
 	}
 	launch := s.SessionID == p.SessionID
 	if !launch {
-		s.SessionID = p.SessionID
-		writeSession(path, s)
+		a.change(func(s *Session) error { s.SessionID = p.SessionID; return nil })
 	}
 	owner := hookOwner()
 	if owner <= 1 {

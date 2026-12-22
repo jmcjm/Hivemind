@@ -1,9 +1,11 @@
-# Drone engines
+# Engines
 
 A drone runs Claude Code unless `--engine` (or `HIVE_ENGINE`) says otherwise. The swarm around it
 stays the same for every engine: the tab, `brief.md` and `report.md`, mail, `hive status`,
 `hive wait`, `revive`, `move` and `kill`. An engine other than Claude Code needs a model:
 `--model`, or `HIVE_<ENGINE>_MODEL` in `hive.conf`.
+
+In `hc-hive` the coordinator can run on codex too: [A coordinator on codex](#a-coordinator-on-codex).
 
 opencode and codex drones get the swarm protocol, your rules and the project's `CLAUDE.md` files
 as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULES` or
@@ -122,8 +124,9 @@ the account's own default.
   another name in it a codex drone is refused.
 - A thread keeps the instructions it began with: a changed `HIVE_CODEX_RULES`, or a changed rules
   file, does not reach a drone that comes back on its thread. `HIVE_CODEX_RULES` new in `hive.conf` is
-  then not recorded either. For other rules, `hc kill` the drone and give it the task anew. A new
-  `HIVE_CODEX_EFFORT` does apply when the drone comes back.
+  then not recorded either. For other rules, `hc kill` the drone and give it the task anew. A
+  `HIVE_CODEX_EFFORT` new in `hive.conf` does apply when the drone comes back, but only if the drone has
+  no effort on record yet.
 - No profile file is written. The drone's settings go to its app-server on the command line, except
   the instructions, which other users could read there: they go over its socket. The sockets and the
   server's log (`codex-server.log`) are in the drone's directory.
@@ -132,3 +135,43 @@ the account's own default.
 - `revive --account <name>` works for an account that shares `sessions/` with the drone's own.
 - `--remote-control` belongs to Claude Code: hc-hive says that it ignores it. Arguments after `--` are
   refused.
+
+### A coordinator on codex
+
+```bash
+hc-hive coord-start --engine codex [--model <codex model slug>]
+```
+
+Nobody has tried this on a real codex account yet. It is tested with the real codex 0.179 against a
+stand-in API, in short sessions.
+
+It does what the coordinator on Claude Code does: its place in the app, the rules and the style card,
+the reminder lines, letters that wake it or join the turn that runs, drones of any engine under it, the
+watch over them, and its conversation back after a core restart or a crash. Letters leave a draft in
+the prompt alone and go to the thread on the screen, also after `/new` and `/resume`. Nothing is denied
+to it: it runs in YOLO mode, as Claude Code's runs with skipped permissions.
+
+- **Which engine.** `--engine` takes `claude` (the default) or `codex`. A lost coordinator comes back on
+  its own engine without the flag. With another `--engine` it starts a new conversation and says so.
+  After `hc kill`, a `coord-start` without the flag starts Claude Code. `HIVE_ENGINE` is for drones only.
+- **Settings.** Without `--model` it runs on the account's default model; `HIVE_COORD_MODEL` is for
+  Claude Code. `HIVE_COORD_EFFORT` is passed to codex as it is, and `HIVE_CODEX_RULES` names the owner's
+  rules. The version check is the drones'. The account is `~/.codex`; `accounts.conf` is not consulted.
+- **Context.** Past 80% of the model's window the end of a turn is held once, to have the state saved.
+  `HIVE_COORD_WARN_TOKENS` in `hive.conf` sets another limit, in tokens. codex compacts at 90%, unless
+  your codex config sets a lower limit: then lower the first one too. After a compaction the
+  coordinator gets its rules and the board again.
+
+What it lacks beside the coordinator on Claude Code:
+
+- Remote Control: `--remote-control` is ignored with a message. Coordinators on other computers cannot
+  write to it either.
+- Arguments after `--` are refused.
+- Claude Code's skills, plugins and MCP servers. It has what your codex config gives it.
+- Control over the summary of a compaction. OpenAI's own provider compacts on its side and takes no
+  instructions, so what must survive has to be saved when the turn is held. With any other provider
+  codex asks the model for the summary, and hc-hive's list of what to keep goes into that request. The
+  list is read when the coordinator starts.
+- The board of a new coordinator beside running drones comes with its first prompt or letter, not at the
+  start.
+- A letter looks like a message of yours on the screen (`› HIVE-MAIL …`).

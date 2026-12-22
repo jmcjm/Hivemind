@@ -155,7 +155,8 @@ func (e *Env) contextGuard(stdin io.Reader, stdout io.Writer) int {
 		return 0
 	}
 	cfg.Warn = io.Discard
-	return hooks.Run(context.Background(), &hooks.Env{Cfg: cfg, Stdin: stdin, Stdout: stdout, Stderr: io.Discard},
+	_, eng := e.coordinator()
+	return hooks.Run(context.Background(), &hooks.Env{Cfg: cfg, Context: eng.transcript(e), Stdin: stdin, Stdout: stdout, Stderr: io.Discard},
 		"coord-context-guard", nil)
 }
 
@@ -239,13 +240,10 @@ func (e *Env) creedInject(source string, stdout io.Writer) {
 		pr("Drones with a task in flight: none.\n")
 	}
 	pr("Live state of every drone: hc ls --label %s=%s\n", LabelFront, e.Front.Label())
-	cfgDir := e.Getenv("CLAUDE_CONFIG_DIR")
-	if cfgDir == "" {
-		cfgDir = filepath.Join(e.Machine.Home, ".claude")
-	}
-	if owner := filepath.Join(cfgDir, "CLAUDE.md"); source != "startup" && regularFile(owner) {
+	s, eng := e.coordinator()
+	if owner := eng.ownerRules(e, s); source != "startup" && len(owner) > 0 {
 		pr("\n--- The owner's instructions (creed rule %s) ---\n", ownerRule)
-		pr("Read `%s` in full now, first of all: it outranks everything above.\n", owner)
+		pr("Read `%s` in full now, first of all: it outranks everything above.\n", strings.Join(owner, "`, `"))
 	}
 	fmt.Fprint(stdout, w.String())
 }

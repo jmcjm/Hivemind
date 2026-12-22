@@ -6,6 +6,7 @@ import (
 	"encoding/json/v2"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -22,6 +23,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/engine/codex"
+	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/hooks"
 )
 
@@ -35,6 +37,10 @@ type codexEngine struct{}
 // its deny hook gets them from the launcher. The context limit is no such setting: the hook reads it
 // at each turn's end, as for a Claude Code drone.
 var codexSettings = []string{"HIVE_CODEX_DENY", "HIVE_CODEX_RULES", "HIVE_CODEX_EFFORT", "HIVE_DRONE_DISALLOWED_TOOLS"}
+
+// codexCoordSettings are a codex coordinator's: its effort is the coordinator's setting, not the
+// drones', and no list denies it anything.
+var codexCoordSettings = []string{"HIVE_CODEX_RULES", "HIVE_COORD_EFFORT"}
 
 func (codexEngine) title() string { return "codex" }
 
@@ -52,7 +58,7 @@ func (codexEngine) check(e *Env, name string, o *TaskOptions, running bool) erro
 	if o.Model == "" {
 		o.Model = e.Cfg.String("HIVE_CODEX_MODEL", "")
 	}
-	spec := e.codexSpec(&Session{Name: name, Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: codexEngine{}.settings(e)}, "")
+	spec := e.codexSpec(e.agentNamed(name), &Session{Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: codexEngine{}.settings(e)}, "")
 	if err := e.codexReady(spec); err != nil {
 		return Die("task: %v — nothing started", err)
 	}
@@ -137,6 +143,11 @@ func (e *Env) codexHome(label string) (string, error) {
 	return codex.Engine{}.AccountDir(e.Machine.Home, normalAccount(label))
 }
 
+// waitsForBrief: the thread, whose id codex makes, begins with the brief.
+func (codexEngine) waitsForBrief(s *Session) bool { return s.SessionID == "" }
+
+func (codexEngine) events() (engine.Engine, bool) { return codex.Engine{}, true }
+
 func (codexEngine) settings(e *Env) map[string]string { return e.settingsNow(codexSettings) }
 
 func (codexEngine) start(e *Env, s *Session, o TaskOptions, _ string) (launch, error) {
@@ -156,7 +167,7 @@ func (codexEngine) revive(e *Env, s *Session, o ReviveOptions) (launch, error) {
 		}
 		s.Account = label
 	}
-	if err := e.codexReady(e.codexSpec(s, "")); err != nil {
+	if err := e.codexReady(e.codexSpec(e.agentNamed(s.Name), s, "")); err != nil {
 		return launch{}, Die("revive: %v — nothing changed", err)
 	}
 	return e.codexLaunch(s), nil
@@ -167,20 +178,89 @@ func (e *Env) codexLaunch(s *Session) launch {
 	if s.Model != "" {
 		where += ", " + s.Model
 	}
-	return e.launcher(s, where)
+	return e.launcher(s.Name, s, where)
 }
 
-// codexSpec is what today's engine builds a drone's settings from.
-func (e *Env) codexSpec(s *Session, accountDir string) engine.LaunchSpec {
-	conf := e.setting(s)
-	tools, _ := conf("HIVE_DRONE_DISALLOWED_TOOLS")
-	return engine.LaunchSpec{
-		Drone: s.Name, Front: e.Front.Label(), HiveDir: e.Machine.Dir, DroneDir: e.Front.DroneDir(s.Name),
-		Cwd: s.Cwd, SessionID: s.SessionID, Resume: s.SessionID != "", Model: s.Model, Home: e.Machine.Home, HiveBin: e.Exe,
-		Account: normalAccount(s.Account), AccountDir: accountDir, SystemPrompt: e.dronePrompt(s.Name),
-		DisallowedTools: strings.FieldsFunc(tools, func(r rune) bool { return r == ',' || r == ' ' }),
-		Conf:            conf,
+// coordCheck: a codex coordinator runs on codex's own account, ~/.codex, which must be signed in.
+func (codexEngine) coordCheck(e *Env, o *LaunchOptions) error {
+	if len(o.Extra) > 0 {
+		return Die("coord-start: the arguments after -- are Claude Code's; a codex coordinator takes none — nothing started")
 	}
+	if o.RemoteControl != "" {
+		fmt.Fprintln(e.Out, "coord-start: --remote-control is ignored: only Claude Code has it")
+		o.RemoteControl = ""
+	}
+	spec := e.codexSpec(e.agentNamed("coord"), &Session{Model: o.Model, Cwd: e.coordHome(), Settings: e.settingsNow(codexCoordSettings)}, "")
+	if err := e.codexReady(spec); err != nil {
+		return Die("coord-start: %v — nothing started", err)
+	}
+	if _, _, err := e.codexAccount("coord-start", "", true); err != nil {
+		return err
+	}
+	for _, w := range (codex.Engine{}).Warnings(spec) {
+		fmt.Fprintf(e.Err, "coord-start: warning — %s\n", w)
+	}
+	return nil
+}
+
+func (codexEngine) coordResume(e *Env, s, old *Session, _ core.Terminal, o *LaunchOptions) bool {
+	home, err := e.codexHome("")
+	if err != nil {
+		return false
+	}
+	if _, ok := codex.Rollout(home, old.SessionID); !ok {
+		return false
+	}
+	o.Model, s.Settings = cmp.Or(o.Model, old.Model), old.Settings
+	return true
+}
+
+// coordStart leaves the prompt to the launcher, which finds it where it is (agent.prompt).
+func (codexEngine) coordStart(e *Env, s *Session, o LaunchOptions, _ string) (launch, error) {
+	s.Engine, s.Model = EngineCodex, o.Model
+	now := e.settingsNow(codexCoordSettings)
+	if o.resume { // a thread keeps the rules it began with
+		delete(now, "HIVE_CODEX_RULES")
+	}
+	maps.Copy(now, s.Settings)
+	s.Settings = now
+	return e.launcher("coord", s, ""), nil
+}
+
+// transcript warns at 80% of the model's window: codex compacts a thread at 90%. A limit in hive.conf
+// comes first, in a named front too, whose directory has no hive.conf for the guard to read.
+func (codexEngine) transcript(e *Env) func(string) (int64, int64, bool) {
+	return func(path string) (int64, int64, bool) {
+		tokens, window, ok := codex.RolloutUsage(path)
+		return int64(tokens), int64(e.Cfg.Int("HIVE_COORD_WARN_TOKENS", window*8/10)), ok
+	}
+}
+
+func (codexEngine) ownerRules(e *Env, s *Session) []string {
+	return engine.RuleFiles(e.codexSpec(e.agentNamed("coord"), s, ""), "HIVE_CODEX_RULES")
+}
+
+// codexSpec is what today's engine builds the settings of agent a, s on record, from.
+func (e *Env) codexSpec(a agent, s *Session, accountDir string) engine.LaunchSpec {
+	conf := e.setting(s)
+	spec := engine.LaunchSpec{
+		Drone: a.name, Front: e.Front.Label(), HiveDir: e.Machine.Dir, DroneDir: a.dir, Coordinator: a.coord,
+		Cwd: s.Cwd, SessionID: s.SessionID, Resume: s.SessionID != "", Model: s.Model, Home: e.Machine.Home, HiveBin: e.Exe,
+		Account: normalAccount(s.Account), AccountDir: accountDir, SystemPrompt: a.prompt(e),
+		Conf: conf,
+	}
+	if a.coord {
+		spec.Conf = func(key string) (string, bool) {
+			if key == "HIVE_CODEX_EFFORT" {
+				key = "HIVE_COORD_EFFORT"
+			}
+			return conf(key)
+		}
+		return spec
+	}
+	tools, _ := conf("HIVE_DRONE_DISALLOWED_TOOLS")
+	spec.DisallowedTools = strings.FieldsFunc(tools, func(r rune) bool { return r == ',' || r == ' ' })
+	return spec
 }
 
 // codexArgv is the TUI's command line on the app-server at socket: today's engine's, with the
@@ -205,12 +285,12 @@ func codexArgv(spec engine.LaunchSpec, socket, prompt string) ([]string, error) 
 	return argv, nil
 }
 
-// codexRun is the program of a codex drone's terminal. It reports itself to the core as the way
-// back (OSC 7577; codex does not), runs an app-server of the drone's own and the TUI on it, and
-// stays between the two (codex.ThreadSettings) and as the drone's ear: a second client of that server hands letters over and hears of failed
-// turns, which no codex hook reports. The three live and die together, so what the core and the
+// run is the program of a codex agent's terminal. It reports itself to the core as the way
+// back (OSC 7577; codex does not), runs an app-server of the agent's own and the TUI on it, and
+// stays between the two (codex.ThreadSettings) and as the agent's ear: a second client of that
+// server hands letters over and hears of a drone's failed turns, which no codex hook reports. The three live and die together, so what the core and the
 // coordinator's watch see is one program: a TUI without its server would wait for it for ever.
-func (e *Env) codexRun(s *Session) error {
+func (codexEngine) run(e *Env, a agent, s *Session) error {
 	// Pdeathsig fires when the thread that started the child ends: this one lasts.
 	runtime.LockOSThread()
 	bin, err := exec.LookPath("codex")
@@ -226,30 +306,42 @@ func (e *Env) codexRun(s *Session) error {
 		// No thread on record: the brief never arrived, so it goes (again).
 		s.SessionID, prompt = "", s.Prompt
 	}
-	dir := e.Front.DroneDir(s.Name)
-	socket := filepath.Join(dir, "codex.sock")
-	spec := e.codexSpec(s, home)
-	line := &codexLine{e: e, name: s.Name, socket: socket, settings: codex.ThreadSettingsOf(spec)}
+	socket := filepath.Join(a.dir, "codex.sock")
+	spec := e.codexSpec(a, s, home)
+	line := &codexLine{e: e, agent: a, socket: socket, settings: codex.ThreadSettingsOf(spec)}
+	if a.coord {
+		var brief strings.Builder
+		e.compactBrief(&brief)
+		line.settings.CompactPrompt = codexCompact + brief.String()
+		line.settings.Opened, line.settings.Notified = line.show, line.event
+		// Its ear acts on drones, and what that has to say would land on the TUI's screen.
+		e.Cfg.Warn, e.SharedCfg.Warn = io.Discard, io.Discard
+	}
 	tuiSocket := line.tuiSocket()
 	argv, err := codexArgv(spec, tuiSocket, prompt)
 	if err != nil {
 		return Die("%s: %v", launcherCmd, err)
 	}
 	used := codexSettings
+	if a.coord {
+		used = codexCoordSettings
+	}
 	if s.SessionID != "" {
 		// A thread keeps the rules it began with, so others are not on record as used.
 		used = slices.DeleteFunc(slices.Clone(used), func(k string) bool { return k == "HIVE_CODEX_RULES" })
 	}
-	e.recordUsed(s, used)
+	e.recordUsed(a, s, used)
 	env := processEnv()
 	e.reportLauncher(s, env)
 	// The core's environment may name another account, and settings that are not this drone's.
 	delete(env, "CODEX_HOME")
-	for _, k := range codexSettings {
-		delete(env, k)
+	if !a.coord { // the coordinator's own tasks read them, as under Claude Code
+		for _, k := range codexSettings {
+			delete(env, k)
+		}
+		// Set even when it is empty: the deny hook would read hive.conf as it is by then.
+		env["HIVE_CODEX_DENY"] = s.Settings["HIVE_CODEX_DENY"]
 	}
-	// Set even when it is empty: the deny hook would read hive.conf as it is by then.
-	env["HIVE_CODEX_DENY"] = s.Settings["HIVE_CODEX_DENY"]
 	if normalAccount(s.Account) != "" || home != filepath.Join(e.Machine.Home, ".codex") {
 		env["CODEX_HOME"] = home
 	}
@@ -259,7 +351,7 @@ func (e *Env) codexRun(s *Session) error {
 	signal.Notify(stop, syscall.SIGTERM, syscall.SIGHUP)
 	line.stop = stop
 	run := func(overrides []string) (*exec.Cmd, <-chan struct{}, error) {
-		return line.serve(bin, s.Cwd, filepath.Join(dir, "codex-server.log"), environ(env), overrides)
+		return line.serve(bin, s.Cwd, filepath.Join(a.dir, "codex-server.log"), environ(env), overrides)
 	}
 	overrides := codex.ServerOverrides(spec)
 	server, serverEnd, err := run(overrides)
@@ -280,7 +372,10 @@ func (e *Env) codexRun(s *Session) error {
 		return err
 	}
 
+	// Whoever may connect to it may type into the thread.
+	umask := syscall.Umask(0o177)
 	ln, err := net.Listen("unix", tuiSocket)
+	syscall.Umask(umask)
 	if err != nil {
 		line.end(server)
 		return Die("%s: %v", launcherCmd, err)
@@ -429,19 +524,42 @@ func lastLines(path string) string {
 	return string(b[max(0, len(b)-600):])
 }
 
-// codexLine is the launcher's own connection to the drone's app-server.
+// codexCompact opens a coordinator's compact_prompt, which takes the place of codex's own: its text
+// (0.179), before what a coordinator's summary must keep.
+const codexCompact = `You are performing a CONTEXT CHECKPOINT COMPACTION. Create a handoff summary for another LLM that will resume the task.
+
+Include:
+- Current progress and key decisions made
+- Important context, constraints, or user preferences
+- What remains to be done (clear next steps)
+- Any critical data, examples, or references needed to continue
+
+Be concise, structured, and focused on helping the next LLM seamlessly continue the work.
+
+`
+
+// codexLine is the launcher's own connection to the agent's app-server.
 type codexLine struct {
-	e            *Env
-	name, socket string
-	settings     codex.ThreadSettings
-	stop         <-chan os.Signal
+	e        *Env
+	agent    agent
+	socket   string
+	settings codex.ThreadSettings
+	stop     <-chan os.Signal
 
 	mu sync.Mutex
 	c  *codex.AppServer
-	// thread is the drone's thread, once the connection follows it.
+	// thread is where letters go: a drone's thread once the connection follows it, for a coordinator
+	// the one on its screen.
 	thread string
+	// shown is the last thread that was one, also while a lost connection leaves none.
+	shown string
 	// failed is the last failed turn that was reported.
 	failed string
+	// handed are the lines not yet in the thread, told the letters of all lines but those codex
+	// dropped, lastEnded the last turn that ended.
+	handed    []*handedTell
+	told      map[string]bool
+	lastEnded string
 }
 
 // serve runs an app-server on the line's socket and connects to it.
@@ -486,9 +604,26 @@ func (l *codexLine) connect() error {
 		return err
 	}
 	l.mu.Lock()
-	l.c, l.thread = c, ""
+	l.c = c
+	if !l.agent.coord { // followed on the new connection first
+		l.thread = ""
+	}
 	l.mu.Unlock()
 	return nil
+}
+
+// show makes thread the one letters go to. In another than the last (/new, /resume) the model knows
+// nothing of the letters told there: the ear tells of those still in the mailbox again.
+func (l *codexLine) show(thread string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.shown != "" && thread != l.shown {
+		l.told, l.handed = nil, nil
+		toldMu.Lock()
+		os.Remove(toldPath(l.agent.mailbox))
+		toldMu.Unlock()
+	}
+	l.thread, l.shown = thread, thread
 }
 
 func (l *codexLine) current() (*codex.AppServer, string) {
@@ -506,7 +641,9 @@ type codexTurn struct {
 }
 
 // follow keeps the connection on the drone's thread: the one its SessionStart hook recorded, also
-// after a person's /new. A thread that failed before it was followed is reported from its state.
+// after a person's /new. A thread that failed before it was followed is reported from its state. The
+// coordinator's thread is known from its TUI (codex.ThreadSettings.Opened) before it has a prompt:
+// a letter may well be its first.
 func (l *codexLine) follow() {
 	for ; ; time.Sleep(time.Second) {
 		c, thread := l.current()
@@ -514,7 +651,10 @@ func (l *codexLine) follow() {
 			l.connect()
 			continue
 		}
-		s, err := l.e.drone(l.name)
+		if l.agent.coord {
+			continue
+		}
+		s, err := l.e.drone(l.agent.name)
 		if err != nil || s == nil || s.SessionID == "" || s.SessionID == thread {
 			continue
 		}
@@ -531,9 +671,7 @@ func (l *codexLine) follow() {
 		if c.Call("thread/resume", params, &r) != nil {
 			continue
 		}
-		l.mu.Lock()
-		l.thread = s.SessionID
-		l.mu.Unlock()
+		l.show(s.SessionID)
 		if r.Thread.Status.Type != "systemError" {
 			continue
 		}
@@ -547,6 +685,20 @@ func (l *codexLine) follow() {
 }
 
 func (l *codexLine) event(method string, params []byte) {
+	if method == "item/completed" {
+		var p struct {
+			Item struct {
+				Type    string `json:"type"`
+				Content []struct {
+					Text string `json:"text"`
+				} `json:"content"`
+			} `json:"item"`
+		}
+		if json.Unmarshal(params, &p) == nil && p.Item.Type == "userMessage" && len(p.Item.Content) == 1 {
+			l.arrived(p.Item.Content[0].Text)
+		}
+		return
+	}
 	if method != "turn/completed" {
 		return
 	}
@@ -557,8 +709,69 @@ func (l *codexLine) event(method string, params []byte) {
 	if json.Unmarshal(params, &p) != nil {
 		return
 	}
-	if s, err := l.e.drone(l.name); err == nil && s != nil && s.SessionID == p.ThreadID {
+	l.mu.Lock()
+	l.ended(p.Turn.ID)
+	l.mu.Unlock()
+	if l.agent.coord { // its person sees a turn fail
+		return
+	}
+	if s, err := l.e.drone(l.agent.name); err == nil && s != nil && s.SessionID == p.ThreadID {
 		l.turnEnd(p.Turn)
+	}
+}
+
+// handedTell is a HIVE-MAIL line codex accepted. One that joins a running turn waits for the command
+// that runs, and codex drops it when the turn ends first (a person's Esc): only the item codex then
+// makes of it says that it is in the thread, where the model sees it.
+type handedTell struct {
+	text, turn string
+	letters    []string // the letters it was the first to tell of, by file name
+}
+
+// hand notes that text is about to go to codex.
+func (l *codexLine) hand(text string) *handedTell {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	h := &handedTell{text: text}
+	told := toldIn(l.agent.mailbox)
+	for b := range told {
+		if !l.told[b] {
+			h.letters = append(h.letters, b)
+		}
+	}
+	l.told, l.handed = told, append(l.handed, h)
+	return h
+}
+
+// arrived notes that text is in the thread.
+func (l *codexLine) arrived(text string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if i := slices.IndexFunc(l.handed, func(h *handedTell) bool { return h.text == text }); i >= 0 {
+		l.handed = slices.Delete(l.handed, i, i+1)
+	}
+}
+
+// ended has the ear tell again of the letters whose line did not get into the thread before turn
+// ended. The caller holds mu.
+func (l *codexLine) ended(turn string) {
+	l.lastEnded = turn
+	toldMu.Lock()
+	defer toldMu.Unlock()
+	told, lost := toldIn(l.agent.mailbox), false
+	l.handed = slices.DeleteFunc(l.handed, func(h *handedTell) bool {
+		if h.turn != turn {
+			return false
+		}
+		for _, b := range h.letters {
+			delete(l.told, b)
+			delete(told, b)
+		}
+		lost = true
+		return true
+	})
+	if lost {
+		writeTold(l.agent.mailbox, slices.Collect(maps.Keys(told)))
 	}
 }
 
@@ -577,16 +790,15 @@ func (l *codexLine) turnEnd(t codexTurn) {
 	if t.Error != nil {
 		why = t.Error.Message
 	}
-	l.e.turnLetter(l.name, true, why)
+	l.e.turnLetter(l.agent.name, true, why)
 }
 
-// listen is the drone's ear: each HIVE-MAIL line starts a turn of the thread, or joins the one
+// listen is the agent's ear: each HIVE-MAIL line starts a turn of the thread, or joins the one
 // that runs. The prompt, and a draft in it, stay as they are.
 func (l *codexLine) listen() {
-	box := l.e.Front.Mailbox(l.name)
 	for forget := true; ; {
 		var said strings.Builder
-		if l.e.ear(os.Getpid(), box, forget, false, &said) != 2 {
+		if l.e.ear(os.Getpid(), l.agent.mailbox, forget, l.agent.coord, &said) != 2 {
 			time.Sleep(5 * time.Second)
 			continue
 		}
@@ -596,19 +808,32 @@ func (l *codexLine) listen() {
 }
 
 func (l *codexLine) tell(text string) bool {
+	h := l.hand(text)
 	for try := 0; try < 10; time.Sleep(time.Second) {
 		c, thread := l.current()
-		if thread == "" { // the brief's turn has not begun yet
+		if thread == "" { // a brief's turn has not begun yet, or the TUI is not up
 			continue
 		}
 		try++
+		var r struct {
+			Turn codexTurn `json:"turn"`
+		}
 		if c.Call("turn/start", map[string]any{
 			"threadId": thread,
 			"input":    []any{map[string]any{"type": "text", "text": text, "text_elements": []any{}}},
-		}, nil) == nil {
+		}, &r) == nil {
+			l.mu.Lock()
+			h.turn = r.Turn.ID
+			if l.lastEnded == h.turn { // it ended before this answer was read
+				l.ended(h.turn)
+			}
+			l.mu.Unlock()
 			return true
 		}
 	}
+	l.mu.Lock() // the ear forgets what it told, and so does the line
+	l.told, l.handed = nil, nil
+	l.mu.Unlock()
 	return false
 }
 

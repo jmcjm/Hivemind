@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -38,13 +39,13 @@ func withSlot(prompt, extra string) string {
 // the coordinator's CLAUDE.md and skill; this only names the channel and the front.
 func coordProtocol(front string) string {
 	return `You are the hc-hive coordinator of front '` + front + `': drones run as your sub-agents in herdr-core (hc).
-Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
+Swarm mail reaches you as a 'HIVE-MAIL' line from hc-hive, not from the human; nothing is typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
 A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code, '--engine codex [--model <slug>]' on codex (its accounts are codex's own). The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
 A drone on another machine of this core (hc machine ls): 'hc-hive task <name> <brief> --on <machine> --cwd <directory there>'. It sees only that machine's files: bring a repo with 'hc exec --on <machine> git clone …', a file with 'hc file write --on <machine> <path>'. Its report and letters come here as any other's; hc knows it as <machine>/<name>.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
-A drone that ends without a report sends you a 'died' letter; one whose Claude died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
+A drone that ends without a report sends you a 'died' letter; one whose agent died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
 A drone that runs and gets nowhere sends you a 'stuck' letter: silent since its start, blocked on a dialog, idle without a report, or very long in one turn or on its background shells. It says since when and what to do; look with 'hc read <name>' before you act.
 Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
 }
@@ -55,7 +56,7 @@ func droneProtocol(name, dir, front string) string {
 	if front != "" {
 		fronted = " You belong to front '" + front + "': 'coord' is that front's coordinator. Other fronts have coordinators of their own, reachable as '<front>:coord' — write to them only when your brief says so."
 	}
-	return "You are drone '" + name + "' in a swarm of agents run by a coordinator (another Claude Code), started by hc-hive." + fronted + `
+	return "You are drone '" + name + "' in a swarm of agents run by a coordinator (another agent), started by hc-hive." + fronted + `
 The human does NOT read your terminal — only what you write to files and send counts.
 
 Task report: write it to ` + dir + `/report.md (the brief gives the format). Without a report the task does not count.
@@ -127,18 +128,24 @@ func (e *Env) effort(key string) (string, error) {
 // the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
 // alone. One that was lost (its terminal fell back to a bare shell, because the core does not
 // resume a program lost within 10 s of its start, or ended other than by hc kill) comes back in
-// its conversation, with the options it had and new settings and prompt files; without a
-// transcript to resume, or with o.Fresh, it starts fresh. Remote Control is always on, under the
-// coordinator's name unless o or the lost one's command line has another.
+// its conversation, on its engine, with the options it had and new settings and prompt files;
+// without a transcript to resume, with o.Fresh or on another engine, it starts fresh. On Claude Code
+// Remote Control is always on, under the coordinator's name unless o or the lost one's command line
+// has another.
 func (e *Env) CoordStart(o LaunchOptions) error {
-	effort, err := e.effort("HIVE_COORD_EFFORT")
+	// Without --engine a lost coordinator comes back on its own engine. Whether one on record is lost,
+	// and not ended by hc kill, only the core can tell: then the check waits for its answer.
+	eng, err := coordEngineNamed(o.Engine)
 	if err != nil {
-		return Die("coord-start: %v — nothing started", err)
+		return err
 	}
-	if f := sessionFlag(o.Extra); f != "" {
-		return &ExitError{Code: 2, Msg: fmt.Sprintf("coord-start: %s after -- picks a conversation, which coord-start does itself: the lost coordinator's, or with --fresh a new one — nothing started", f)}
+	rec, _ := readSession(e.coordPath())
+	checked := o.Engine != "" || rec == nil || rec.Engine == ""
+	if checked {
+		if err := eng.coordCheck(e, &o); err != nil {
+			return err
+		}
 	}
-	o.lift()
 	if err := os.MkdirAll(e.Front.Dir, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", e.Front.Dir, err)
 	}
@@ -162,68 +169,63 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	}
 	if absent == nil && !e.typedInto(ot) {
 		if busyShell(ot) {
-			return notClaude(ot)
+			return notCoord(ot, titleOf(old))
 		}
-		fmt.Fprintf(e.Out, "coord-start: the coordinator runs already in %s (%s)\n", ot.Address, old.SessionID)
+		if o.Engine != "" && o.Engine != old.engineName() {
+			return Die("coord-start: the coordinator runs already in %s, on %s — nothing started. For one on %s: hc kill %s, then this coord-start again", ot.Address, titleOf(old), eng.title(), ot.Address)
+		}
+		fmt.Fprintf(e.Out, "coord-start: the coordinator runs already in %s (%s)\n", ot.Address, cmp.Or(old.SessionID, titleOf(old)))
 		return nil
 	}
 	// Only a terminal that still carries this front's coordinator labels is retired: any other
 	// shell is somebody's, not ours to end.
 	stale := old != nil && old.CoreID == st.Core.ID && e.fallen(ot)
-	home, sid, accDir := e.coordHome(), newSessionID(), e.Getenv("CLAUDE_CONFIG_DIR")
 	ended := !ot.Live() && ot.Reason == "killed" // on purpose, by hc kill
-	if old != nil && old.SessionID != "" && !o.Fresh && !ended && !(ot.Live() && claudeIn(ot)) {
-		if dir, known := ranOn(old, ot); known {
-			accDir = dir
+	lost := old != nil && !ended && !(ot.Live() && coordIn(ot))
+	if !checked {
+		if lost {
+			if eng, err = coordEngineNamed(old.Engine); err != nil {
+				return err
+			}
 		}
-		o.resume = e.accountsEngine().SeesSession(accDir, old.SessionID)
-		if !o.resume {
-			accDir = e.Getenv("CLAUDE_CONFIG_DIR")
+		if err := eng.coordCheck(e, &o); err != nil {
+			return err
 		}
+	}
+	// The record of what is started now.
+	s := &Session{Role: RoleCoord, CoreID: st.Core.ID, Cwd: e.coordHome(), Started: e.Now().Format(time.RFC3339)}
+	moved := lost && o.Engine != "" && o.Engine != old.engineName()
+	if lost && old.SessionID != "" && !o.Fresh && !moved {
+		o.resume = eng.coordResume(e, s, old, ot, &o)
 	}
 	if o.resume {
-		sid = old.SessionID
+		s.SessionID = old.SessionID
 		if old.Cwd != "" { // --resume finds a session only from the directory it ran in
-			home = old.Cwd
-		}
-		was := launchOptions(old.Argv)
-		o.Model = cmp.Or(o.Model, was.Model)
-		o.Effort = cmp.Or(o.Effort, was.Effort)
-		o.RemoteControl = cmp.Or(o.RemoteControl, was.RemoteControl)
-		if len(o.Extra) == 0 {
-			o.Extra = was.Extra
+			s.Cwd = old.Cwd
 		}
 	}
-	o.Effort = cmp.Or(o.Effort, effort)
-	o.RemoteControl = cmp.Or(o.RemoteControl, e.coordName())
-	if err := os.MkdirAll(home, 0o777); err != nil {
-		return Die("coord-start: cannot create %s: %v", home, err)
+	if err := os.MkdirAll(s.Cwd, 0o777); err != nil {
+		return Die("coord-start: cannot create %s: %v", s.Cwd, err)
 	}
 	e.markDir()
-	settings, err := e.writeSettings(RoleCoord)
-	if err != nil {
-		return Die("coord-start: cannot write the coordinator's settings: %v", err)
-	}
-	if o.Model == "" {
-		o.Model = e.Cfg.String("HIVE_COORD_MODEL", "opus")
-	}
 	text, err := e.coordPrompt()
 	if err != nil {
 		return err
 	}
-	prompt := filepath.Join(e.Front.Dir, "coord-prompt.md")
-	if err := writePrompt(prompt, text); err != nil {
+	if err := writePrompt(e.coordPromptPath(), text); err != nil {
 		return Die("coord-start: cannot write the coordinator's prompt: %v", err)
 	}
-	argv := onAccount(claudeArgv(settings, sid, prompt, o), accDir)
-	accounts.EnsureTrusted(e.Machine.Home, accDir, home)
+	l, err := eng.coordStart(e, s, o, e.coordPromptPath())
+	if err != nil {
+		return err
+	}
 	if stale {
 		// Somebody may have started a program in the shell since the look above.
 		if ot, err = e.Core.Get(ctx, ot.Address); err != nil || !ot.Live() {
 			return Die("coord-start: the coordinator's terminal ended just now — nothing started. Run hc-hive coord-start again")
 		}
 		if !e.fallen(ot) {
-			return notClaude(ot)
+			return notCoord(ot, titleOf(old))
 		}
 		// Typed into the shell, coord-start leaves it alive, and its programs with it.
 		if jobs := children(ot.PID); len(jobs) > 0 && !e.inside(ctx, ot.Address) {
@@ -239,11 +241,10 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 			return Die("coord-start: %s is a live terminal of this front's coordinator that %s does not name — nothing started. If it is not wanted: hc kill %s, then hc-hive coord-start again", t.Address, e.coordPath(), t.Address)
 		}
 	}
-	// The record of what is started now, still without its terminal: should this coord-start not get
-	// to its end, the next one goes on from here.
-	s := &Session{Role: RoleCoord, CoreID: st.Core.ID, SessionID: sid,
-		Argv: argv, Cwd: home, ConfigDir: &accDir, Started: e.Now().Format(time.RFC3339)}
-	if err := writeSession(e.coordPath(), s); err != nil {
+	// Still without its terminal: should this coord-start not get to its end, the next one goes on
+	// from here.
+	self := e.agentNamed("coord")
+	if err := self.write(s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v — nothing started", err)
 	}
 	if stale {
@@ -256,14 +257,18 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		fmt.Fprintf(e.Out, "coord-start: %s keeps the name %s until it exits; the new coordinator's terminal has no name\n", t.Address, name)
 		name = ""
 	}
+	env := e.termEnv(RoleEnv, RoleCoord)
+	maps.Copy(env, l.env)
+	labels := map[string]string{
+		LabelRole: RoleCoord, LabelFront: e.Front.Label(),
+		"herdr.space": space, "herdr.tab": e.coordName(), "herdr.pinned": "1",
+	}
+	maps.Copy(labels, l.labels)
 	t, err := e.Core.Start(ctx, core.Run{
-		Argv: argv,
-		Cwd:  home,
-		Env:  e.termEnv(RoleEnv, RoleCoord, "CLAUDE_CONFIG_DIR", accDir),
-		Labels: map[string]string{
-			LabelRole: RoleCoord, LabelFront: e.Front.Label(), LabelSession: sid,
-			"herdr.space": space, "herdr.tab": e.coordName(), "herdr.pinned": "1",
-		},
+		Argv:     l.argv,
+		Cwd:      s.Cwd,
+		Env:      env,
+		Labels:   labels,
 		Name:     name,
 		NoParent: true,
 		Keep:     true, // brought back after a core stop, a crash or a reboot (the resume hook)
@@ -272,18 +277,28 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		return Die("coord-start: %v", err)
 	}
 	s.Name, s.Terminal = name, t.Address
-	if err := writeSession(e.coordPath(), s); err != nil {
+	if err := self.write(s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v", err)
+	}
+	on := ""
+	if s.Engine != "" {
+		on = " --engine " + s.Engine
 	}
 	switch {
 	case o.resume:
-		fmt.Fprintf(e.Out, "coord-start: the coordinator was lost: RESUMED its previous conversation, session %s. If it does not come up, or for a fresh one: hc kill %s; hc-hive coord-start --fresh\n", sid, t.Address)
+		fmt.Fprintf(e.Out, "coord-start: the coordinator was lost: RESUMED its previous conversation, session %s. If it does not come up, or for a fresh one: hc kill %s; hc-hive coord-start --fresh%s\n", s.SessionID, t.Address, on)
+	case moved:
+		fmt.Fprintf(e.Out, "coord-start: the lost coordinator ran on %s, whose conversation does not go on elsewhere: started a FRESH coordinator on %s\n", titleOf(old), eng.title())
 	case stale && !o.Fresh:
 		fmt.Fprintln(e.Out, "coord-start: the coordinator's terminal had fallen back to a shell and there is no conversation to resume: started a FRESH coordinator")
 	default:
 		fmt.Fprintln(e.Out, "coord-start: started a FRESH coordinator")
 	}
-	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (session %s, space %s, tab %s)\n", e.Front.Label(), t.Address, home, sid, space, e.coordName())
+	session := "session " + s.SessionID
+	if s.SessionID == "" {
+		session = eng.title() + ", a session from its first message on"
+	}
+	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (%s, space %s, tab %s)\n", e.Front.Label(), t.Address, s.Cwd, session, space, e.coordName())
 	return nil
 }
 
@@ -301,7 +316,7 @@ func (e *Env) adoptCoord(ctx context.Context, coreID string) error {
 	for _, t := range ts {
 		if t.Live() && t.Local() {
 			c.Name, c.Terminal, c.CoreID = t.Name, t.Address, coreID
-			if err := writeSession(e.coordPath(), c); err != nil {
+			if err := e.agentNamed("coord").write(c); err != nil {
 				return Die("coord-start: cannot record the coordinator: %v — nothing started", err)
 			}
 			break
@@ -319,19 +334,20 @@ func (e *Env) fallen(t core.Terminal) bool {
 
 // typedInto reports whether this command is what t's foreground shows.
 func (e *Env) typedInto(t core.Terminal) bool {
-	return !claudeIn(t) && e.Getenv("HC_TERMINAL_ID") == t.Address && t.Foreground != nil && t.Foreground.PID == syscall.Getpgrp()
+	return !coordIn(t) && e.Getenv("HC_TERMINAL_ID") == t.Address && t.Foreground != nil && t.Foreground.PID == syscall.Getpgrp()
 }
 
-// notClaude refuses to replace t, the coordinator's terminal, because of what its shell runs.
-func notClaude(t core.Terminal) error {
+// notCoord refuses to replace t, the terminal of a coordinator on the agent title names, because of
+// what its shell runs.
+func notCoord(t core.Terminal, title string) error {
 	runs := "something else"
 	if t.Foreground != nil {
 		runs = "'" + strings.Join(t.Foreground.Argv, " ") + "'"
 	}
-	if claudeIn(t) {
-		return Die("coord-start: Claude Code was just started in %s, the coordinator's terminal: %s — nothing started", t.Address, runs)
+	if coordIn(t) {
+		return Die("coord-start: %s was just started in %s, the coordinator's terminal: %s — nothing started", title, t.Address, runs)
 	}
-	return Die("coord-start: no coordinator runs: its terminal %s fell back to a shell, which now runs %s, not Claude Code — nothing started. End that program, then run hc-hive coord-start again", t.Address, runs)
+	return Die("coord-start: no coordinator runs: its terminal %s fell back to a shell, which now runs %s, not %s — nothing started. End that program, then run hc-hive coord-start again", t.Address, runs, title)
 }
 
 // retireShell takes the coordinator's place away from t, the shell a coordinator's kept terminal
@@ -382,8 +398,6 @@ type TaskOptions struct {
 	Cwd string
 	// On is the machine to start on, by its name in hc ("" is this one, or the drone's own).
 	On string
-	// Engine is the agent to start on ("" is HIVE_ENGINE, else claude).
-	Engine string
 	// Account is the Claude account to start on ("" lets accounts.conf pick, "default" is ~/.claude).
 	Account string
 	// Force starts on a named account that has no room.
@@ -408,7 +422,7 @@ func (e *Env) start(name string, coord *Session, eng droneEngine, o TaskOptions,
 	if err := e.startDrone(s, coord, l); err != nil {
 		return Die("task: %v", err)
 	}
-	if err := e.record(s); err != nil {
+	if err := e.agentNamed(name).write(s); err != nil {
 		return Die("task: cannot record drone %s: %v", name, err)
 	}
 	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s (%s)\n", name, s.Terminal, coord.Terminal, l.where)
@@ -738,8 +752,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if running && o.Account != "" && accounts.Label(normalAccount(o.Account)) != accounts.Label(normalAccount(d.Account)) {
 			return Die("task: drone %s runs on account %s; --account applies only to a drone being started (hc kill %s first) — nothing changed", name, accounts.Label(normalAccount(d.Account)), d.hcName())
 		}
-		// Claude Code's model is not on record; codex without one runs on the account's.
-		if running && model != "" && d.engineName() != EngineClaude && model != d.Model {
+		// A record without an engine, Claude Code's, does not tell the model; codex without one runs
+		// on the account's.
+		if running && model != "" && d.Engine != "" && model != d.Model {
 			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, cmp.Or(d.Model, "the account's model"), d.hcName())
 		}
 	}

@@ -118,9 +118,12 @@ func (e *Env) writeSettings(role string) (string, error) {
 	return p, tmpfile.Write(p, filepath.Base(p)+".", settingsJSON(top, hooks), 0o644)
 }
 
-// LaunchOptions are a Claude Code start's own choices.
+// LaunchOptions are a start's own choices; those after Model are Claude Code's.
 type LaunchOptions struct {
-	Model string
+	// Engine is the agent to start on. "" is HIVE_ENGINE for a drone, else claude; for a coordinator
+	// the engine of the one that was lost, else claude.
+	Engine string
+	Model  string
 	// Effort is Claude Code's --effort level; empty passes none.
 	Effort string
 	// RemoteControl, when set, starts the session with Claude Code's Remote Control under this
