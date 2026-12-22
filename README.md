@@ -122,7 +122,15 @@ hive coord-start
 ```
 
 That pane becomes the coordinator: Claude Code starts in `~/.herdr-hive/coord/` with the
-coordinator settings. Ask it to delegate something, or drive the swarm yourself from another pane:
+coordinator settings.
+
+Both `hive coord-start` and `hc-hive coord-start` turn on Claude Code's
+[Remote Control](https://code.claude.com/docs/en/remote-control): claude.ai/code and the Claude app
+list the session as `hive-coord`, or `hive-coord-<front>` in a named front.
+`-- --remote-control NAME` picks another name. An account without Remote Control gets a normal
+session.
+
+Ask the coordinator to delegate something, or drive the swarm yourself from another pane:
 
 ```bash
 hive spawn testdrone

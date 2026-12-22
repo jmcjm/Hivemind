@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -194,8 +195,9 @@ func coordStartCmd(app *App) *cobra.Command {
 		Use:   "coord-start [--dry-run] [-- <claude args>...]",
 		Short: "start the coordinator session in this pane",
 		Long: "Registers this pane as the front's coordinator and runs Claude Code in the coordinator's\n" +
-			"home with the coordinator settings and, when there is one, the style card. Claude Code's own\n" +
-			"flags go after --.",
+			"home with the coordinator settings and, when there is one, the style card. Remote Control is\n" +
+			"on, under the name hive-coord (hive-coord-<front> in a named front); -- --remote-control NAME\n" +
+			"picks another. Claude Code's own flags go after --.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if d, _ := app.Config.Env("HIVE_DRONE"); d != "" {
@@ -230,6 +232,31 @@ func coordStartCmd(app *App) *cobra.Command {
 
 func unknownCoordStartArg(a string) error {
 	return &ExitError{Code: 1, Msg: fmt.Sprintf("coord-start: unknown argument %s (claude's own flags go after --)", a)}
+}
+
+// withRemoteControl is extra with Claude Code's Remote Control on. A name given in extra stays;
+// without one the session gets hc-hive's coordinator name. The name is always spelled out: it is
+// optional, so a bare flag would take the argument after it.
+func withRemoteControl(extra []string, f paths.Front) []string {
+	name := "hive-coord"
+	if f.Name != "" {
+		name += "-" + f.Name
+	}
+	for i, a := range extra {
+		if a == "--" {
+			break
+		}
+		if a == "--remote-control" || a == "--rc" {
+			if i+1 < len(extra) && !strings.HasPrefix(extra[i+1], "-") {
+				return extra
+			}
+			return slices.Insert(slices.Clone(extra), i+1, name)
+		}
+		if strings.HasPrefix(a, "--remote-control=") || strings.HasPrefix(a, "--rc=") {
+			return extra
+		}
+	}
+	return append([]string{"--remote-control", name}, extra...)
 }
 
 func (app *App) coordStart(cmd *cobra.Command, dry bool, extra []string) error {
@@ -283,7 +310,7 @@ func (app *App) coordStart(cmd *cobra.Command, dry bool, extra []string) error {
 	}
 	// After the card: a restart with -- --continue or --resume <id> keeps it, since the system
 	// prompt is built by each start, never read back from the transcript.
-	argv = append(argv, extra...)
+	argv = append(argv, withRemoteControl(extra, f)...)
 	front := f.Label()
 	if dry {
 		fmt.Fprintf(out, "coord-start: would register %s for front %s and run in %s:\n ", pane, front, home)

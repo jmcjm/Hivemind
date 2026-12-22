@@ -1391,6 +1391,19 @@ t_coord_start_runs_in_the_fronts_home() {
   assert_contains "$T/out" "HIVE_FRONT=wms"
 }
 
+t_coord_start_keeps_a_remote_control_name_given() {
+  local flag
+  for flag in "--remote-control mine" "--remote-control=mine" "--rc mine"; do
+    # shellcheck disable=SC2086
+    "$HIVE" coord-start --dry-run -- --continue $flag > "$T/out" 2>&1 || fail "dry run failed: $(cat "$T/out")"
+    assert_contains "$T/out" "--continue $flag"
+    assert_not_contains "$T/out" "hive-coord"
+  done
+  # Without a name, the flag gets the coordinator's instead of the argument after it.
+  "$HIVE" coord-start --dry-run -- --remote-control --continue > "$T/out" 2>&1
+  assert_contains "$T/out" "coord-settings.json --remote-control hive-coord --continue"
+}
+
 t_coord_start_appends_the_style_card() {
   "$HIVE" coord-start --dry-run > "$T/none" 2>&1 || fail "dry run failed: $(cat "$T/none")"
   assert_not_contains "$T/none" "--append-system-prompt"
@@ -1398,7 +1411,7 @@ t_coord_start_appends_the_style_card() {
   printf 'Shared card.\nSecond line.\n' > "$HIVE_DIR/coord/style.md"
   "$HIVE" coord-start --dry-run -- --continue > "$T/shared" 2>&1 || fail "dry run failed: $(cat "$T/shared")"
   # The whole card, its newline included, in one argument, and a restart's own flags after it.
-  assert_contains "$T/shared" "--append-system-prompt \$'Shared card.\\nSecond line.' --continue"
+  assert_contains "$T/shared" "--append-system-prompt \$'Shared card.\\nSecond line.' --remote-control hive-coord --continue"
   # A named front without a card of its own takes the shared one, and so does one whose own card is
   # blank; with a card, its own.
   front_add wms
@@ -1410,7 +1423,7 @@ t_coord_start_appends_the_style_card() {
   assert_contains "$T/blankfront" "Shared card."
   printf 'Front card.\n' > "$HIVE_DIR/coord/wms/style.md"
   HIVE_FRONT=wms "$HIVE" coord-start --dry-run -- --resume abc > "$T/front" 2>&1
-  assert_contains "$T/front" "--append-system-prompt Front\\ card. --resume abc"
+  assert_contains "$T/front" "--append-system-prompt Front\\ card. --remote-control hive-coord-wms --resume abc"
   assert_not_contains "$T/front" "Shared card."
   # HIVE_COORD_STYLE names another file; a missing one is an error, not a silent start without it.
   printf 'Env card.\n' > "$T/env.md"

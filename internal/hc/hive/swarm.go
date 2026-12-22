@@ -126,7 +126,8 @@ func (e *Env) effort(key string) (string, error) {
 // alone. One that was lost (its terminal fell back to a bare shell, because the core does not
 // resume a program lost within 10 s of its start, or ended other than by hc kill) comes back in
 // its conversation, with the options it had and new settings and prompt files; without a
-// transcript to resume, or with o.Fresh, it starts fresh.
+// transcript to resume, or with o.Fresh, it starts fresh. Remote Control is always on, under the
+// coordinator's name unless o or the lost one's command line has another.
 func (e *Env) CoordStart(o LaunchOptions) error {
 	effort, err := e.effort("HIVE_COORD_EFFORT")
 	if err != nil {
@@ -192,6 +193,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		}
 	}
 	o.Effort = cmp.Or(o.Effort, effort)
+	o.RemoteControl = cmp.Or(o.RemoteControl, e.coordName())
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", home, err)
 	}

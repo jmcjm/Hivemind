@@ -8,6 +8,8 @@ arg: --model
 arg: opus
 arg: --settings
 arg: <SETTINGS>
+arg: --remote-control
+arg: hive-coord
 arg: --continue
 --- stderr
 --- exit 0
