@@ -129,12 +129,14 @@ func newRoot() *cobra.Command {
 
 	var to hive.TaskOptions
 	task := &cobra.Command{
-		Use:   "task <drone> <brief file|-|brief text> [--cwd DIR] [--account NAME [--force]] [--model M] [--remote-control[=name]] [-- <claude args>...]",
+		Use:   "task <drone> <brief file|-|brief text> [--cwd DIR] [--engine E] [--account NAME [--force]] [--model M] [--remote-control[=name]] [-- <claude args>...]",
 		Short: "give a drone its brief: starts it under the coordinator, or wakes the running one with a letter",
 		Long: "Give a drone its brief: starts it under the coordinator, or wakes the running one with a letter.\n\n" +
 			"The brief is a file path, '-' for stdin, or the brief's own text (an argument with whitespace that\n" +
 			"is not a file). A drone name is also its hc terminal name: 1-32 of a-z 0-9 - _ starting with a\n" +
-			"letter, not coord/all/lock, and not shaped like an hc terminal id (t1, t2b).",
+			"letter, not coord/all/lock, and not shaped like an hc terminal id (t1, t2b).\n\n" +
+			"A drone runs Claude Code unless --engine (or HIVE_ENGINE) says opencode. --account, --force,\n" +
+			"--remote-control and the arguments after -- are for Claude Code only.",
 		Args: cobra.MinimumNArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			var err error
@@ -150,6 +152,7 @@ func newRoot() *cobra.Command {
 	}
 	launchFlags(task, &to.LaunchOptions)
 	task.Flags().StringVar(&to.Cwd, "cwd", "", "the drone's working directory (default: here)")
+	task.Flags().StringVar(&to.Engine, "engine", "", "the agent a new drone runs: claude or opencode (default HIVE_ENGINE, else claude); opencode needs --model <provider>/<model> or HIVE_OPENCODE_MODEL")
 	task.Flags().StringVar(&to.Account, "account", "", "the Claude account to start on: default, or NAME for ~/.claude-NAME (default: HIVE_ACCOUNT, else the pick from accounts.conf)")
 	task.Flags().BoolVar(&to.Force, "force", false, "start on a named account that has no room")
 
@@ -204,10 +207,12 @@ func newRoot() *cobra.Command {
 	revive.Flags().BoolVar(&ro.Force, "force", false, "revive on a named account that has no room")
 
 	hook := &cobra.Command{
-		Use:    "hook <coord-ear|drone-ear|drone-stop|resume>",
-		Short:  "a Claude Code hook of the settings files hc-hive writes",
+		Use:    "hook <coord-ear|drone-ear|drone-stop|drone-event|resume>",
+		Short:  "a hook of the settings files and plugins hc-hive writes",
 		Hidden: true,
-		Args:   cobra.MinimumNArgs(1),
+		// The opencode plugin is today's hive's too: it names its --engine.
+		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
+		Args:               cobra.MinimumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
 			e, err := env(c, false)
 			if err != nil {
@@ -217,6 +222,20 @@ func newRoot() *cobra.Command {
 				return &hive.ExitError{Code: code}
 			}
 			return nil
+		},
+	}
+
+	droneRun := &cobra.Command{
+		Use:    "drone-run <drone>",
+		Short:  "the program of an opencode drone's terminal: reports how to resume it, then becomes opencode",
+		Hidden: true,
+		Args:   cobra.ExactArgs(1),
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.DroneRun(args[0])
 		},
 	}
 
@@ -307,7 +326,7 @@ func newRoot() *cobra.Command {
 	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
-	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, droneRun, ver, state, pluginCmd)
 	completions(root)
 	return root
 }

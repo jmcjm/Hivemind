@@ -96,14 +96,14 @@ func (e *Env) reconcile(ctx context.Context) {
 			if t.FinishedMS != nil && int64(*t.FinishedMS) < since || reported(e.Front.DroneDir(name)) {
 				continue
 			}
-			e.died(name, deathOf(t), "")
+			e.died(name, deathOf(t, titleOf(d)), "")
 		case bareShell(t):
 			// A coordinator just started may not be recorded yet: the next look revives it.
 			if _, _, err := e.liveCoord(); err != nil {
 				continue
 			}
 			// The lost event says which signal; by the restart it is gone from the record.
-			why := "its Claude Code died alone (killed by a signal, the OOM killer?)"
+			why := "its " + titleOf(d) + " died alone (killed by a signal, the OOM killer?)"
 			e.markEnded(name, t.Address)
 			// A session that dies on every resume (out of memory on its transcript) would be
 			// revived without end, a letter each time.
@@ -111,7 +111,7 @@ func (e *Env) reconcile(ctx context.Context) {
 			if fi, err := os.Stat(e.revivedPath(name)); err == nil && e.Now().Sub(fi.ModTime()) < again {
 				mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
 					Subject: "died again after a revive, not revived: " + why,
-					Body:    fmt.Sprintf("It was revived by itself less than %s ago and its Claude Code died alone again; its terminal %s is a plain shell now. By hand: hc-hive revive %s", again.Round(time.Minute), t.Address, name)})
+					Body:    fmt.Sprintf("It was revived by itself less than %s ago and its %s died alone again; its terminal %s is a plain shell now. By hand: hc-hive revive %s", again.Round(time.Minute), titleOf(d), t.Address, name)})
 				continue
 			}
 			tmpfile.Write(e.revivedPath(name), ".revived.", []byte(t.Address+"\n"), 0o644)
@@ -127,6 +127,9 @@ func (e *Env) reconcile(ctx context.Context) {
 			note := "it reported before, nothing is lost."
 			if !reported(e.Front.DroneDir(name)) {
 				note = "it has no report for its brief yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
+			}
+			if d.waitsForBrief() {
+				note = "its brief had not reached it and is handed over now."
 			}
 			mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
 				Subject: "revived in " + at + ", in its conversation: " + why,
@@ -157,8 +160,8 @@ func (e *Env) died(name, why, extra string) {
 		Subject: "died without a report: " + why, Body: body})
 }
 
-// deathOf says in words why a finished terminal ended.
-func deathOf(t core.Terminal) string {
+// deathOf says in words why the finished terminal of an agent ended.
+func deathOf(t core.Terminal, agent string) string {
 	code := ""
 	if t.ExitCode != nil {
 		code = ", exit " + strconv.Itoa(*t.ExitCode)
@@ -167,7 +170,7 @@ func deathOf(t core.Terminal) string {
 	case "killed":
 		return "killed (hc kill, or the app)" + code
 	case "exited":
-		return "its Claude Code exited" + code
+		return "its " + agent + " exited" + code
 	case "holder_lost":
 		return "its holder process died"
 	case "":

@@ -1,0 +1,6 @@
+{
+  "name": "hc-hive-drone",
+  "private": true,
+  "type": "module",
+  "exports": { "./tui": "./tui.ts" }
+}

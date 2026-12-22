@@ -103,7 +103,7 @@ func claudeIn(t core.Terminal) bool {
 // (the shell under another command line) or whatever command the rc runs (another process).
 func bareShell(t core.Terminal) bool {
 	fg := t.Foreground
-	return !claudeIn(t) && fg != nil && t.PID != nil && fg.PID == *t.PID && slices.Equal(fg.Argv, t.Argv)
+	return !agentIn(t) && fg != nil && t.PID != nil && fg.PID == *t.PID && slices.Equal(fg.Argv, t.Argv)
 }
 
 // busyShell reports whether t is such a fallback shell with another program at its front. The

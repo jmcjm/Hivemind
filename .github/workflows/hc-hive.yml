@@ -1,7 +1,7 @@
 name: hc-hive
 
-# hc-hive against the pinned hc core and Claude Code, in a sandbox with loopback only: the suite
-# never reaches Anthropic; a local stand-in plays the Messages API. Today's hive has its own
+# hc-hive against the pinned hc core, Claude Code and opencode, in a sandbox with loopback only: the suite
+# never reaches a provider; a local stand-in plays the Messages API. Today's hive has its own
 # workflows; this one builds and tests only cmd/hc-hive and internal/hc (and builds the ClickUp
 # plugin the suite runs against it).
 # The paths are cmd/hc-hive and every package it imports, plus the ClickUp plugin and its fake
@@ -101,13 +101,13 @@ jobs:
           grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
       - name: unprivileged user namespaces (the sandbox's network namespace)
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-      - name: pinned hc and Claude Code
+      - name: pinned hc, Claude Code and opencode
         uses: actions/cache@v4
         with:
           path: ~/.cache/hc-hive-tests
           key: hc-hive-bins-${{ hashFiles('tests/hc-hive/fetch.sh') }}
       - name: sandbox suite
-        # About 2 minutes when it works; a broken Claude Code inside a live sandbox otherwise
+        # About 4 minutes when it works; a broken Claude Code inside a live sandbox otherwise
         # waits out every check.
         timeout-minutes: 8
         run: tests/hc-hive/test-hc-hive.sh

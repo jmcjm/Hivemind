@@ -48,6 +48,12 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 		}
 		return 0
 	}
+	if name == "drone-event" { // an opencode plugin's payload, not Claude Code's
+		if d := e.Getenv("HIVE_DRONE"); d != "" && e.Getenv(RoleEnv) == RoleDrone {
+			return e.droneEvent(d, args, io.LimitReader(stdin, 1<<20))
+		}
+		return 0
+	}
 	raw, _ := io.ReadAll(io.LimitReader(stdin, 1<<20))
 	p := readPayload(raw)
 	if p.AgentID != "" {
@@ -253,6 +259,12 @@ func (e *Env) droneStop(name string, failed bool, raw []byte, stdout io.Writer) 
 			return
 		}
 	}
+	e.turnLetter(name, failed, "")
+}
+
+// turnLetter is the letter of a turn's end; why says what a failed turn failed on, when known.
+func (e *Env) turnLetter(name string, failed bool, why string) {
+	dir := e.Front.DroneDir(name)
 	report := filepath.Join(dir, "report.md")
 	mark := filepath.Join(dir, ".reported")
 	subject, body := "turn ended (report: no report)", ""
@@ -273,6 +285,7 @@ func (e *Env) droneStop(name string, failed bool, raw []byte, stdout io.Writer) 
 	if failed {
 		// "(report: no report" would make the letter quiet: a failed turn must wake the coordinator.
 		subject = strings.Replace(strings.Replace(subject, "(report: no report", "(no report", 1), "turn ended", "turn failed", 1)
+		body = strings.TrimSpace(why + "\n" + body)
 	}
 	// The plugins that want drone.turn_ended (ClickUp's report sync) may take up to two minutes:
 	// they run in a follow-up of their own, which sends the letter with their notes, so the hook

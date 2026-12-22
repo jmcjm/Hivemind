@@ -8,6 +8,9 @@ It plays the model just enough for a real Claude Code to run a swarm offline:
     prompt names the hc-hive coordinator) then answers every drone whose report letter it read
     with `hc-hive send <drone> ack`, and a drone runs the brief a task letter points it at;
   - anything else, and every turn after its tool calls, ends with a short text.
+It plays the model for opencode too (a provider with the same API in its config): there the shell
+tool is called "shell", the session id is in x-opencode-session, and a wake-up is a user message. A
+brief with a `FAKE-FAIL: <message>` line fails its turn with that message (HTTP 400).
 Every request is logged as one JSON line (the user texts it carried), so a test can tell which
 prompts Claude Code received and that nothing else was ever submitted.
 
@@ -89,6 +92,14 @@ STATE = {}
 LOCK = threading.Lock()
 
 
+def brief_failure(path):
+    try:
+        with open(path) as f:
+            return next((l[len("FAKE-FAIL: "):].rstrip("\n") for l in f if l.startswith("FAKE-FAIL: ")), None)
+    except OSError:
+        return None
+
+
 def brief_commands(path):
     try:
         with open(path) as f:
@@ -97,17 +108,25 @@ def brief_commands(path):
         return []
 
 
+def shell_tool(req):
+    """The name of the shell tool the request offers: Claude Code's, opencode's, or None."""
+    tools = {t.get("name") for t in req.get("tools") or []}
+    return next((n for n in ("Bash", "shell") if n in tools), None)
+
+
 def conversation(req, session):
     """A conversation's key: its system prompt and Claude Code's session id (kept by a resume), so
-    a second coordinator of the same front does not inherit the first one's state."""
+    a second coordinator of the same front does not inherit the first one's state. opencode's session
+    id is enough: its system prompt is built anew on every start."""
+    if session.startswith("ses_"):
+        return session
     return hashlib.sha256((system_text(req) + "\0" + (session or "")).encode()).hexdigest()
 
 
 def decide(req, session=""):
     """The next action: ("bash", command, kind) or ("text", reply, None)."""
     messages = req.get("messages", [])
-    tools = {t.get("name") for t in req.get("tools") or []}
-    if "Bash" not in tools or not messages:
+    if not shell_tool(req) or not messages:
         return ("text", "FAKE-REPLY", None)
     system = system_text(req)
     coordinator = "hc-hive coordinator" in system
@@ -119,6 +138,8 @@ def decide(req, session=""):
             st["handled"], st["pending"] = len(ops), None
             prompt = ops[-1]
             m = BRIEF.search(prompt)
+            if m and brief_failure(m.group(1)):
+                return ("fail", brief_failure(m.group(1)), None)
             if m and brief_commands(m.group(1)):
                 return ("bash", "\n".join(brief_commands(m.group(1))), "brief")
             if "HIVE-MAIL" in prompt:
@@ -181,7 +202,7 @@ class Handler(BaseHTTPRequestHandler):
                 user_texts.extend(t for t in texts_of(m.get("content")) if t)
             elif m.get("role") == "system":
                 system_texts.extend(t for t in texts_of(m.get("content")) if t)
-        session = self.headers.get("X-Claude-Code-Session-Id", "")
+        session = self.headers.get("X-Claude-Code-Session-Id") or self.headers.get("X-Opencode-Session") or ""
         action, arg, kind = decide(req, session)
         tool_id = "toolu_fake%d" % int(time.time() * 1e6)
         if action == "bash":
@@ -190,13 +211,17 @@ class Handler(BaseHTTPRequestHandler):
         self.record({"method": "POST", "model": req.get("model"), "tools": bool(req.get("tools")),
                      "system_has_coordinator": "hc-hive coordinator" in system_text(req),
                      "user_texts": [t[:400] for t in user_texts], "system_texts": [t[:400] for t in system_texts], "wakes": [w for t in system_texts for w in WAKE.findall(t)],
+                     "session": session, "marks": sorted(set(re.findall(r"MARK-[A-Z]+", system_text(req)))),
+                     "protocol_of": re.findall(r"You are drone '([^']+)'", system_text(req)),
                      "action": action, "arg": arg[:400],
                      "shape": [[m.get("role"), [b.get("type") for b in m.get("content")] if isinstance(m.get("content"), list) else "str"] for m in messages]})
+        if action == "fail":
+            return self.reply(400, json.dumps({"type": "error", "error": {"type": "invalid_request_error", "message": arg}}).encode())
         model = req.get("model", "fake")
         usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 0}
         if action == "bash":
-            block = {"type": "tool_use", "id": tool_id, "name": "Bash",
+            block = {"type": "tool_use", "id": tool_id, "name": shell_tool(req),
                      "input": {"command": arg, "description": "fake model step"}}
             stop = "tool_use"
         else:

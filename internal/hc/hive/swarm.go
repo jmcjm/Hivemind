@@ -40,7 +40,7 @@ func coordProtocol(front string) string {
 Swarm mail reaches you as a 'HIVE-MAIL' line from a hook, never typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
-A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one. The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
+A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code. The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
 A drone that ends without a report sends you a 'died' letter; one whose Claude died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
 Other fronts have coordinators of their own: write to one as '<front>:coord' only when the human asks; their drones are not yours.`
@@ -375,6 +375,8 @@ func (e *Env) inside(ctx context.Context, address string) bool {
 type TaskOptions struct {
 	LaunchOptions
 	Cwd string
+	// Engine is the agent to start on ("" is HIVE_ENGINE, else claude).
+	Engine string
 	// Account is the Claude account to start on ("" lets accounts.conf pick, "default" is ~/.claude).
 	Account string
 	// Force starts on a named account that has no room.
@@ -382,60 +384,28 @@ type TaskOptions struct {
 }
 
 // start runs drone name as a child of the coordinator, on its brief as the first prompt.
-func (e *Env) start(name string, coord *Session, o TaskOptions, account, accDir, prompt string) error {
-	ctx, cancel := e.ctx()
-	defer cancel()
+func (e *Env) start(name string, coord *Session, eng droneEngine, o TaskOptions, account, accDir, prompt string) error {
 	dir := e.Front.DroneDir(name)
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return Die("task: cannot create %s: %v", dir, err)
 	}
-	settings, err := e.writeSettings(RoleDrone)
+	s := &Session{Name: name, Role: RoleDrone, Prompt: prompt, Cwd: cwdOr(o.Cwd), Account: account,
+		Task: brief.Title(mustRead(filepath.Join(dir, "brief.md")))}
+	l, err := eng.start(e, s, o, accDir)
 	if err != nil {
-		return Die("task: cannot write the drones' settings: %v", err)
+		return err
 	}
-	if o.Model == "" {
-		o.Model = e.Cfg.String("HIVE_MODEL", "opus")
-	}
-	cwd := o.Cwd
-	if cwd == "" {
-		cwd, _ = os.Getwd()
-	}
-	promptFile := filepath.Join(dir, "prompt.md")
-	if err := writePrompt(promptFile, withSlot(droneProtocol(name, dir, e.Front.Name), e.slot(hiveplugin.SlotSystemPrompt, name))); err != nil {
-		return Die("task: cannot write the prompt of %s: %v", name, err)
-	}
-	sid := newSessionID()
-	argv := onAccount(claudeArgv(settings, sid, promptFile, o.LaunchOptions), accDir)
-	accounts.EnsureTrusted(e.Machine.Home, accDir, cwd)
-	env := e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone)
-	if accDir != "" {
-		env["CLAUDE_CONFIG_DIR"] = accDir
-	}
-	t, err := e.Core.Start(ctx, core.Run{
-		Argv:          withPrompt(argv, prompt),
-		Cwd:           cwd,
-		Env:           env,
-		Labels:        map[string]string{LabelRole: RoleDrone, LabelDrone: name, LabelFront: e.Front.Label(), LabelSession: sid},
-		Name:          name,
-		Parent:        coord.Terminal,
-		OutliveParent: true, // a closed coordinator tab must not end the swarm
-		NoNotify:      true, // hc's notes would be typed into the coordinator's prompt
-		Keep:          true,
-	})
-	if err != nil {
-		return Die("task: %v", err)
-	}
-	s := &Session{Name: name, Role: RoleDrone, Terminal: t.Address, CoreID: coord.CoreID, SessionID: sid,
-		Argv: argv, Prompt: prompt, Cwd: cwd, Account: account, Started: e.Now().Format(time.RFC3339)}
-	s.Task = brief.Title(mustRead(filepath.Join(dir, "brief.md")))
 	if old, _ := e.drone(name); old != nil {
 		s.Extra = old.Extra
 	}
-	if err := writeSession(e.metaPath(name), s); err != nil {
+	if err := e.startDrone(s, coord, l); err != nil {
+		return Die("task: %v", err)
+	}
+	if err := e.record(s); err != nil {
 		return Die("task: cannot record drone %s: %v", name, err)
 	}
-	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s (account %s)\n", name, t.Address, coord.Terminal, account)
-	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": false, "engine": "claude", "cwd": cwd, "account": account})
+	fmt.Fprintf(e.Out, "task: drone %s started in %s under the coordinator %s (%s)\n", name, s.Terminal, coord.Terminal, l.where)
+	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": false, "engine": s.engineName(), "cwd": s.Cwd, "account": account})
 	return nil
 }
 
@@ -509,8 +479,22 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	if err != nil {
 		return err
 	}
-	if o.Effort, err = e.effort("HIVE_EFFORT"); err != nil {
-		return Die("task: %v — nothing changed", err)
+	// A running drone keeps its engine, and so does one that ended on another engine than Claude
+	// Code, with its model; a new one gets --engine, else HIVE_ENGINE.
+	runs, model, kept := e.droneRuns(name), o.Model, false
+	if o.Engine == "" {
+		o.Engine = e.Cfg.String("HIVE_ENGINE", EngineClaude)
+		if d, _ := e.drone(name); d != nil && (runs || d.Engine != "") {
+			o.Engine, kept = d.engineName(), d.Engine != ""
+			o.Model = cmp.Or(o.Model, d.Model)
+		}
+	}
+	eng, err := engineNamed(o.Engine)
+	if err != nil {
+		return err
+	}
+	if err := eng.check(e, name, &o, runs); err != nil {
+		return err
 	}
 	v := brief.VocabularyFrom(e.Cfg)
 	// The plugins' brief gates see the brief as written, its boundary blocks named, not expanded.
@@ -600,6 +584,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		// archived report.md and replaced brief.md: a second task now would lose it.
 		// A drone just started reports no state until Claude Code is up, and its first brief has
 		// not run yet: only a known state that is not working is safe.
+		if running && d.waitsForBrief() {
+			return Die("drone %s has not taken its brief yet — a new task now would replace a brief before it ran. Just started, it needs a moment; if a letter said that its start failed: hc kill %s, then this task again — nothing changed", name, name)
+		}
 		if running && (t.Status == nil || t.Status.State == "") {
 			return Die("drone %s has not reported a state yet (just started?) — a new task now would replace a brief before it ran. Wait for its report and retry", name)
 		}
@@ -609,14 +596,28 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		if running && e.taskLetterWaits(name) {
 			return Die("drone %s has not read its last task letter yet — a second task would replace that brief before it ran. Wait for its report and retry", name)
 		}
+		if running && o.Engine != d.engineName() {
+			return Die("task: drone %s runs on %s; --engine applies only to a drone being started (hc kill %s first) — nothing changed", name, d.engineName(), name)
+		}
 		if running && o.Account != "" && accounts.Label(normalAccount(o.Account)) != accounts.Label(normalAccount(d.Account)) {
 			return Die("task: drone %s runs on account %s; --account applies only to a drone being started (hc kill %s first) — nothing changed", name, accounts.Label(normalAccount(d.Account)), name)
+		}
+		if running && model != "" && d.Model != "" && model != d.Model {
+			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, d.Model, name)
+		}
+	}
+	if runs && !running { // it ended since the look above: this is a start, with a start's checks
+		if err := eng.check(e, name, &o, false); err != nil {
+			return err
 		}
 	}
 	var account, accDir string
 	if !running {
-		if account, accDir, err = e.pickAccount(name, o); err != nil {
+		if account, accDir, err = eng.account(e, name, o); err != nil {
 			return err
+		}
+		if kept {
+			fmt.Fprintf(e.Out, "task: %s stays on %s, model %s (--engine and --model change it)\n", name, o.Engine, o.Model)
 		}
 	}
 	// The previous report is kept beside, not deleted: it is often the input to the next task.
@@ -657,7 +658,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		e.emit(hiveplugin.EventTaskAssigned, name, map[string]any{"brief": filepath.Join(dir, "brief.md"), "title": brief.Title(text)})
 	}
 	if !running {
-		if err := e.start(name, coord, o, account, accDir, taskPrompt(dir)); err != nil {
+		if err := e.start(name, coord, eng, o, account, accDir, taskPrompt(dir)); err != nil {
 			return err
 		}
 		started = true

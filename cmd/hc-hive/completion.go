@@ -80,13 +80,16 @@ func completions(root *cobra.Command) {
 		case "task":
 			c.ValidArgsFunction = positions((*hive.Env).DroneNames, nil)
 			flag(c, "account", (*hive.Env).AccountNames)
+			flag(c, "engine", words(hive.Engines...))
 			_ = c.MarkFlagDirname("cwd")
 		case "send":
 			c.ValidArgsFunction = positions((*hive.Env).SendTargets)
 		case "gate":
 			c.ValidArgsFunction = gateWords
 		case "hook":
-			c.ValidArgsFunction = positions(words("coord-ear", "drone-ear", "drone-stop", "resume"))
+			c.ValidArgsFunction = positions(words("coord-ear", "drone-ear", "drone-stop", "drone-event", "resume"))
+		case "drone-run":
+			c.ValidArgsFunction = positions((*hive.Env).DroneNames)
 		case "plugin run":
 			c.ValidArgsFunction = positions(func(e *hive.Env) []string { return plugin.Names(e.Cfg) })
 		case "coord-start", "inbox", "version", "state", "plugin":
