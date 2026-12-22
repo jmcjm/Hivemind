@@ -11,11 +11,17 @@ hive reads from the environment only. An environment variable that is set, even
 to an empty string, wins. Within the file, the first line for a key wins. `HIVE_DIR`, `HIVE_FRONT`
 and `HIVE_DRONE` describe a process, not the machine, so the file cannot set them.
 
+`hc-hive` reads the settings it shares with hive (the gate, `HIVE_ACCOUNT` and the account
+measurements) from this file, and all others from a file of its own, `~/.hc-hive/hive.conf`
+(`hive.conf` in its `HIVE_DIR`): `HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_COORD_MODEL`,
+`HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_PLUGINS` and so on. Set those in both files when
+both hives should follow them.
+
 | Setting | Default | What it does |
 |---|---|---|
 | `HIVE_MODEL` | `opus` | model of Claude Code drones |
-| `HIVE_EFFORT` | unset | reasoning effort of Claude Code drones, passed as `--effort`: `low`, `medium`, `high`, `xhigh` or `max`. Unset or empty passes no flag and Claude Code decides (its own `effortLevel` setting). Recorded in the drone's `meta.json`, so a revived drone keeps the effort it was started at; one started with none takes the current `HIVE_EFFORT` at revive. Any other value is refused at spawn. `hc-hive` reads it too, when it starts a drone: `hc-hive revive` reuses the command line the drone was started with, so one started with none stays without |
-| `HIVE_REVIVE_AGAIN` | 600 s | `hc-hive` only: a drone whose Claude Code dies alone is revived by itself, but not again within this time; the coordinator gets a letter instead. `0` takes the default |
+| `HIVE_EFFORT` | unset | reasoning effort of Claude Code drones, passed as `--effort`: `low`, `medium`, `high`, `xhigh` or `max`. Unset or empty passes no flag and Claude Code decides (its own `effortLevel` setting). Recorded in the drone's `meta.json`, so a revived drone keeps the effort it was started at; one started with none takes the current `HIVE_EFFORT` at revive. Any other value is refused at spawn. `hc-hive` reads it too, from `~/.hc-hive/hive.conf`, when it starts a drone: `hc-hive revive` reuses the command line the drone was started with, so one started with none stays without |
+| `HIVE_REVIVE_AGAIN` | 600 s | `hc-hive` only, set in `~/.hc-hive/hive.conf`: a drone whose Claude Code dies alone is revived by itself, but not again within this time; the coordinator gets a letter instead. `0` or a value too large takes the default |
 | `HIVE_ACCOUNT` | the default account | Claude Code account of new drones (`~/.claude-<name>`); `accounts.conf` picks one otherwise |
 | `HIVE_ENGINE` | `claude` | engine of new drones: `claude`, `opencode`, `codex` ([engines](engines.md)) |
 | `HIVE_DRONE_LAYOUT` | `tab` | `workspace` gives every drone a workspace of its own |

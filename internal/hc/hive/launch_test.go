@@ -3,6 +3,9 @@ package hive
 import (
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/jmcjm/Hivemind/internal/config"
 )
 
 func TestResumeArgv(t *testing.T) {
@@ -35,5 +38,18 @@ func TestResumeArgv(t *testing.T) {
 				t.Fatalf("got  %q\nwant %q", got, c.want)
 			}
 		})
+	}
+}
+
+// 18446744074 seconds wrap to a third of a second as a Duration, which is no limit at all.
+func TestReviveAgainOverflow(t *testing.T) {
+	cfg, err := config.LoadEnv(func(k string) (string, bool) {
+		return "18446744074", k == "HIVE_REVIVE_AGAIN"
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := (&Env{Cfg: cfg}).reviveAgain(); got != 10*time.Minute {
+		t.Fatalf("got %s, want 10m0s", got)
 	}
 }
