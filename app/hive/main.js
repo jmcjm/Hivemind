@@ -9,8 +9,8 @@ import { exec, readTextFile, watchFolder, home, checking, terminals, theme, run,
 const REFRESH_MS = 30000;
 // A finished drone stays listed this long after its last brief, report or kill.
 const RECENT_S = 2 * 3600;
-// Holds the widest ago(), "20h00": 38.4 px at text size 12 in Geist, the app's default UI font.
-const AGE_W = 40;
+// Usage measured longer ago than this is worth a warning.
+const OLD_S = 24 * 3600;
 
 const now = () => Date.now() / 1000;
 
@@ -37,13 +37,11 @@ const swarm = (...cmd) => sh("sh", ["-c",
 
 const reportStatus = (text) => /^STATUS:\s*([A-Z]+)/m.exec(text ?? "")?.[1] ?? "";
 
-// accounts.conf: the thresholds the table shows; the ranking itself comes from `hive accounts`.
+// accounts.conf: the thresholds the panel shows; the ranking itself comes from `hive accounts`.
 function parseConf(text) {
-  const out = { maxAge: 10, accounts: {} };
+  const accounts = {};
   for (const raw of (text ?? "").split("\n")) {
     const line = raw.replace(/#.*/, "").trim();
-    const age = /^max_age\s*=\s*(\d+)$/.exec(line);
-    if (age) out.maxAge = Number(age[1]);
     const words = line.split(/\s+/);
     if (words[0] !== "account" || !words[1]) continue;
     const a = { week: 90, disabled: words.includes("disabled") };
@@ -51,9 +49,9 @@ function parseConf(text) {
       const m = /^week_threshold=(\d+)$/.exec(w);
       if (m) a.week = Number(m[1]);
     }
-    out.accounts[words[1]] = a;
+    accounts[words[1]] = a;
   }
-  return out;
+  return accounts;
 }
 
 // The account a spawn would take: the row `hive accounts` marks SELECTED.
@@ -82,6 +80,13 @@ function gateState(log, queue) {
 
 function tidyReset(text) {
   return (text ?? "").replace(/\s*\([^)]*\)/g, "").replace(/\s*·.*$/, "").replace(",", "").trim();
+}
+
+// A weekly limit as it stands now: one whose reset has passed since the measurement is at 0%, as
+// `hive accounts` counts it.
+function limit(pct, reset, resetText) {
+  if (pct != null && reset && reset <= now()) return { pct: 0, reset: "" };
+  return { pct, reset: tidyReset(resetText) };
 }
 
 export default class Hive extends View {
@@ -234,16 +239,16 @@ export default class Hive extends View {
     const c = parseConf(conf);
     const pick = selected(table.stdout);
     if (!pick && table.code !== 0) errors.push(`hive accounts: ${(table.stderr || "failed").trim().split("\n")[0]}`);
-    const names = [...new Set([...Object.keys(c.accounts), ...Object.keys(usage)])];
-    const accounts = names.filter((n) => !c.accounts[n]?.disabled).map((n) => {
+    const names = [...new Set([...Object.keys(c), ...Object.keys(usage)])];
+    const accounts = names.filter((n) => !c[n]?.disabled).map((n) => {
       const u = usage[n] ?? {};
-      return { name: n, week: u.week_pct, threshold: c.accounts[n]?.week ?? null, reset: tidyReset(u.week_reset_text),
-        measured: u.measured_at ?? null, error: u.error ?? null, pick: n === pick,
-        models: (Array.isArray(u.model_weeks) ? u.model_weeks : []).map((m) => ({ name: m.name, pct: m.pct, reset: tidyReset(m.reset_text) })) };
+      return { name: n, week: limit(u.week_pct, u.week_reset, u.week_reset_text), threshold: c[n]?.week ?? null,
+        measured: u.measured_at ?? null, failed: Boolean(u.error), pick: n === pick,
+        models: (Array.isArray(u.model_weeks) ? u.model_weeks : []).map((m) => ({ name: m.name, pct: limit(m.pct, m.reset).pct })) };
     });
 
     return {
-      hcDir: hc?.dir ?? null, mailDirs, unread, hcFronts, tuiFronts, accounts, maxAge: c.maxAge, pick,
+      hcDir: hc?.dir ?? null, mailDirs, unread, hcFronts, tuiFronts, accounts,
       gate: gateState(log, queue), capacity: capacity(hiveConf), errors, at: t,
     };
   }
@@ -256,6 +261,40 @@ export default class Hive extends View {
     if (d.status !== "dead") return d.status || "unknown";
     if (d.killed) return "killed";
     return d.report?.written ? "gone" : "crashed";
+  }
+
+  // One account: name and week, usage bar, reset or state with the per-model weeks.
+  account(a, t) {
+    const { pct, reset } = a.week;
+    const full = pct >= 100;
+    const over = !full && pct != null && a.threshold != null && pct >= a.threshold;
+    const red = full || over;
+    const state = pct == null ? "never measured"
+      : full ? (reset ? `full until ${reset}` : "full")
+      : over ? `over its ${a.threshold}% threshold`
+      : reset ? `resets ${reset}` : "";
+    // When line 3 is too narrow the state gives way first, then "refresh failed"; the models take up
+    // to 70% of it, their names give way beyond that, and percentages stay whole.
+    return v_flex().id(`acc-${a.name}`).gap(6)
+      .child(h_flex().gap(6).items_center().text_size(13).text_color(t.foreground)
+        .child(h_flex().flex_1().min_w(0).gap(6).items_center()
+          .child(div().min_w(0).truncate().when(a.pick, (el) => el.font_semibold()).when(!a.pick, (el) => el.font_medium()).child(a.name))
+          .when(a.pick, (el) => el.child(div().flex_none().px(6).rounded(8).bg(t.accent + "2e").text_color(t.accent)
+            .text_size(11).font_medium().child("next"))))
+        .child(div().flex_none().font_semibold().when(red, (el) => el.text_color(t.blocked)).child(pct == null ? "–" : `${pct}%`)))
+      .child(div().relative().w_full().h(4).rounded(2).bg(t.selected)
+        .child(div().h(4).rounded(2).w(`${Math.min(pct ?? 0, 100)}%`).bg(red ? t.blocked : a.pick ? t.accent : t.dim))
+        .when(a.threshold != null && a.threshold < 100, (el) =>
+          el.child(div().absolute().left(`${a.threshold}%`).top(-2).w(1).h(8).bg(t.muted))))
+      .child(h_flex().h(16).gap(8).justify_between().text_size(11).text_color(t.muted)
+        .child(h_flex().flex_1().min_w(0)
+          .child(div().min_w(0).flex_shrink(100).truncate().when(red, (el) => el.text_color(t.blocked)).child(state))
+          .when(a.failed, (el) => el.child(div().min_w(0).truncate().text_color(t.working)
+            .child(state ? " · refresh failed" : "refresh failed"))))
+        .child(h_flex().flex_none().max_w("70%").overflow_hidden().gap(8).children(a.models.map((m) =>
+          h_flex().min_w(0).gap(3).when(m.pct >= 100, (el) => el.text_color(t.blocked))
+            .child(div().min_w(0).truncate().child(m.name))
+            .child(div().flex_none().child(m.pct == null ? "–" : `${m.pct}%`))))));
   }
 
   render() {
@@ -297,26 +336,13 @@ export default class Hive extends View {
     if (this.error) body.child(row("err-load").child(div().truncate().text_color(t.blocked).child(`not refreshed: ${this.error}`)));
 
     // Accounts
-    body.child(head("ACCOUNTS", div().text_size(11).text_color(t.dim).child(D.pick ? `next: ${D.pick}` : "next: ?")));
-    for (const a of D.accounts) {
-      const age = a.measured ? now() - a.measured : null;
-      const stale = age == null || age > D.maxAge * 60;
-      const over = a.week != null && a.threshold != null && a.week >= a.threshold;
-      body.child(row(`acc-${a.name}`)
-        .child(dot(a.pick ? t.accent : t.dim))
-        .child(div().flex_1().truncate().text_color(t.foreground).when(a.pick, (el) => el.font_semibold()).child(a.name))
-        .child(div().text_color(a.week >= 100 || over ? t.blocked : t.foreground).child(a.week == null ? "—" : `${a.week}%`))
-        .child(div().w(74).flex_none().truncate().text_color(t.muted).child(a.reset || ""))
-        .child(div().w(AGE_W).flex_none().whitespace_nowrap().text_color(stale ? t.blocked : t.dim).child(age == null ? "never" : ago(age))));
-      // Per-model weekly limits (drones run on one model, so this is often the binding one).
-      for (const m of a.models) {
-        body.child(row(`acc-${a.name}-${m.name}`).pl(25).text_size(11.5)
-          .child(div().flex_1().truncate().text_color(t.muted).child(`week (${m.name})`))
-          .child(div().text_color(m.pct >= 100 ? t.blocked : t.foreground).child(m.pct == null ? "—" : `${m.pct}%`))
-          .child(div().w(74).flex_none().truncate().text_color(t.dim).child(m.reset && m.reset !== a.reset ? m.reset : ""))
-          .child(div().w(AGE_W).flex_none()));
-      }
-    }
+    const times = D.accounts.map((a) => a.measured).filter((m) => m != null);
+    const ages = times.map((m) => ago(now() - m));
+    const oldest = Math.min(...times);
+    const warn = D.accounts.some((a) => a.failed) || now() - oldest >= OLD_S;
+    body.child(head("ACCOUNTS", times.length ? div().text_size(11).text_color(warn ? t.working : t.muted)
+      .child(`${new Set(ages).size > 1 ? "oldest " : ""}${ago(now() - oldest)} ago`) : null));
+    body.child(v_flex().px(12).pt(6).pb(2).gap(14).line_height("16px").children(D.accounts.map((a) => this.account(a, t))));
 
     // Gate
     const g = D.gate;
