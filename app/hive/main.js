@@ -381,7 +381,7 @@ export default class Hive extends View {
           body.child(row(`d-hc-${f.name}-${d.name}`)
             .when(canFocus, (el) => el.hover((st) => st.bg(t.hover)).on_click(() => run("agent.focus", { terminal: term })))
             .child(dot(color[s] ?? t.unknown))
-            .child(div().flex_1().truncate().text_color(t.foreground).child(d.name))
+            .child(div().flex_1().truncate().text_color(t.foreground).child(d.meta?.machine ? `${d.name} · ${d.meta.machine}` : d.name))
             .child(div().text_color(t.muted).child(s))
             .child(badge(d.report?.status, d.report?.exists)));
         } else {

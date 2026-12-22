@@ -110,6 +110,9 @@ run it as it is. Running it again is safe.
 While the coordinator runs, a drone that ends without a report, or runs and gets nowhere, sends it a
 letter that wakes it ([when](docs/design.md#stuck-drones-in-hc-hive)).
 
+`hc-hive task <drone> <brief> --on <machine> --cwd <directory there>` starts a drone on another
+machine connected to `hc`: [docs/remote-drones.md](docs/remote-drones.md).
+
 ### After a herdr update
 
 After a herdr update, restart its server (`herdr server stop`, which ends every pane process, then
