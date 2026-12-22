@@ -115,13 +115,14 @@ export default class Hive extends View {
       try {
         do {
           this.again = false;
-          this.data = await this.load();
-          this.error = null;
+          try {
+            this.data = await this.load();
+            this.error = null;
+          } catch (e) {
+            this.error = String(e);
+          }
           cx.notify();
         } while (this.again && !this.closed);
-      } catch (e) {
-        this.error = String(e);
-        cx.notify();
       } finally {
         this.busy = false;
       }
