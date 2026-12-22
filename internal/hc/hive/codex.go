@@ -280,7 +280,10 @@ func (e *Env) codexRun(s *Session) error {
 		return err
 	}
 
+	// Whoever may connect to it may type into the thread.
+	umask := syscall.Umask(0o177)
 	ln, err := net.Listen("unix", tuiSocket)
+	syscall.Umask(umask)
 	if err != nil {
 		line.end(server)
 		return Die("%s: %v", launcherCmd, err)
