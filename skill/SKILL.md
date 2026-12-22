@@ -25,7 +25,8 @@ hive inbox  [who] [--keep]         read and consume a mailbox (own by default)
 hive watch [--once]                the mail watcher, run by your hooks; one line per burst of letters
 hive coord                         register the current pane as the coordinator pane
 hive coord --remote <ssh-host>     the coordinator lives on another machine — forward coord mail over ssh
-hive coord-start [--dry-run] [-- ARGS]  start the coordinator in THIS pane: own directory, auto-compaction
+hive coord-start [--dry-run] [-- ARGS]  start the coordinator in THIS pane: own directory, auto-compaction,
+                                   Remote Control
 hive status [--all | names]        swarm state table — NEVER blocks; --all: every front
 hive wait   [names] [--timeout S]  wait for reports, hard limit (default 300 s)
 hive report <name>                 a drone's report
@@ -608,7 +609,8 @@ what replaced each:
 registers that pane as the coordinator's (like `hive coord`), enters `$HIVE_COORD_DIR`
 (`~/.herdr-hive/coord`) and execs `claude --dangerously-skip-permissions --model opus --settings
 ~/.claude/skills/hivemind/coord-settings.json` (`HIVE_COORD_MODEL` picks another model,
-`HIVE_COORD_EFFORT` adds `--effort <level>`). In the new
+`HIVE_COORD_EFFORT` adds `--effort <level>`). Remote Control is on, as `hive-coord` or
+`hive-coord-<front>`; `-- --remote-control NAME` picks another name. In the new
 session: read back your saved state, `hive status`, `hive inbox`.
 **Restarting the coordinator goes through `coord-start` too**: `hive coord-start -- --continue` (or
 `-- --resume <session id>`). A bare `claude --resume` in `~/.herdr-hive/coord` comes back without

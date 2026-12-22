@@ -1,6 +1,6 @@
 --- stdout
 coord-start: would register w1:p1 for front default and run in <T>/coord:
-  HIVE_FRONT=default claude --dangerously-skip-permissions --model opus --settings <SETTINGS>
+  HIVE_FRONT=default claude --dangerously-skip-permissions --model opus --settings <SETTINGS> --remote-control hive-coord
 coord-start: no style card
 --- stderr
 --- exit 0

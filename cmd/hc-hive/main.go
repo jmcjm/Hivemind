@@ -80,8 +80,9 @@ func launchFlags(c *cobra.Command, o *hive.LaunchOptions) {
 }
 
 // positional checks that exactly want words come before "--" and resolves --remote-control's
-// default name. A bare --remote-control followed by a word leaves that word as an extra positional
-// (the flag's value is optional): it is refused instead of reaching claude as a prompt.
+// default name (coord-start passes "" and leaves it to CoordStart). A bare --remote-control
+// followed by a word leaves that word as an extra positional (the flag's value is optional): it is
+// refused instead of reaching claude as a prompt.
 func positional(c *cobra.Command, args []string, want int, o *hive.LaunchOptions, self string) ([]string, error) {
 	n := c.ArgsLenAtDash()
 	if n < 0 {
@@ -111,10 +112,10 @@ func newRoot() *cobra.Command {
 	var co hive.LaunchOptions
 	coordStart := &cobra.Command{
 		Use:   "coord-start [--fresh] [--model M] [--remote-control[=name]] [-- <claude args>...]",
-		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space)",
+		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space), with Remote Control",
 		RunE: func(c *cobra.Command, args []string) error {
 			var err error
-			if co.Extra, err = positional(c, args, 0, &co, hive.CoordName); err != nil {
+			if co.Extra, err = positional(c, args, 0, &co, ""); err != nil {
 				return err
 			}
 			e, err := env(c, true)
@@ -125,6 +126,7 @@ func newRoot() *cobra.Command {
 		},
 	}
 	launchFlags(coordStart, &co)
+	coordStart.Flags().Lookup("remote-control").Usage = "the session's name in Claude Code's Remote Control, which is always on (default: hive-coord, hive-coord-<front> in a named front)"
 	coordStart.Flags().BoolVar(&co.Fresh, "fresh", false, "start a new conversation although the lost coordinator's could be resumed")
 
 	var to hive.TaskOptions

@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"cmp"
 	"encoding/json/jsontext"
 	"encoding/json/v2"
 	"path/filepath"
@@ -190,7 +191,7 @@ func (o *LaunchOptions) lift() {
 	var rest []string
 	for i := 0; i < len(o.Extra); i++ {
 		flag, v, eq := strings.Cut(o.Extra[i], "=")
-		field := map[string]*string{"--model": &o.Model, "--effort": &o.Effort, "--remote-control": &o.RemoteControl}[flag]
+		field := map[string]*string{"--model": &o.Model, "--effort": &o.Effort, "--remote-control": &o.RemoteControl, "--rc": &o.RemoteControl}[flag]
 		if flag == "--" {
 			rest = append(rest, o.Extra[i:]...)
 			break
@@ -203,10 +204,7 @@ func (o *LaunchOptions) lift() {
 			i++
 			v = o.Extra[i]
 		}
-		if v == "" && flag == "--remote-control" { // its name is optional
-			v = CoordName
-		}
-		*field = v
+		*field = cmp.Or(v, *field) // Remote Control's name is optional
 	}
 	o.Extra = rest
 }

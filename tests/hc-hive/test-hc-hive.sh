@@ -12,8 +12,9 @@
 #      refused, and so is a revive of one just started. Nothing is typed into any prompt.
 #   2. drafts: a person's half-typed text in the coordinator's and in a drone's prompt survives a
 #      mail delivery that wakes the session.
-#   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
-#      prompt, and the recorded argv a resume starts from keeps it. So does --effort, from
+#   3. remote control: the coordinator always has it, a drone when asked; --remote-control reaches
+#      Claude Code's argv with its name, before the prompt, and the recorded argv a resume starts
+#      from keeps it. So does --effort, from
 #      HIVE_EFFORT (drones) and HIVE_COORD_EFFORT (the coordinator). The tools of
 #      HIVE_DRONE_DISALLOWED_TOOLS are gone from a drone's requests, also after a revive and beside
 #      a --disallowedTools given after --.
@@ -259,7 +260,7 @@ working() { [ "$(term "$1" '(d.get("status") or {}).get("state") or ""')" = work
 # and the drones d1, d2 and d3, briefed, answered and idle.
 swarm_up() {
   local t
-  sb env HIVE_COORD_EFFORT=high hc-hive coord-start --remote-control && wait_for 60 idle hive-coord || return 1
+  sb env HIVE_COORD_EFFORT=high hc-hive coord-start && wait_for 60 idle hive-coord || return 1
   COORD=$(json "$H/coord.json" 'd["terminal"]')
   for t in d1 d2 d3; do brief "$t" "$t first" "$SB/work/$t.md"; done
   sb hc-hive task d1 "$SB/work/d1.md" && sb env HIVE_EFFORT=medium hc-hive task d2 "$SB/work/d2.md" --remote-control &&
@@ -275,7 +276,7 @@ cd "$SB/work" || exit 2
 
 if part 1; then
 echo "=== 1. swarm: coordinator, two nested drones, brief -> report -> mail -> wake-up"
-check "coord-start" sb env HIVE_COORD_EFFORT=high hc-hive coord-start --remote-control
+check "coord-start" sb env HIVE_COORD_EFFORT=high hc-hive coord-start
 check "the coordinator settles" wait_for 60 idle hive-coord
 COORD=$(json "$H/coord.json" 'd["terminal"]')
 brief d1 "d1 first" "$SB/work/d1.md"
@@ -357,7 +358,7 @@ refused_effort() {
 }
 
 echo "=== 3. --remote-control passes through"
-check "the coordinator runs with --remote-control hive-coord" test "$(term hive-coord '" ".join(d["argv"])' | grep -c -- '--remote-control hive-coord')" = 1
+check "the coordinator runs, unasked, with --remote-control hive-coord" test "$(term hive-coord '" ".join(d["argv"])' | grep -c -- '--remote-control hive-coord')" = 1
 check "d2 runs with --remote-control d2 before its prompt" test "$(term d2 'd["argv"][d["argv"].index("--remote-control")+1]+" "+d["argv"][-2]')" = "d2 --"
 check "d2's recorded argv (what a resume starts) keeps it and holds no prompt" test "$(json "$H/drones/d2/meta.json" '("--remote-control" in d["argv"], "--" in d["argv"])')" = "(True, False)"
 
@@ -415,6 +416,7 @@ refused_with() { # refused_with <text> <command...>: fails in the sandbox and sa
 check "a task for a front no coordinator made is refused" refused_with "unknown front 'web'" hc-hive --front web task w1 "$SB/work/w1.md"
 check "coord-start --front web" sb hc-hive --front web coord-start
 check "the web coordinator settles" wait_for 60 idle hive-coord-web
+check "its Remote Control name tells its front" grep -q -- "--remote-control hive-coord-web$" <<<"$(term hive-coord-web '" ".join(d["argv"])')"
 check "the default coordinator still runs, the same terminal" same "$(term hive-coord 'd["address"]')" "$COORD"
 WCOORD=$(json "$W/coord.json" 'd["terminal"]')
 check "the web coordinator has a terminal of its own" test -n "$WCOORD" -a "$WCOORD" != "$COORD"
@@ -658,7 +660,7 @@ check "kill -9 its Claude Code alone" kill -9 "$(term "$STALE" 'd["pid"]')"
 bare_shell() { [ "$(fg_name "$1")" = bash ]; }
 check "its terminal falls back to a shell, still labelled coordinator" wait_for 30 bare_shell "$STALE"
 check "the label is still there" same "$(role "$STALE")" coordinator
-sb hc send "$STALE" 'hc-hive coord-start --remote-control --model sonnet -- --fallback-model haiku' >/dev/null # options 8c wants back
+sb hc send "$STALE" 'hc-hive coord-start --model sonnet -- --fallback-model haiku --rc mine' >/dev/null # options 8c wants back
 fresh() { local t; t=$(json "$H/coord.json" 'd["terminal"]') && [ "$t" != "$STALE" ] && [ "$(fg_name "$t")" = claude ] && idle "$t"; }
 check "coord-start typed into that shell starts a coordinator in a terminal of its own" wait_for 60 fresh
 check "in a new conversation, not the lost one" test "$(json "$H/coord.json" '(d["session_id"] != sys.argv[3], "--resume" in d["argv"])' "$sid_stale")" = "(True, False)"
@@ -726,7 +728,7 @@ two_restarts() {
   need "the same session runs again" wait_for 60 kept || return
   check "in a new terminal" test "$back" != "$FRESH"
   check "with the coordinator's settings and prompt" test "$(fg_argv "$back" | grep -- "--settings $H/coordinator-settings.json " | grep -c -- "--append-system-prompt-file $H/coord-prompt.md ")" = 1
-  check "and the options it was started with" test "$(fg_argv "$back" | grep -- '--model sonnet ' | grep -- '--remote-control hive-coord' | grep -c -- '--fallback-model haiku')" = 1
+  check "and the options it was started with" test "$(fg_argv "$back" | grep -- '--model sonnet ' | grep -- '--remote-control mine ' | grep -v hive-coord | grep -c -- '--fallback-model haiku')" = 1
   turns=$(turn "$back")
   sb hc send "$back" 'said after the two restarts' >/dev/null
   check "it answers" wait_for 60 turn_above "$back" "$turns"
