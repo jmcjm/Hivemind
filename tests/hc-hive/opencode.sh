@@ -1,4 +1,5 @@
-# tests/hc-hive/opencode.sh — section 16 of test-hc-hive.sh (sourced): drones on opencode.
+# tests/hc-hive/opencode.sh — section 16 of test-hc-hive.sh (sourced): drones on opencode. 16 to 16c
+# are part 6 of the suite, 16d to 16f are part 7.
 #
 # A real opencode against the stand-in API, as a provider of the sandbox's own opencode config. The
 # sandbox's ANTHROPIC_API_KEY gives opencode a second provider, whose default model must never run.
@@ -34,6 +35,7 @@ for e in map(json.loads,open(sys.argv[1])):
 print(sum(n.values()))' "$SB_API_LOG" "$1"; }
 declare -A SID # the session each drone had before anything was restarted
 
+if part 6; then
 ocbrief o1 "FAKE-RUN: printf 'STATUS: DONE\\n## Result\\no1 first\\n' > $H/drones/o1/report.md"
 check "no model: refused before anything starts" oc_refused 'needs a model' o1
 check "a model without a provider is refused" oc_refused 'takes <provider>/<model>' o1 --model fake-1
@@ -99,6 +101,21 @@ check "a revive of o6" sb hc-hive revive o6
 o6_again() { [ "$(o6_reports)" -gt "$o6_before" ]; }
 check "tries its brief again" wait_for 60 o6_again
 
+fi # part 6
+
+if part 7; then
+# oc_up: o1 and o2 as 16 and 16b leave them: briefed, their letters read, idle.
+oc_up() {
+  local n
+  for n in o1 o2; do ocbrief "$n" "FAKE-RUN: printf 'STATUS: DONE\\n## Result\\n$n first\\n' > $H/drones/$n/report.md"; done
+  sb env 'HIVE_OPENCODE_DENY=terraform apply*' hc-hive task o1 "$SB/work/o1.md" --engine opencode --cwd "$SB/work/oc" --model standin/fake-1 &&
+    octask o2 --model standin/fake-1 || return 1
+  for n in o1 o2; do
+    wait_for 60 acked "$n" && wait_for 60 mailbox_empty "$n" && wait_for 30 idle "$n" || return 1
+    SID[$n]=$(oc_sid "$n")
+  done
+}
+check "o1 and o2 come up" oc_up
 echo "--- 16d. restarts: back in the conversation, no brief twice"
 oc_back() { [ -n "${SID[$1]}" ] && [ "$(oc_argv "$1")" = "opencode --standalone --auto --session ${SID[$1]}" ] && idle "$1"; }
 # o7's record is out of reach from its start to the core's stop: all that opencode tells about its
@@ -195,3 +212,4 @@ check "and runs there" wait_for 60 has_file "$SB/work/o2.ran"
 check "o2 reads the ordinary letter" wait_for 60 mailbox_empty o2
 wait_for 30 idle o2
 check "its brief ran once, in spite of the unread task letter" test "$(wc -l <"$SB/work/o2.ran")" = 1
+fi # part 7

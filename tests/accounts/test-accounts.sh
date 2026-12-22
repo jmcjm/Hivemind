@@ -8,10 +8,22 @@
 # panel-heading-suffix.txt, whose weekly heading carries a promotion; the rest built in the same
 # layout by panel() below.
 # Without an argument it tests the hive of $HIVE_SKILL_DIR.
+# The sections are split into PARTS that need nothing from each other and run side by side, each
+# with a world of its own; '--part N' in front of the path runs one of them.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+PARTS=4
+if [ "${1:-}" != --part ]; then
+  . "$ROOT/tests/lib/parallel.sh"
+  HIVE_ARG=("$@")
+  one() { bash "$HERE/test-accounts.sh" --part "$1" "${HIVE_ARG[@]}"; }
+  parallel "$PARTS" one $(seq "$PARTS")
+  exit
+fi
+PART=$2; shift 2
+part() { [ "$1" -le "$PARTS" ] || { echo "part $1 of $PARTS never runs" >&2; exit 2; }; [ "$PART" = "$1" ]; }
 . "$ROOT/tests/lib/env.sh"
 if [ -n "${1:-}" ]; then HIVE="$(readlink -f "$1")"; hive_skill_dir "$ROOT" "$(dirname "$HIVE")" >/dev/null || exit 2
 else HIVE="$(hive_skill_dir "$ROOT")/hive" || exit 2; fi
@@ -110,6 +122,14 @@ SESSION_IN_2H="$(date -d '+2 hours' '+Resets %-I:%M%P (Europe/Berlin)')"
 WEEK_IN_3D="$(date -d '+3 days' '+Resets %b %-d, %-I%P (Europe/Berlin)')"
 WEEK_IN_3D_SHOWN="$(date -d '+3 days' '+%b %d %H:00')"
 
+three() { conf <<'EOF'
+max_age = 10
+account alpha    prio=1  week_threshold=90
+account beta     prio=2  week_threshold=90
+account default  prio=3  week_threshold=90
+EOF
+}
+if part 1; then
 # =============================================================================
 section "parser — the /usage panel"
 world
@@ -357,13 +377,6 @@ has "a cache that is not JSON counts as never measured" "usage: never measured" 
 # =============================================================================
 section "selection — hive accounts --pick (fresh cache, nothing is measured)"
 world
-three() { conf <<'EOF'
-max_age = 10
-account alpha    prio=1  week_threshold=90
-account beta     prio=2  week_threshold=90
-account default  prio=3  week_threshold=90
-EOF
-}
 three; cache alpha:60:10:3600:20:432000 beta:60:0:-:0:432000 default:60:0:-:0:432000
 run "$HIVE" accounts --pick
 eq "lowest prio under its threshold" "alpha — prio 1, session 10%, week 20%, under its threshold (week 90%)" "$OUT"
@@ -496,6 +509,8 @@ HIVE_ACCOUNT=beta run "$HIVE" accounts --pick
 eq "HIVE_ACCOUNT pins the account"               "beta — HIVE_ACCOUNT pins it; the automatic selection is off" "$OUT"
 eq "none of the picks above measured anything"   0 "$(sessions)"
 
+fi # part 1
+if part 2; then
 # =============================================================================
 section "measurement — hive accounts --refresh (stand-in tmux, fixture panels)"
 world
@@ -632,6 +647,8 @@ eq "an orphan with the old naming is swept too"  1 "$(grep -c -- "^kill hive-usa
 eq "the old naming of a live hive is left alone" 0 "$(grep -c -- "^kill hive-usage-$$\$" "$FAKE_TMUX_DIR/log")"
 eq "a session that only looks alike is left alone" 0 "$(grep -c -- "^kill hive-usage-notes\$" "$FAKE_TMUX_DIR/log")"
 
+fi # part 2
+if part 3; then
 # tmux matches a bare target by prefix. The session of account "ab" never comes up, and while "abc"
 # is still being measured the clean-up of "ab" fires: it must not reach into the session of "abc".
 world
@@ -783,6 +800,8 @@ eq "a hive killed mid-measurement started three sessions" 3 "$(sessions)"
 eq "a hive killed mid-measurement leaves no session behind" 3 "$(kills)"
 eq "a hive killed mid-measurement leaves no temp files"  0 "$(find "$T/tmp" -mindepth 1 | wc -l)"
 
+fi # part 3
+if part 4; then
 # =============================================================================
 section "spawn and revive (stand-in herdr)"
 world
@@ -961,6 +980,8 @@ eq "accounts.conf is a directory: spawn is refused" 1 "$RC"
 has "accounts.conf is a directory: spawn says why" "$HIVE_DIR/accounts.conf cannot be read" "$ERR"
 eq "accounts.conf is a directory: no workspace is created" "$n" "$(spawned)"
 
+fi # part 4
+if part 1; then
 # =============================================================================
 section "week only — a /usage panel without a session limit"
 world
@@ -1093,6 +1114,7 @@ models alpha '[]'
 run "$HIVE" accounts
 like "no column while no enabled account has a model week" '^ACCOUNT +ENGINE +PRIO +THRESHOLD +EMAIL +WEEK +WEEK RESET +STATUS$' "$(sed -n 2p <<<"$OUT")"
 
+fi # part 1
 # =============================================================================
 printf '\n%d passed, %d failed, %d skipped\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" = 0 ]

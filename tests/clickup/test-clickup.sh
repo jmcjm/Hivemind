@@ -13,10 +13,34 @@
 # 'hive plugin run clickup sync'. Both binaries are built from this checkout with CGO_ENABLED=0 go
 # build, unless HIVE_CLICKUP_BIN / HIVE_CLICKUP_FAKE_BIN name prebuilt ones. What needs a library
 # call rather than the binary runs as Go tests (plugins/clickup/parity_*_test.go).
+#
+# The sections are split into PARTS that need nothing from each other and run side by side, each
+# with a ClickUp and a hive of its own; '--part N' in front of the skill dir runs one of them.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
+PARTS=5
+if [ "${1:-}" != --part ]; then
+  . "$ROOT/tests/lib/parallel.sh"
+  BIN="$(mktemp -d)" || exit 2
+  trap 'rm -rf "$BIN"' EXIT
+  # Built once for all the parts.
+  if [ -z "${HIVE_CLICKUP_BIN:-}" ]; then
+    (cd "$ROOT" && CGO_ENABLED=0 go build -o "$BIN/hive-clickup" ./cmd/hive-clickup) || { echo "cannot build hive-clickup" >&2; exit 2; }
+    export HIVE_CLICKUP_BIN="$BIN/hive-clickup"
+  fi
+  if [ -z "${HIVE_CLICKUP_FAKE_BIN:-}" ]; then
+    (cd "$ROOT" && CGO_ENABLED=0 go build -o "$BIN/fakecu" ./tests/clickup/fakecu) || { echo "cannot build fakecu" >&2; exit 2; }
+    export HIVE_CLICKUP_FAKE_BIN="$BIN/fakecu"
+  fi
+  SKILL_ARG=("$@")
+  one() { bash "$HERE/test-clickup.sh" --part "$1" "${SKILL_ARG[@]}"; }
+  parallel "$PARTS" one $(seq "$PARTS")
+  exit
+fi
+PART=$2; shift 2
+part() { [ "$1" -le "$PARTS" ] || { echo "part $1 of $PARTS never runs" >&2; exit 2; }; [ "$PART" = "$1" ]; }
 # Read before env.sh drops every HIVE_* variable.
 CU_BIN_IN="${HIVE_CLICKUP_BIN:-}" CU_FAKE_IN="${HIVE_CLICKUP_FAKE_BIN:-}"
 . "$HERE/../lib/env.sh"
@@ -153,6 +177,7 @@ queue_start() {  # queue_start <task> <drone> <at> [modules] — a start record 
 }
 nstarts() { find "$CU/starts" -maxdepth 1 -name '*.json' ! -name '.*' | wc -l; }
 
+if part 1; then
 # =============================================================================
 section "tracking off: no config, no ClickUp"
 mkdrone d0 p0 working
@@ -173,6 +198,7 @@ has "drone-ping sends the plain end-of-turn letter" "finished a turn (report: DO
 hasnt "without a word about ClickUp" "ClickUp" "$(subjects)"
 
 # --- turn tracking on ---------------------------------------------------------
+fi # part 1
 mkdir -p "$CU"
 cat > "$CU/config" <<EOF
 # test config
@@ -224,6 +250,7 @@ mktask ttwo001 backlog "front-default,area-billing,area-other,mod-db" "Task with
 mktask tsub001 ready "front-default,area-billing,mod-db" "Invoices: rounding subtask" tref001
 mktask tana001 backlog "front-default,area-other,mod-infra,type-analysis" "Analysis: cluster costs"
 
+if part 1; then
 # =============================================================================
 section "config"
 cp "$CU/config" "$T/config.good"
@@ -699,6 +726,13 @@ eq "and the queue is empty" 0 "$(ls "$CU/starts" | wc -l)"
 cp "$T/start.json" "$CU/starts/"; n=$(ncomments thold01); sync_now
 eq "a replay of the same start adds nothing (its marker)" "$n" "$(ncomments thold01)"
 eq "and leaves the queue" 0 "$(ls "$CU/starts" | wc -l)"
+fi # part 1
+if [ "$PART" != 1 ]; then  # what the later parts take from part 1: a task in review, a drone, a filled cache
+  mktask trev001 "in review" "front-default,area-other,mod-docs" "Docs: in review already"
+  mkdrone d3 p3 working
+  "$HIVE" ct sync >/dev/null 2>&1
+fi
+if part 2; then
 section "hive task: a network that drops packets"
 touch "$FAKE_CU/hang"
 mkdrone d5 p5 working
@@ -767,6 +801,8 @@ for slow in 1 0.6; do
 done
 rm -f "$FAKE_CU"/tasks/tmany0?.json
 "$HIVE" ct sync >/dev/null 2>&1
+fi # part 2
+if part 3; then
 section "hive task: the budget runs out while a note is looked for"
 mkdrone q6 pq6 working
 brief "$T/bq6" "# Late look" "ClickUp: tana001" "Modules: docs" "Impact: none" "Collision checked: trev001 — other pages"
@@ -947,6 +983,8 @@ has "saying the start writes are lost" "could not queue the start writes of tcu0
 eq "and leaves no record behind" "0 0" "$(nstarts) $(find "$CU/starts" -name '.*' | wc -l)"
 rm -f "$FAKE_PANES/pkj.status" "$FAKE_PANES/pe1.status"
 # The retry guard: Go test TestParityRetryGuard (plugins/clickup/parity_retryguard_test.go).
+fi # part 3
+if part 4; then
 section "hive task: HIVE_NO_CLICKUP"
 n=$(nrequests)
 brief "$T/b4" "# Helper" "Look around."
@@ -1249,6 +1287,8 @@ eq "with every rule off it refuses" 1 "$RC"
 has "and says why" "no stale rule configured" "$ERR"
 sed -i 's/^stale_hold_to =$/stale_hold_to = cancelled/; /^stale_testing =$/d' "$CU/config"
 
+fi # part 4
+if part 5; then
 # =============================================================================
 section "ct todo"
 mktask td01 ready "front-default,area-other,mod-docs" "Epic without a checklist"
@@ -1688,16 +1728,19 @@ done
 wait "$bg"; rm -f "$FAKE_CU/slow"
 if [ -z "$seen" ]; then bad "never in curl's argv" "no hive-clickup process was seen asking ClickUp"
 else hasnt "never in curl's argv" "pk_fake_SECRET_TOKEN" "$seen"; fi
+fi # part 5
 hasnt "never in a letter" "pk_fake_SECRET_TOKEN" "$(cat "$HIVE_DIR"/mail/*/*.json "$HIVE_DIR"/fronts/*/mail/*/*.json 2>/dev/null)"
 hasnt "never in the log" "pk_fake_SECRET_TOKEN" "$(cat "$CU/sync.log")"
 hasnt "never in a brief or meta" "pk_fake_SECRET_TOKEN" "$(cat "$HIVE_DIR"/drones/*/brief.md "$HIVE_DIR"/drones/*/meta.json 2>/dev/null)"
 # Go keeps the token in memory and makes no private directory; it is not copied to any file
 # either: no text file under the test's directory holds it but the two token files the test wrote.
 eq "the private directories are gone" "0 0" "$(find "$TMPDIR" -maxdepth 1 -name 'hive-cu.*' | wc -l) $(grep -rlIF pk_fake_SECRET_TOKEN "$T" | grep -vxF -e "$T/token" -e "$T/tok=" | wc -l)"
+if part 5; then
 printf 'pk_other\n' > "$T/token"
 run "$HIVE" ct show thold01
 eq "a rejected token is 'unavailable'" 1 "$RC"
 has "and says so" "the token was rejected" "$ERR"
+fi # part 5
 
 printf '\n%s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" = 0 ]

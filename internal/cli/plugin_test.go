@@ -190,6 +190,7 @@ func TestPluginGate(t *testing.T) {
 			old := "# the previous task\n"
 			os.WriteFile(filepath.Join(d, "drones/beta/brief.md"), []byte(old), 0o644)
 			t.Setenv("FAKE_AGENT_STATUS", "working") // queued: no polling for delivery
+			hiveBinary(t)                            // built before the clock starts
 			start := time.Now()
 			code, out, errs := hiveExec(t, "", "task", "beta", writeBrief(t, d, r.brief))
 			if code != r.code || !strings.Contains(errs, r.stderr) {
