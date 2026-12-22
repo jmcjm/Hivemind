@@ -54,12 +54,13 @@ func (e *Env) coordPrompt() (string, error) {
 	return withSlot(withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), style), nil
 }
 
-// siteDirs are where the owner's style files are looked for: the front's coordinator home,
-// hc-hive's, then today's hive's, so one copy serves both hives.
+// siteDirs are where the owner's style files are looked for: the front's coordinator home in
+// hc-hive, then in today's hive, then the default front's in the same order, so one copy serves
+// both hives and a front's own file beats the common one.
 func (e *Env) siteDirs() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, d := range []string{e.coordHome(), e.Machine.CoordHome, e.Shared.CoordHome} {
+	for _, d := range []string{e.coordHome(), filepath.Join(e.Shared.CoordHome, e.Front.Name), e.Machine.CoordHome, e.Shared.CoordHome} {
 		if d != "" && !seen[d] {
 			seen[d] = true
 			out = append(out, d)

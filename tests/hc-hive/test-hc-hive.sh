@@ -703,7 +703,8 @@ P=$H/fronts/par
 mkdir -p "$S/coord" "$H/coord"
 printf 'STYLE-CARD line one\nSTYLE-CARD-RULE on a later line\n' >"$S/coord/style.md" # today's home: the shared fallback
 printf '  PROMPT-REMINDER-LINE keep it short  \nsecond line is ignored\n' >"$H/coord/prompt-reminder.txt"
-printf 'MAIL-REMINDER-LINE\n' >"$S/coord/mail-reminder.txt"
+mkdir -p "$S/coord/par" && printf 'MAIL-REMINDER-LINE\n' >"$S/coord/par/mail-reminder.txt" # today's home of front par
+printf 'MAIL-REMINDER-COMMON\n' >"$S/coord/mail-reminder.txt"
 check "coord-start --front par" sb hc-hive --front par coord-start
 check "the par coordinator settles" wait_for 60 idle hive-coord-par
 settings_of() {
@@ -731,7 +732,7 @@ check "the prompt reminder rode along with it, trimmed, first line only" in_coor
 tp=$(turn hive-coord-par)
 check "a letter to the par coordinator" sb env HIVE_DRONE=px HIVE_FRONT=par hc-hive send coord 'hello par' --body x
 check "the coordinator is woken" wait_for 60 turn_above hive-coord-par "$tp"
-check "its HIVE-MAIL line carries the mail reminder" in_coord 'hello par — run: hc-hive inbox — MAIL-REMINDER-LINE'
+check "its HIVE-MAIL line carries the mail reminder of its own front in today's hive" in_coord 'hello par — run: hc-hive inbox — MAIL-REMINDER-LINE'
 check "today's coord-start-alarm stayed silent in every hc-hive session of this suite" test ! -s "$SB/alarm.log"
 [ -s "$SB/alarm.log" ] && sed 's/^/      /' "$SB/alarm.log"
 # Today's hive run in the coordinator's terminal: its environment, today's hive on PATH.
