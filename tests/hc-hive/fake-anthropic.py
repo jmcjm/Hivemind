@@ -209,6 +209,7 @@ class Handler(BaseHTTPRequestHandler):
             with LOCK:
                 STATE[conversation(req, session)]["pending"] = {"id": tool_id, "kind": kind}
         self.record({"method": "POST", "model": req.get("model"), "tools": bool(req.get("tools")),
+                     "tool_names": [t.get("name") for t in req.get("tools") or []],
                      "system_has_coordinator": "hc-hive coordinator" in system_text(req),
                      "user_texts": [t[:400] for t in user_texts], "system_texts": [t[:400] for t in system_texts], "wakes": [w for t in system_texts for w in WAKE.findall(t)],
                      "session": session, "marks": sorted(set(re.findall(r"MARK-[A-Z]+", system_text(req)))),

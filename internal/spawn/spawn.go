@@ -68,23 +68,6 @@ func (e *Env) machine() paths.Machine { return e.Front.Machine }
 // Model is the model drones run: HIVE_MODEL, default opus.
 func (e *Env) Model() string { return e.Cfg.String("HIVE_MODEL", "opus") }
 
-// DisallowedTools are the tools a drone runs without: HIVE_DRONE_DISALLOWED_TOOLS (comma list),
-// default PushNotification, so a drone cannot reach the human's phone or desktop on its own. Set
-// to the empty string it removes none.
-func (e *Env) DisallowedTools() []string {
-	v, ok := e.Cfg.Get("HIVE_DRONE_DISALLOWED_TOOLS")
-	if !ok {
-		v = "PushNotification"
-	}
-	var out []string
-	for _, t := range strings.Split(v, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
-
 // CheckLayout refuses a HIVE_DRONE_LAYOUT spawn could not honour; callers check it before they
 // close anything.
 func (e *Env) CheckLayout() error {
@@ -721,7 +704,7 @@ func fileExists(p string) bool {
 // droneTools are the tools drone name is to lose: HIVE_DRONE_DISALLOWED_TOOLS and what the plugins
 // add to it.
 func (e *Env) droneTools(ctx context.Context, name string) []string {
-	tools := e.DisallowedTools()
+	tools := engine.DisallowedTools(e.Cfg.Get)
 	for _, t := range e.pluginTools(ctx, name) {
 		if !slices.Contains(tools, t) {
 			tools = append(tools, t)

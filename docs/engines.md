@@ -12,6 +12,12 @@ as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULE
 `HIVE_CODEX_DENY` add glob patterns. The deny list is a safety net. The brief's boundaries still
 apply.
 
+In `hc-hive`, `HIVE_DRONE_DISALLOWED_TOOLS` works for Claude Code drones as in hive: a comma list,
+passed as `--disallowedTools`. Unset it is `PushNotification`; an empty value in `hive.conf` removes
+no tool. The list is recorded with the drone. `hc-hive revive` keeps it and adds the current one when
+that differs, so a tool comes back only with a new start (`hc kill`, then `task`). A
+`--disallowedTools` of your own after `--` adds to the setting and cannot undo it.
+
 ## opencode
 
 ```bash
