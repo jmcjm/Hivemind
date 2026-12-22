@@ -34,10 +34,11 @@ print(sum(sys.argv[3] in t for t in last["user_texts"] if t.startswith("──")
 read_once() { [ "$(read_times "$1" "$2")" = 1 ]; }
 far_sid() { json "$OUT/drones/$1/meta.json" 'd["session_id"]'; }
 coord_sid() { json "$H/coord.json" 'd["session_id"]'; }
+line_pids() { ps -eo pid=,args= | awk -v b="$SB/box/bin/herdr-core" '$2 == b && $3 == "connect" {print $1}'; }
 cut_line() {
   mv "$SB/box/via" "$SB/box/via.on" && printf '#!/bin/sh\necho cut >&2\nexit 255\n' >"$SB/box/via" && chmod +x "$SB/box/via"
   local p
-  for p in $(ps -eo pid=,args= | awk -v b="$SB/box/bin/herdr-core" '$2 == b && $3 == "connect" {print $1}'); do kill -9 "$p"; done
+  for p in $(line_pids); do kill -9 "$p"; done
 }
 join_line() { mv "$SB/box/via.on" "$SB/box/via"; }
 connected() { [ "$(sb hc machine ls --json | json - '[m["state"] for m in d["machines"] if m["name"] == "'"${1:-box}"'"][0]')" = connected ]; }
@@ -179,6 +180,19 @@ check "task far4" remote far4
 check "far4 works" wait_for 60 working box/far4
 check "hc kill box/far4" sb hc kill box/far4
 check "the coordinator is told far4 died without a report" wait_for 60 read_letter far4 died 'died without a report'
+rbrief near 'FAKE-RUN: sleep 600'
+check "a drone here" sb hc-hive task near "$SB/work/near.md"
+check "which works" wait_for 60 working near
+frozen=$(line_pids)
+check "the line freezes, and nobody notices yet" kill -STOP $frozen
+# far4 as a start that was never answered, long ago: every look asks box for its mail.
+python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p)); d.update(terminal="", session_id="0"*8, started="2026-01-01T00:00:00Z"); json.dump(d, open(p, "w"))' "$H/drones/far4/meta.json"
+check "the drone here is killed" sb hc kill near
+near_died() { [ "$(letter_in near died 'died without a report')" = 1 ]; }
+check "the coordinator is told without waiting for box" wait_for 8 near_died
+kill -CONT $frozen
+check "and of far4 once box answers" wait_for 90 read_letter far4 died 'it never started, or is gone again'
+wait_for 60 connected
 rbrief far5 "FAKE-RUN: while [ ! -e $FW/go5 ]; do sleep 0.2; done
 $(done_with far5 'far5 first')
 FAKE-RUN: sleep 600"

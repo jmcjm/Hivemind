@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -607,7 +608,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	}
 	if d, _ := e.drone(name); d.remote() {
 		ctx, cancel := e.ctx()
-		e.followMachines(ctx)
+		e.followMachines(ctx, new(sync.Mutex))
 		cancel()
 	}
 	// A running drone keeps its engine, and so does one that ended on another engine than Claude

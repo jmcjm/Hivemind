@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/brief"
@@ -417,8 +418,8 @@ func (e *Env) startedAs(ctx context.Context, m core.Machine, s *Session) (core.T
 }
 
 // followMachines brings the records of drones on other machines up to date: the address of one whose
-// machine was renamed, the terminal of one whose start was never answered.
-func (e *Env) followMachines(ctx context.Context) {
+// machine was renamed, the terminal of one whose start was never answered. busy is as in reconcileFar.
+func (e *Env) followMachines(ctx context.Context, busy sync.Locker) {
 	var ms []core.Machine
 	for _, name := range e.droneNames() {
 		d, _ := e.drone(name)
@@ -448,13 +449,12 @@ func (e *Env) followMachines(ctx context.Context) {
 			case found:
 				d.Terminal = t.Address
 			case err == nil && !d.starting(e.Now()) && e.ended(name) != d.SessionID && e.lastMail(d):
-				if now, _ := e.drone(name); now == nil || now.SessionID != d.SessionID || now.Terminal != "" {
-					continue // found or given a new task meanwhile
-				}
-				e.markEnded(name, d.SessionID)
-				if !reported(e.Front.DroneDir(name)) {
-					e.died(name, "the line to "+d.Machine+" broke at its start, and it is not there: it never started, or is gone again", "Start it again: hc-hive task "+name+" <brief>")
-				}
+				e.ifStill(ctx, busy, name, d, func() {
+					e.markEnded(name, d.SessionID)
+					if !reported(e.Front.DroneDir(name)) {
+						e.died(name, "the line to "+d.Machine+" broke at its start, and it is not there: it never started, or is gone again", "Start it again: hc-hive task "+name+" <brief>")
+					}
+				})
 			}
 		}
 		if d.Machine == was.Machine && d.Terminal == was.Terminal {
