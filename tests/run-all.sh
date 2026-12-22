@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # tests/run-all.sh — every suite, one exit code: 0 when all passed.
-# Usage: tests/run-all.sh [suite...]   (default: all of them, in the order below)
+# Usage: tests/run-all.sh [suite...]   (default: all of them; reported in the order below)
 # HIVE_SKILL_DIR names the skill directory under test, a stage of 'hive install --stage <dir>' (see
 # tests/lib/env.sh). Unset, this builds cmd/hive of this checkout (CGO_ENABLED=0) and writes a stage of
 # it into a throwaway directory first.
@@ -8,6 +8,8 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
+
+. "$ROOT/tests/lib/parallel.sh"
 
 # name → command, relative to the repo root. Optional suites run only when their script exists.
 declare -A SUITE=(
@@ -27,6 +29,7 @@ if [ $# -gt 0 ]; then
   ORDER=("$@")
 fi
 
+STAGE_TMP=""
 if [ -z "${HIVE_SKILL_DIR:-}" ]; then
   STAGE_TMP="$(mktemp -d)" || exit 2
   trap 'rm -rf "$STAGE_TMP"' EXIT
@@ -37,30 +40,33 @@ if [ -z "${HIVE_SKILL_DIR:-}" ]; then
 fi
 
 limit="${HIVE_SUITE_TIMEOUT:-1800}"
-declare -a results=()
-failed=0
-for s in "${ORDER[@]}"; do
+RESULTS="$(mktemp -d)" || exit 2
+trap 'rm -rf "$RESULTS" "$STAGE_TMP"' EXIT
+
+suite() {  # suite <name> — runs it and leaves its line of the summary
+  local s=$1 start=$SECONDS rc took
+  local -a cmd
   read -r -a cmd <<<"${SUITE[$s]}"
   if [ ! -f "$ROOT/${cmd[0]}" ]; then
-    results+=("skip  $s (no ${cmd[0]})")
-    continue
+    echo "skip  $s (no ${cmd[0]})" >"$RESULTS/$s"
+    return 0
   fi
   printf '\n=== %s: %s\n' "$s" "${SUITE[$s]}"
-  start=$SECONDS
   timeout -k 10 "$limit" bash "$ROOT/${cmd[0]}" "${cmd[@]:1}"
   rc=$?
   took=$((SECONDS - start))
-  if [ "$rc" = 0 ]; then
-    results+=("ok    $s (${took}s)")
-  else
-    failed=1
-    case "$rc" in
-      124|137) results+=("FAIL  $s (timed out after ${limit}s)") ;;
-      *)       results+=("FAIL  $s (exit $rc, ${took}s)") ;;
-    esac
-  fi
-done
+  case "$rc" in
+    0)       echo "ok    $s (${took}s)" ;;
+    124|137) echo "FAIL  $s (timed out after ${limit}s)" ;;
+    *)       echo "FAIL  $s (exit $rc, ${took}s)" ;;
+  esac >"$RESULTS/$s"
+  return "$rc"
+}
+
+# Every suite works in throwaway directories of its own, so they all run at once.
+parallel "${#ORDER[@]}" suite "${ORDER[@]}"
+failed=$?
 
 printf '\n=== summary\n'
-printf '%s\n' "${results[@]}"
+for s in "${ORDER[@]}"; do cat "$RESULTS/$s" 2>/dev/null || echo "FAIL  $s (did not finish)"; done
 exit "$failed"

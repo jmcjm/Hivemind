@@ -8,9 +8,9 @@ set -uo pipefail
 
 ROOT="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/.." && pwd)"
 . "$ROOT/tests/lib/env.sh"
+. "$ROOT/tests/lib/parallel.sh"
 SKILL="$(hive_skill_dir "$ROOT")" || exit 2
 HIVE="$SKILL/hive"
-FAILED=0
 # What a coordinator without a listener is told: nothing to arm by hand.
 ARM="it arms itself through the coordinator's hooks"
 
@@ -97,8 +97,9 @@ assert_count()        { local n; n=$(grep -cF -- "$2" "$1"); [ "$n" = "$3" ] || 
 run() {  # run <test-function>
   setup
   "$1"
-  if [ "$TEST_OK" = 1 ]; then echo "ok   $1"; else echo "FAIL $1"; FAILED=1; fi
+  if [ "$TEST_OK" = 1 ]; then echo "ok   $1"; else echo "FAIL $1"; fi
   teardown
+  [ "$TEST_OK" = 1 ]
 }
 
 # --- hive watch ------------------------------------------------------------
@@ -2392,5 +2393,5 @@ ORIG_PATH="$PATH"
 if [ $# -gt 0 ]; then tests=("$@"); else
   mapfile -t tests < <(declare -F | awk '{print $3}' | grep '^t_')
 fi
-for t in "${tests[@]}"; do run "$t"; done
-exit "$FAILED"
+# Every test has a HOME and a HIVE_DIR of its own.
+parallel 12 run "${tests[@]}"
