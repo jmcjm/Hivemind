@@ -93,7 +93,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	}
 	how := "in its conversation"
 	if d.waitsForBrief() {
-		how = "with its brief, which had not reached it"
+		how = "with its brief, which opencode had not confirmed"
 	}
 	fmt.Fprintf(e.Out, "revive: drone %s back in %s, %s (session %s, %s)\n", name, d.Terminal, how, d.SessionID, l.where)
 	e.emit(hiveplugin.EventDroneSpawned, name, map[string]any{"resumed": true, "engine": d.engineName(), "cwd": d.Cwd, "account": d.Account})

@@ -50,8 +50,10 @@ does not run on another one.
   whatever restarts in between. It announces loud letters in the session with a message of its own,
   also in the middle of a turn: one line for all that arrived together, and possibly a second time
   after a crash. Quiet letters wait in the mailbox, as for a Claude Code drone.
-- The three settings above, when they come from the environment of `hc-hive task`, are recorded with
-  the drone and hold for every later start of it. Those in `hive.conf` are read anew at each start.
+- `hc-hive task` records the three settings above with the drone, from its environment or
+  `hive.conf`, and they hold for every later start of it. opencode takes them only at its start: a
+  task that finds them changed while the drone runs is refused. `hc kill` the drone, then give the
+  task again.
 - A drone whose brief did not get in (an unknown model, say) reports it. `hc-hive revive` tries the
   same again; for another model or brief, `hc kill` it and give it the task anew.
 - `hc-hive task` for a drone that ended keeps its engine and model unless `--engine` says otherwise.

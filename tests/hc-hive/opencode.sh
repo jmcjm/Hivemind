@@ -53,6 +53,8 @@ SID[o1]=$(oc_sid o1)
 ocbrief o1b 'FAKE-RUN: true'
 sb hc-hive task o1 "$SB/work/o1b.md" --model standin/other >"$SB/refusal.txt" 2>&1
 check "another --model for the running o1 is refused" grep -q 'o1 runs on standin/fake-1' "$SB/refusal.txt"
+sb hc-hive task o1 "$SB/work/o1b.md" >"$SB/refusal.txt" 2>&1
+check "so is a task without the deny list o1 was started with" grep -q 'another HIVE_OPENCODE_DENY.*hc kill o1' "$SB/refusal.txt"
 
 ocbrief o6 'FAKE-RUN: true'
 check "task o6, on a model opencode does not know" octask o6 --model standin/nope
@@ -91,7 +93,11 @@ check "and o6 ran on no other" test "$(briefs o6)" = 0
 check "the letter says the way out" oc_letter o6 done 'hc kill o6, then hc-hive task o6'
 sb hc-hive task o6 "$SB/work/o6.md" >"$SB/refusal.txt" 2>&1
 check "so does a refused task" grep -q 'has not taken its brief yet.*hc kill o6' "$SB/refusal.txt"
-check "a revive of o6 tries its brief again" sb hc-hive revive o6
+o6_reports() { grep -ls 'opencode knows no model standin/nope' "$H/mail/coord/"*.json "$H/mail/.archive/"*.json 2>/dev/null | wc -l; }
+o6_before=$(o6_reports)
+check "a revive of o6" sb hc-hive revive o6
+o6_again() { [ "$(o6_reports)" -gt "$o6_before" ]; }
+check "tries its brief again" wait_for 60 o6_again
 
 echo "--- 16d. restarts: back in the conversation, no brief twice"
 oc_back() { [ -n "${SID[$1]}" ] && [ "$(oc_argv "$1")" = "opencode --standalone --auto --session ${SID[$1]}" ] && idle "$1"; }
@@ -102,7 +108,10 @@ check "task o7" octask o7 --model standin/fake-1
 flock "$H/drones/o7/.meta-lock" sleep 300 &
 o7_lock=$!
 check "o7 runs its brief" wait_for 60 has_file "$SB/work/o7.ran"
+check "a letter for o7" sb hc-hive send o7 'while its record is locked' --body x
+check "o7 hears it, though its brief is not on record as taken" wait_for 20 mailbox_empty o7
 wait_for 30 idle o7
+check "  which it is not" test "$(json "$H/drones/o7/meta.json" 'd.get("briefed", False)')" = False
 check "the core stops" sb hc server stop
 pkill -P "$o7_lock"; kill "$o7_lock" 2>/dev/null
 check "a letter for o1 while it is down" sb hc-hive send o1 'oc while down' --body x
@@ -119,7 +128,7 @@ SID[o7]=$(oc_sid o7)
 sleep 10 # the core's rapid-loss guard, as in section 6
 check "kill -9 of the core, its holders and the agents" kill -9 $(sb hc server status | json - '" ".join(str(p) for p in [d["pid"]] + [h["pid"] for h in d["holders"]])') $(term o1 'd["pid"]') $(term o2 'd["pid"]')
 sleep 1
-check "the core starts" sb hc server start
+check "the core starts, with a deny list in its environment" sb env 'HIVE_OPENCODE_DENY=core-env*' hc server start
 check "o1 comes back again" wait_for 60 oc_back o1
 check "o7 too" wait_for 60 oc_back o7
 check "still one brief each" test "$(briefs o1) $(briefs o2) $(briefs o7)" = "1 1 1"
@@ -132,10 +141,11 @@ check "a lone kill -9 of o1's opencode" kill -9 "$(term o1 '(d.get("foreground")
 check "the coordinator is told it was revived" wait_for 60 oc_letter o1 died 'revived in'
 check "o1 is back in its conversation, in a new terminal" wait_for 60 oc_back o1
 check "  the old one is gone" test "$(term o1 'd["address"]')" != "$o1_t"
-o1_denies() { tr '\0' '\n' <"/proc/$(term o1 '(d.get("foreground") or d)["pid"]')/environ" | grep '^OPENCODE_CONFIG_CONTENT' | grep -q 'terraform apply'; }
-check "  with the denied commands its task was given" o1_denies
-sb env HC_HIVE_ROLE=drone HIVE_DRONE=o1 HC_TERMINAL_ID="$o1_t" hc-hive hook drone-event failed <<<'{"message": "LATE-NEWS", "session_id": "ses_x"}'
-check "a late event of the old terminal is no letter" test -z "$(grep -rl LATE-NEWS "$H/mail")"
+denies() { tr '\0' '\n' <"/proc/$(term "$1" '(d.get("foreground") or d)["pid"]')/environ" | grep '^OPENCODE_CONFIG_CONTENT' | grep -q -- "$2"; }
+check "  with the denied commands its task was given" denies o1 'terraform apply'
+o1_event() { sb env HC_HIVE_ROLE=drone HIVE_DRONE=o1 HC_TERMINAL_ID="$1" hc-hive hook drone-event failed <<<"{\"message\": \"LATE-NEWS\", \"session_id\": \"${SID[o1]}\"}" && grep -rl LATE-NEWS "$H/mail" | wc -l; }
+check "a late event of the old terminal is no letter" test "$(o1_event "$o1_t")" = 0
+check "the same event of the new one is" test "$(o1_event "$(term o1 'd["address"]')")" = 1
 mkdir -p "$SB/oldbin" && printf '#!/bin/sh\necho 1.0.0\n' >"$SB/oldbin/opencode" && chmod +x "$SB/oldbin/opencode"
 OLDPATH="PATH=$SB/oldbin:$SB/bin:/usr/local/bin:/usr/bin:/bin"
 o1_t=$(term o1 'd["address"]')
@@ -143,9 +153,13 @@ sb env "$OLDPATH" hc-hive revive o1 >"$SB/refusal.txt" 2>&1
 check "a revive that could not start opencode is refused" grep -q 'opencode 1.0.0 is too old' "$SB/refusal.txt"
 check "  and o1 still runs where it was" test "$(oc_argv o1 | cut -d' ' -f1) $(term o1 'd["address"]')" = "opencode $o1_t"
 ocbrief o5 'FAKE-RUN: sleep 60'
+echo 'HIVE_OPENCODE_DENY=file-deny*' >"$H/hive.conf"
 check "task o5" octask o5 --model standin/fake-1
+: >"$H/hive.conf"
 o5_works() { [ "$(term o5 '(d.get("status") or {}).get("state") or ""')" = working ]; }
 check "o5 works" wait_for 30 o5_works
+check "under the deny list its task found" denies o5 file-deny
+check "  not the one in the core's environment" eval '! denies o5 core-env'
 SID[o5]=$(oc_sid o5)
 check "hc kill o5" sb hc kill o5
 check "a died letter" wait_for 60 oc_letter o5 died 'died without a report: killed'
@@ -166,13 +180,18 @@ esac
 EOF
 chmod +x "$H/plugins/bin/hive-latekill"
 echo HIVE_PLUGINS=latekill >"$H/hive.conf"
-ocbrief o2 "FAKE-RUN: echo again >$SB/work/o2.ran"
+ocbrief o2 "FAKE-RUN: echo again >>$SB/work/o2.ran"
 wait_for 60 idle o2
 sb env "$OLDPATH" hc-hive task o2 "$SB/work/o2.md" >"$SB/refusal.txt" 2>&1
 check "a drone that ends under a task gets the checks of a start" grep -q 'opencode 1.0.0 is too old.*nothing started' "$SB/refusal.txt"
 : >"$H/hive.conf"
+# What a task left that o2 was killed over before it read the letter.
+mkdir -p "$H/mail/o2"
+printf '{"ts": "2026-01-01 00:00:00", "from": "coord", "to": "o2", "kind": "task", "subject": "new task", "body": "Read %s/drones/o2/brief.md and carry out the task it describes."}\n' "$H" >"$H/mail/o2/1-coord.json"
+check "an ordinary letter for o2" sb hc-hive send o2 'stays' --body x
 check "a task for the ended o2, without --engine" sb hc-hive task o2 "$SB/work/o2.md" --cwd "$SB/work/oc" >"$SB/o2.out"
 check "says that it stays on opencode and its model" grep -q 'o2 stays on opencode, model standin/fake-1' "$SB/o2.out"
 check "and runs there" wait_for 60 has_file "$SB/work/o2.ran"
-o6_twice() { [ "$(grep -ls 'opencode knows no model standin/nope' "$H/mail/coord/"*.json "$H/mail/.archive/"*.json 2>/dev/null | wc -l)" -ge 2 ]; }
-check "the revived o6 reported its model again" wait_for 40 o6_twice
+check "o2 reads the ordinary letter" wait_for 60 mailbox_empty o2
+wait_for 30 idle o2
+check "its brief ran once, in spite of the unread task letter" test "$(wc -l <"$SB/work/o2.ran")" = 1

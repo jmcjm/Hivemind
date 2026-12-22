@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -390,7 +391,7 @@ func (e *Env) start(name string, coord *Session, eng droneEngine, o TaskOptions,
 		return Die("task: cannot create %s: %v", dir, err)
 	}
 	s := &Session{Name: name, Role: RoleDrone, Prompt: prompt, Cwd: cwdOr(o.Cwd), Account: account,
-		Task: brief.Title(mustRead(filepath.Join(dir, "brief.md")))}
+		Settings: eng.settings(e), Task: brief.Title(mustRead(filepath.Join(dir, "brief.md")))}
 	l, err := eng.start(e, s, o, accDir)
 	if err != nil {
 		return err
@@ -411,16 +412,52 @@ func (e *Env) start(name string, coord *Session, eng droneEngine, o TaskOptions,
 
 // taskLetterWaits reports whether drone name's mailbox still holds a task letter.
 func (e *Env) taskLetterWaits(name string) bool {
+	return slices.ContainsFunc(mail.List(e.Front.Mailbox(name)), isTaskLetter)
+}
+
+// retireTaskLetters archives the task letters drone name never read, before a start with a new
+// brief: they point at the same brief.md, and its ear would have it run a second time. Other mail
+// stays.
+func (e *Env) retireTaskLetters(name string) error {
 	for _, p := range mail.List(e.Front.Mailbox(name)) {
-		l, err := mail.Read(p)
-		if err != nil {
+		if !isTaskLetter(p) {
 			continue
 		}
-		if k, ok := l.Get("kind"); ok && k.Kind == pyjson.String && k.Str == "task" {
-			return true
+		if err := os.MkdirAll(e.Front.MailArchive, 0o777); err != nil {
+			return err
+		}
+		if err := os.Rename(p, filepath.Join(e.Front.MailArchive, filepath.Base(p))); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		fmt.Fprintf(e.Out, "task: an earlier task letter that %s never read is archived\n", name)
+	}
+	return nil
+}
+
+func isTaskLetter(p string) bool {
+	l, err := mail.Read(p)
+	if err != nil {
+		return false
+	}
+	k, ok := l.Get("kind")
+	return ok && k.Kind == pyjson.String && k.Str == "task"
+}
+
+// changedSettings names the settings that differ between was and now, one missing in either too.
+func changedSettings(was, now map[string]string) []string {
+	var out []string
+	for k, v := range was {
+		if n, ok := now[k]; !ok || n != v {
+			out = append(out, k)
 		}
 	}
-	return false
+	for k := range now {
+		if _, ok := was[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // readBrief reads task's brief argument: stdin for "-", else the file it names, else the argument
@@ -606,6 +643,11 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 			return Die("task: drone %s runs on %s; --model applies only to a drone being started (hc kill %s first) — nothing changed", name, d.Model, name)
 		}
 	}
+	if running {
+		if c := changedSettings(d.Settings, eng.settings(e)); len(c) > 0 {
+			return Die("task: drone %s was started with another %s, and %s takes it only at its start. hc kill %s, then this task again; or give the task with the settings it was started with — nothing changed", name, strings.Join(c, ", "), eng.title(), name)
+		}
+	}
 	if runs && !running { // it ended since the look above: this is a start, with a start's checks
 		if err := eng.check(e, name, &o, false); err != nil {
 			return err
@@ -658,6 +700,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		e.emit(hiveplugin.EventTaskAssigned, name, map[string]any{"brief": filepath.Join(dir, "brief.md"), "title": brief.Title(text)})
 	}
 	if !running {
+		if err := e.retireTaskLetters(name); err != nil {
+			return Die("task: cannot archive an earlier task letter of %s: %v — nothing started", name, err)
+		}
 		if err := e.start(name, coord, eng, o, account, accDir, taskPrompt(dir)); err != nil {
 			return err
 		}

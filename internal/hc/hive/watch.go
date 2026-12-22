@@ -129,7 +129,7 @@ func (e *Env) reconcile(ctx context.Context) {
 				note = "it has no report for its brief yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
 			}
 			if d.waitsForBrief() {
-				note = "its brief had not reached it and is handed over now."
+				note = "it had not confirmed its brief, which is handed over again; a brief it has already is not repeated. Should it sit idle without a report, tell it to carry on (hc-hive send " + name + " …)."
 			}
 			mail.Put(e.Front.Mailbox("coord"), mail.Letter{From: name, To: "coord", Kind: KindDied,
 				Subject: "revived in " + at + ", in its conversation: " + why,

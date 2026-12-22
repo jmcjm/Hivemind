@@ -33,6 +33,9 @@ type droneEngine interface {
 	check(e *Env, name string, o *TaskOptions, running bool) error
 	// account is where a new drone starts: the account's label and its config dir.
 	account(e *Env, name string, o TaskOptions) (label, dir string, err error)
+	// settings are the hive settings an agent takes only when it starts, as this task finds them;
+	// nil for an engine without any. They are recorded and hold for every later start.
+	settings(e *Env) map[string]string
 	// start prepares a new drone's files and returns its terminal's command and environment. It
 	// fills in the session id (when the engine takes one from us) and the recorded argv of s.
 	start(e *Env, s *Session, o TaskOptions, accDir string) (launch, error)
@@ -110,6 +113,8 @@ func (claudeEngine) check(e *Env, _ string, o *TaskOptions, _ bool) (err error) 
 func (claudeEngine) account(e *Env, name string, o TaskOptions) (string, string, error) {
 	return e.pickAccount(name, o)
 }
+
+func (claudeEngine) settings(*Env) map[string]string { return nil }
 
 func (claudeEngine) start(e *Env, s *Session, o TaskOptions, accDir string) (launch, error) {
 	settings, err := e.writeSettings(RoleDrone)

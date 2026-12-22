@@ -61,11 +61,13 @@ export default Plugin.define({
     }
     const sleep = (ms: number) => within(0, () => new Promise<void>((resolve) => setTimeout(resolve, ms)))
 
-    // hook runs an hc-hive hook with a JSON payload and gives its exit code and what it said.
-    const hook = (args: string[], payload: object) =>
+    // hook runs an hc-hive hook with a JSON payload and gives its exit code and what it said. One
+    // that is not done after ms (0: no limit, for the ear) is killed.
+    const hook = (args: string[], payload: object, ms = 30_000) =>
       within(0, () => {
         let said = ""
-        const child = spawn(hive, ["hook", ...args], { stdio: ["pipe", "ignore", "pipe"], signal: gone.signal })
+        const signal = ms ? AbortSignal.any([gone.signal, AbortSignal.timeout(ms)]) : gone.signal
+        const child = spawn(hive, ["hook", ...args], { stdio: ["pipe", "ignore", "pipe"], signal, killSignal: "SIGKILL" })
         return new Promise<{ code: number | null; said: string }>((resolve) => {
           child.on("error", () => resolve({ code: null, said }))
           child.on("close", (code) => resolve({ code, said: said.trim() }))
@@ -99,16 +101,23 @@ export default Plugin.define({
       ctx.ui.router.navigate({ type: "session", sessionID })
     }
 
-    const brief = async () => {
-      await retry(() => session.prompt({ sessionID, id: promptID, text }), 20)
-      for (let i = 0; i < 5 && (await hook(["drone-event", "briefed"], {})).code !== 0; i++) await sleep(1_000)
+    const brief = () => retry(() => session.prompt({ sessionID, id: promptID, text }), 20)
+
+    // confirm puts on record that opencode has the brief, however long that takes: until then
+    // the drone gets no other task.
+    const confirm = async () => {
+      for (let wait = 1_000; ; wait = Math.min(wait * 2, 60_000)) {
+        const done = await hook(["drone-event", "briefed"], {}).catch(() => undefined)
+        if (done?.code === 0) return
+        await sleep(wait)
+      }
     }
 
     const listen = async () => {
       const startup = { hook_event_name: "SessionStart", source: "startup" }
       let event: object = startup
       for (;;) {
-        const { code, said } = await hook(["drone-ear"], event)
+        const { code, said } = await hook(["drone-ear"], event, 0).catch(() => ({ code: null, said: "" }))
         if (code !== 2 || !said) {
           // An ear that was cut short may have counted letters as told that nobody heard.
           if (code !== 0) event = startup
@@ -140,7 +149,12 @@ export default Plugin.define({
           await failed(e) // no session: nothing to hand letters to
           return
         }
-        await brief().catch(failed)
+        try {
+          await brief()
+          void confirm().catch(() => {}) // beside the ear, which does not wait for it
+        } catch (e) {
+          await failed(e).catch(() => {})
+        }
       }
       await listen()
     })().catch(() => {}) // disposed of
