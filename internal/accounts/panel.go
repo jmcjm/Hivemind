@@ -41,6 +41,13 @@ var resetRE = regexp.MustCompile(`(?i)^Resets` + sp + `+(?:([a-z]{3})[a-z]*\.?` 
 var months = map[string]time.Month{"jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
 	"jul": 7, "aug": 8, "sep": 9, "oct": 10, "nov": 11, "dec": 12}
 
+// plain is a heading or reset line without the note the panel may hang on it after a middle dot:
+// "Current week (all models) · Up to 2x", "Resets Dec 24, 8am (Europe/Berlin) · day 5 of 7".
+func plain(line string) string {
+	line, _, _ = strings.Cut(line, "·")
+	return pyStrip(line)
+}
+
 // percent finds the first "N% used" of a line; ok is false when there is none.
 func percent(line string) (int, bool) {
 	for i := 0; i < len(line); i++ {
@@ -193,7 +200,7 @@ func ParsePanel(text string, at int64) (*Panel, string) {
 	find:
 		for _, lab := range sec.labels {
 			for i, l := range lines {
-				if l == lab {
+				if plain(l) == lab {
 					idx = i
 					break find
 				}
@@ -221,7 +228,7 @@ func ParsePanel(text string, at int64) (*Panel, string) {
 	}
 	seen := map[string]bool{}
 	for i, l := range lines {
-		m := modelRE.FindStringSubmatch(l)
+		m := modelRE.FindStringSubmatch(plain(l))
 		if m == nil || strings.EqualFold(m[1], "all models") || seen[m[1]] {
 			continue
 		}
@@ -260,10 +267,11 @@ func readSection(lines []string, idx int, at int64) (pct int, reset *int64, text
 		return 0, nil, nil, false
 	}
 	if len(body) > 1 && strings.HasPrefix(strings.ToLower(body[1]), "resets") {
-		if e, ok := resetEpoch(body[1], at); ok {
+		line := plain(body[1])
+		if e, ok := resetEpoch(line, at); ok {
 			reset = &e
 		}
-		t := pyStrip(string([]rune(body[1])[len("Resets"):]))
+		t := pyStrip(string([]rune(line)[len("Resets"):]))
 		text = &t
 	}
 	return pct, reset, text, true

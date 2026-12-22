@@ -4,8 +4,9 @@
 # Nothing real runs: tmux is the stand-in in fake-bin/, herdr the one in ../fake-herdr/, HOME and
 # HIVE_DIR are throwaway directories, and the /usage panels are fixtures — captured with the machine's
 # own lines replaced (fixtures/panel-*.txt): two from Claude Code 2.1.294, which still had a session
-# limit, and panel-week-only.txt from a later one, which shows the week alone; the rest built in the
-# same layout by panel() below.
+# limit, panel-week-only.txt from a later one, which shows the week alone, and
+# panel-heading-suffix.txt, whose weekly heading carries a promotion; the rest built in the same
+# layout by panel() below.
 # Without an argument it tests the hive of $HIVE_SKILL_DIR.
 set -uo pipefail
 
@@ -123,6 +124,14 @@ parse "$HERE/fixtures/panel-settled.txt" "$(at '2026-10-08 15:49:53')"
 eq "real panel with '93% of your usage' lines: session" 35 "$(jget session_pct <<<"$OUT")"
 eq "real panel with '93% of your usage' lines: week"    10 "$(jget week_pct <<<"$OUT")"
 eq "real panel: the per-model week by the panel's name" "Fable=0@$(at '2026-10-15 09:00')" "$(jmodels <<<"$OUT")"
+# A promotion adds " · Up to 2x" to the weekly heading, " · day 5 of 7" to its reset line and a line
+# of its own below. The captured panel has the suffix on the week of all models only; the per-model
+# heading gets one here, and its name stays plain.
+sed 's/(Fable)/& · Up to 2x/' "$HERE/fixtures/panel-heading-suffix.txt" > "$T/p.txt"
+parse "$T/p.txt" "$(at '2026-12-22 12:00')"
+eq "headings with a suffix: week percent"       94 "$(jget week_pct <<<"$OUT")"
+eq "headings with a suffix: week reset"         "$(at '2026-12-24 08:00')" "$(jget week_reset <<<"$OUT")"
+eq "headings with a suffix: the model's plain name" "Fable=81@$(at '2026-12-24 08:00')" "$(jmodels <<<"$OUT")"
 
 panel 100 'Resets 5:29pm (Europe/Berlin)' 100 'Resets Oct 12, 3:59pm (Europe/Berlin)' > "$T/p.txt"
 parse "$T/p.txt" "$(at '2026-10-08 15:31')"
