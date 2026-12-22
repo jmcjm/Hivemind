@@ -82,6 +82,62 @@ func TestTaskRefusesBriefs(t *testing.T) {
 	}
 }
 
+// The vocabulary of the boundary blocks (HIVE_RULES_KEYWORDS, _FILE_PREFIXES, _COMMON) comes with
+// the blocks: from the shared hive.conf while they are read from the shared directory, unless the
+// environment or hc-hive's own hive.conf has the key. No other shared setting reaches hc-hive.
+func TestTaskSharedVocabulary(t *testing.T) {
+	const brief, prefix = "Rules: repo\n", "HIVE_RULES_FILE_PREFIXES="
+	const noCoord = "no coordinator: start one with hc-hive coord-start"
+	cases := []struct {
+		name, brief      string
+		shared, own, env string // the shared hive.conf, hc-hive's own, one variable (HOME expanded)
+		out              string
+	}{
+		{"the shared prefix finds the block", brief, prefix + "shared-,", "", "", "from common.md shared-repo.md\n"},
+		{"all three keys are shared", "Granice: repo\n",
+			prefix + "shared-\nHIVE_RULES_KEYWORDS=Granice:Granice\nHIVE_RULES_COMMON=shared-all", "", "", "from shared-all.md shared-repo.md\n"},
+		{"its own hive.conf wins", brief, prefix + "shared-", prefix + "own-", "", "from common.md own-repo.md\n"},
+		{"an empty key of its own is the default", brief, prefix + "shared-", prefix, "", "from common.md repo.md\n"},
+		{"the environment wins over both", brief, prefix + "shared-", prefix + "own-", prefix + "env-", "from common.md env-repo.md\n"},
+		{"the default without any", brief, "", "", "", "from common.md repo.md\n"},
+		{"blocks elsewhere keep their own vocabulary", brief, prefix + "shared-", "", "HIVE_RULES_DIR=$HOME/blocks", "from common.md repo.md\n"},
+		{"HIVE_RULES_DIR naming the shared blocks", brief, prefix + "shared-", "", "HIVE_RULES_DIR=$HOME/.herdr-hive/rules/", "from common.md shared-repo.md\n"},
+		{"no other shared setting", "Do it.\n", "HIVE_NO_RULES=1", "", "", "brief has no boundaries"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			home := t.TempDir()
+			write := func(path, text string) {
+				path = filepath.Join(home, path)
+				if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte(text), 0o666); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, dir := range []string{".herdr-hive/rules/", "blocks/"} {
+				for _, b := range []string{"common", "shared-all", "repo", "shared-repo", "own-repo", "env-repo"} {
+					write(dir+b+".md", "- "+b+"\n")
+				}
+			}
+			write(".herdr-hive/hive.conf", c.shared+"\n")
+			write(".hc-hive/hive.conf", c.own+"\n")
+			write("brief.md", c.brief)
+			cmd := exec.Command(os.Args[0], "task", "d1", filepath.Join(home, "brief.md"))
+			cmd.Env = []string{"HC_HIVE_TEST_MAIN=1", "HOME=" + home, "PATH=/usr/bin:/bin",
+				"HC_SOCKET=" + filepath.Join(home, "no-core.sock")}
+			if c.env != "" {
+				cmd.Env = append(cmd.Env, strings.ReplaceAll(c.env, "$HOME", home))
+			}
+			out, _ := cmd.CombinedOutput() // it always ends in a refusal: there is no core
+			if !strings.Contains(string(out), c.out) || strings.HasPrefix(c.out, "from ") && !strings.Contains(string(out), noCoord) {
+				t.Fatalf("output %q; want %q", out, c.out)
+			}
+		})
+	}
+}
+
 // --remote-control's value is optional, so "--remote-control NAME" would leave NAME as an extra
 // argument that reaches claude as a prompt; it is refused before the core is asked anything.
 func TestRemoteControlNameNeedsEquals(t *testing.T) {

@@ -11,7 +11,8 @@
 // overlap (drones/<name>/, mail/<who>/, fronts/<name>/). What belongs to the machine is shared
 // with today's hive by path, in HIVE_SHARED_DIR (default ~/.herdr-hive): the boundary blocks (or
 // HIVE_RULES_DIR), the gate, accounts.conf and the usage cache, and the settings for them in its
-// hive.conf.
+// hive.conf. The blocks' vocabulary (HIVE_RULES_KEYWORDS, HIVE_RULES_FILE_PREFIXES,
+// HIVE_RULES_COMMON) is read from there only while the blocks are, and hc-hive's own hive.conf wins.
 package hive
 
 import (
@@ -96,7 +97,8 @@ func LoadReadOnly(getenv func(string) string, out, errw io.Writer) (*Env, error)
 	if shared == "" {
 		shared = filepath.Join(cfg.Home, ".herdr-hive")
 	}
-	m.Rules = cfg.String("HIVE_RULES_DIR", filepath.Join(shared, "rules"))
+	sharedRules := filepath.Join(shared, "rules")
+	m.Rules = cfg.String("HIVE_RULES_DIR", sharedRules)
 	sharedCfg, err := config.LoadEnv(func(k string) (string, bool) {
 		if k == "HIVE_DIR" {
 			return shared, true
@@ -107,6 +109,10 @@ func LoadReadOnly(getenv func(string) string, out, errw io.Writer) (*Env, error)
 		return nil, err
 	}
 	sharedCfg.Warn = errw
+	// The vocabulary describes the files next to it: blocks kept elsewhere do not get it.
+	if filepath.Clean(m.Rules) == filepath.Clean(sharedRules) {
+		cfg.Inherit(sharedCfg, "HIVE_RULES_KEYWORDS", "HIVE_RULES_FILE_PREFIXES", "HIVE_RULES_COMMON")
+	}
 	exe, err := os.Executable()
 	if err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
