@@ -326,7 +326,7 @@ func newRoot() *cobra.Command {
 	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
-	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, droneRun, ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, droneRun, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

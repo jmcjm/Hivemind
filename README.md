@@ -84,6 +84,31 @@ replaced, and running it again is safe.
 `hive install --managed` leaves `settings.json` and `CLAUDE.md` alone, for machines where a
 dotfile manager owns them. The installed files are listed in [docs/design.md](docs/design.md#where-things-land).
 
+### hc-hive
+
+`hc-hive` runs the swarm in herdr-core (`hc`) and the Herdr app instead of the herdr TUI. It needs
+`hc` 0.1.23 or newer and Claude Code on PATH, and works beside `hive` or without it.
+
+```bash
+curl -fsSLO https://github.com/jmcjm/Hivemind/releases/latest/download/hc-hive_linux_amd64
+curl -fsSLO https://github.com/jmcjm/Hivemind/releases/latest/download/SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+chmod +x hc-hive_linux_amd64
+./hc-hive_linux_amd64 install
+hc-hive coord-start
+```
+
+From source: `go build -o bin/hc-hive ./cmd/hc-hive && ./bin/hc-hive install`.
+
+`hc-hive install` puts the binary in `~/.local/bin/hc-hive` and keeps the one it replaces as
+`hc-hive.prev`; `hc-hive.prev install` goes back to it. It writes bash and zsh completion and, where
+the Herdr app has been started once, the [hive panel](app/hive/README.md); panel files you edited
+stay as they are. It creates `~/.herdr-hive`, which holds what both hives share, if there is none. It
+touches no Claude Code settings and no `CLAUDE.md`, so a dotfile manager can
+run it as it is. Running it again is safe.
+
+### After a herdr update
+
 After a herdr update, restart its server (`herdr server stop`, which ends every pane process, then
 `herdr`). Then run `hive install` again. Until then the new client refuses the old server and every
 drone reads as `dead`.
