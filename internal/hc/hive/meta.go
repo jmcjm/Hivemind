@@ -33,7 +33,7 @@ type Session struct {
 	Task    string `json:"task,omitempty"`
 	// Extra are the keys plugins wrote (a brief gate's clickup_task, modules …): kept on every
 	// rewrite.
-	Extra map[string]jsontext.Value `json:",unknown"`
+	Extra map[string]jsontext.Value `json:",embed"`
 }
 
 func (e *Env) coordPath() string { return filepath.Join(e.Front.Dir, "coord.json") }
@@ -48,6 +48,10 @@ func readSession(path string) (*Session, error) {
 	var s Session
 	if err := json.Unmarshal(b, &s); err != nil {
 		return nil, err
+	}
+	// Left by versions whose rewrite dropped the plugins' keys; the next rewrite is without it.
+	if string(s.Extra["Extra"]) == "{}" {
+		delete(s.Extra, "Extra")
 	}
 	return &s, nil
 }
