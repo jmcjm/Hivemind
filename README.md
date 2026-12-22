@@ -128,7 +128,8 @@ Both `hive coord-start` and `hc-hive coord-start` turn on Claude Code's
 [Remote Control](https://code.claude.com/docs/en/remote-control): claude.ai/code and the Claude app
 list the session as `hive-coord`, or `hive-coord-<front>` in a named front.
 `-- --remote-control NAME` picks another name. An account without Remote Control gets a normal
-session.
+session. Coordinators on different computers can also write to each other through it:
+[docs/remote-control.md](docs/remote-control.md).
 
 Ask the coordinator to delegate something, or drive the swarm yourself from another pane:
 
@@ -173,6 +174,8 @@ files hive runs with its defaults.
   every file lands
 - [docs/configuration.md](docs/configuration.md): `hive.conf` settings, rule blocks, the
   coordinator's style card, watching outside sources
+- [docs/remote-control.md](docs/remote-control.md): the coordinator from a phone or a browser, and
+  messages between coordinators on different computers
 - [docs/engines.md](docs/engines.md): opencode and codex drones
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, causes and fixes
 - Plugins: [ClickUp](docs/clickup-plugin.md), [Slack](docs/slack-plugin.md),
