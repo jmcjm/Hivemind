@@ -26,7 +26,8 @@ const KindDied = "died"
 // for what happened while nobody listened), looks at them all. A drone whose terminal ended
 // without a report for its brief sends the coordinator a letter; a drone whose Claude died alone
 // (the kept terminal fell back to a shell) is revived in its conversation. Each terminal is
-// handled once (.ended in its drone directory), whichever ear sees it.
+// handled once (.ended in its drone directory), whichever ear sees it. A drone that runs and gets
+// nowhere is looked for at the same time (stuck).
 func (e *Env) watchDrones(ctx context.Context, busy *sync.Mutex) {
 	q := *e
 	q.Out, q.Err = io.Discard, io.Discard
@@ -91,6 +92,8 @@ func (e *Env) reconcile(ctx context.Context) {
 			continue
 		}
 		switch {
+		case t.Live() && !bareShell(t):
+			e.stuck(name, t)
 		case !t.Live():
 			e.markEnded(name, t.Address)
 			if t.FinishedMS != nil && int64(*t.FinishedMS) < since || reported(e.Front.DroneDir(name)) {

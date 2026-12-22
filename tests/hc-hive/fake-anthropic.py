@@ -10,7 +10,10 @@ It plays the model just enough for a real Claude Code to run a swarm offline:
   - anything else, and every turn after its tool calls, ends with a short text.
 It plays the model for opencode too (a provider with the same API in its config): there the shell
 tool is called "shell", the session id is in x-opencode-session, and a wake-up is a user message. A
-brief with a `FAKE-FAIL: <message>` line fails its turn with that message (HTTP 400).
+brief with a `FAKE-FAIL: <message>` line fails its turn with that message (HTTP 400). One with a
+`FAKE-ASK: <question>` line has the model put that question to the person, with Claude Code's question
+tool, one with `FAKE-BG: <command>` runs the command as a background shell and ends the turn, and one
+with `FAKE-THINK: <seconds>` has the model answer only after that time.
 codex speaks the Responses API instead (/v1/responses): its input is read as the same conversation,
 its shell tool is "exec_command", and its session id is the prompt_cache_key.
 Every request is logged as one JSON line (the user texts it carried), so a test can tell which
@@ -94,10 +97,11 @@ STATE = {}
 LOCK = threading.Lock()
 
 
-def brief_failure(path):
+def brief_line(path, mark):
+    """What the brief's first `<mark>: ...` line says, or None."""
     try:
         with open(path) as f:
-            return next((l[len("FAKE-FAIL: "):].rstrip("\n") for l in f if l.startswith("FAKE-FAIL: ")), None)
+            return next((l[len(mark) + 2:].rstrip("\n") for l in f if l.startswith(mark + ": ")), None)
     except OSError:
         return None
 
@@ -116,6 +120,21 @@ def shell_tool(req):
     return next((n for n in ("Bash", "shell", "exec_command") if n in tools), None)
 
 
+def tool_call(req, action, arg):
+    """The name and the input of the tool call an action makes, or None."""
+    if action == "ask":
+        options = [{"label": "yes", "description": "go on"}, {"label": "no", "description": "stop"}]
+        return "AskUserQuestion", {"questions": [{"question": arg, "header": "Fake", "options": options, "multiSelect": False}]}
+    if action in ("bash", "background"):
+        more = {}
+        if shell_tool(req) == "Bash":
+            more["timeout"] = 600000  # after its default two minutes a command goes on in the background
+        if action == "background":
+            more["run_in_background" if shell_tool(req) == "Bash" else "background"] = True
+        return shell_tool(req), dict({"command": arg, "description": "fake model step"}, **more)
+    return None
+
+
 def conversation(req, session):
     """A conversation's key: its system prompt and Claude Code's session id (kept by a resume), so
     a second coordinator of the same front does not inherit the first one's state. opencode's session
@@ -126,7 +145,8 @@ def conversation(req, session):
 
 
 def decide(req, session=""):
-    """The next action: ("bash", command, kind) or ("text", reply, None)."""
+    """The next action: ("bash" or "background", command, kind), ("ask", question, kind),
+    ("think", seconds, kind), ("fail", message, kind) or ("text", reply, None)."""
     messages = req.get("messages", [])
     if not shell_tool(req) or not messages:
         return ("text", "FAKE-REPLY", None)
@@ -140,8 +160,10 @@ def decide(req, session=""):
             st["handled"], st["pending"] = len(ops), None
             prompt = ops[-1]
             m = BRIEF.search(prompt)
-            if m and brief_failure(m.group(1)):
-                return ("fail", brief_failure(m.group(1)), None)
+            for mark, action in (("FAKE-FAIL", "fail"), ("FAKE-ASK", "ask"), ("FAKE-BG", "background"),
+                                 ("FAKE-THINK", "think")):
+                if m and brief_line(m.group(1), mark):
+                    return (action, brief_line(m.group(1), mark), "brief")
             if m and brief_commands(m.group(1)):
                 return ("bash", "\n".join(brief_commands(m.group(1))), "brief")
             if "HIVE-MAIL" in prompt:
@@ -235,8 +257,11 @@ class Handler(BaseHTTPRequestHandler):
         if not codex:
             session = self.headers.get("X-Claude-Code-Session-Id") or self.headers.get("X-Opencode-Session") or ""
         action, arg, kind = decide(req, session)
+        if action == "think":
+            time.sleep(float(arg))
+        call = tool_call(req, action, arg)
         tool_id = "toolu_fake%d" % int(time.time() * 1e6)
-        if action == "bash":
+        if call:
             with LOCK:
                 STATE[conversation(req, session)]["pending"] = {"id": tool_id, "kind": kind}
         self.record({"method": "POST", "model": req.get("model"), "effort": req.get("effort"), "tools": bool(req.get("tools")),
@@ -254,9 +279,8 @@ class Handler(BaseHTTPRequestHandler):
         model = req.get("model", "fake")
         usage = {"input_tokens": 10, "output_tokens": 5, "cache_creation_input_tokens": 0,
                  "cache_read_input_tokens": 0}
-        if action == "bash":
-            block = {"type": "tool_use", "id": tool_id, "name": shell_tool(req),
-                     "input": {"command": arg, "description": "fake model step"}}
+        if call:
+            block = {"type": "tool_use", "id": tool_id, "name": call[0], "input": call[1]}
             stop = "tool_use"
         else:
             block = {"type": "text", "text": arg}
@@ -265,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
             body = {"id": "msg_fake", "type": "message", "role": "assistant", "model": model,
                     "content": [block], "stop_reason": stop, "stop_sequence": None, "usage": usage}
             return self.reply(200, json.dumps(body).encode())
-        if action == "bash":
+        if call:
             start = dict(block, input={})
             delta = {"type": "input_json_delta", "partial_json": json.dumps(block["input"])}
         else:
@@ -286,9 +310,9 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(200, data, "text/event-stream")
 
     def reply_responses(self, action, arg, tool_id):
-        if action == "bash":
+        if action in ("bash", "background"):
             item = {"type": "function_call", "id": "fc_" + tool_id, "call_id": tool_id, "name": "exec_command",
-                    "arguments": json.dumps({"cmd": arg, "yield_time_ms": 30000})}
+                    "arguments": json.dumps({"cmd": arg, "yield_time_ms": 1000 if action == "background" else 30000})}
         else:
             item = {"type": "message", "id": "msg_" + tool_id, "role": "assistant",
                     "content": [{"type": "output_text", "text": arg, "annotations": []}]}

@@ -113,6 +113,11 @@ func newRoot() *cobra.Command {
 	coordStart := &cobra.Command{
 		Use:   "coord-start [--fresh] [--model M] [--remote-control[=name]] [-- <claude args>...]",
 		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space), with Remote Control",
+		Long: "Start the coordinator in a terminal of its own (the app shows it in a 'hive' space).\n\n" +
+			"While it runs, its mail listener watches the front's drones: a letter wakes it when one ended without\n" +
+			"a report, or is stuck: silent since its start, blocked on a dialog, idle without a\n" +
+			"report, or longer than HIVE_WORKING_WARN (1 h) in one turn or HIVE_SWEEP_BGWAIT (2 h) on its\n" +
+			"background shells; again after HIVE_SWEEP_RENOTIFY (1 h).",
 		RunE: func(c *cobra.Command, args []string) error {
 			var err error
 			if co.Extra, err = positional(c, args, 0, &co, ""); err != nil {

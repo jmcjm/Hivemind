@@ -51,7 +51,7 @@ does not run on another one.
   status itself, and it comes back in its conversation after a core restart, a crash or
   `hc-hive revive`. A turn that was cut short does not go on by itself: tell the drone to carry on.
   The coordinator gets a letter for a turn's end, for a failed turn (with the reason) and for a
-  drone that ended without a report for its brief.
+  drone that ended without a report for its brief, or [is stuck](design.md#stuck-drones-in-hc-hive).
 - Nothing is typed into its prompt. A plugin in the drone's opencode hands over the brief, once,
   whatever restarts in between. It announces loud letters in the session with a message of its own,
   also in the middle of a turn: one line for all that arrived together, and possibly a second time
@@ -107,7 +107,8 @@ the account's own default.
 
 - The drone behaves like a Claude Code drone: it nests under the coordinator, codex reports its status
   itself, and it comes back on its thread after a core restart, a crash or `hc-hive revive`. The
-  coordinator gets a letter for every turn's end, a failed turn (with the reason) and a drone that died.
+  coordinator gets a letter for every turn's end, a failed turn (with the reason), a drone that died and one that
+  [is stuck](design.md#stuck-drones-in-hc-hive).
   The soft context limit works as for a Claude Code drone.
 - Nothing is typed into its prompt. The drone's terminal runs `hc-hive drone-run`, which starts a codex
   app-server for this drone alone and codex's TUI on it (`--remote unix://…`). Letters go to the

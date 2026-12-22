@@ -178,10 +178,11 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 }
 
 // AgentStatus is what a program reports about itself (OSC 7501): app, state (idle, working,
-// blocked, done …).
+// blocked, done …), and in its own words what it is at (Msg): the question it asks, the step it runs.
 type AgentStatus struct {
 	App   string `json:"app"`
 	State string `json:"state"`
+	Msg   string `json:"msg"`
 }
 
 // Terminal is the part of a terminal's facts hc-hive reads.
@@ -194,6 +195,8 @@ type Terminal struct {
 	Labels     map[string]string `json:"labels"`
 	State      string            `json:"state"`
 	Status     *AgentStatus      `json:"status"`
+	StatusMS   *uint64           `json:"status_ms"` // when Status.State began (unix ms); a new Msg does not move it
+	CreatedMS  *uint64           `json:"created_ms"`
 	Turn       int               `json:"turn"`
 	PID        *int              `json:"pid"`
 	ExitCode   *int              `json:"exit_code"`

@@ -14,7 +14,8 @@ and `HIVE_DRONE` describe a process, not the machine, so the file cannot set the
 `hc-hive` reads the settings it shares with hive (the gate, `HIVE_ACCOUNT` and the account
 measurements) from this file, and all others from a file of its own, `~/.hc-hive/hive.conf`
 (`hive.conf` in its `HIVE_DIR`): `HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_COORD_MODEL`,
-`HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_PLUGINS` and so on. Set those in both files when
+`HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_WORKING_WARN`, `HIVE_SWEEP_RENOTIFY`,
+`HIVE_SWEEP_BGWAIT`, `HIVE_PLUGINS` and so on. Set those in both files when
 both hives should follow them.
 
 The vocabulary of the boundary blocks (`HIVE_RULES_KEYWORDS`, `HIVE_RULES_FILE_PREFIXES`,
@@ -41,8 +42,9 @@ pointing elsewhere, set the keys in its own file.
 | `HIVE_COORD_GUARD_NOTIFY` | on | `0` keeps the guard off the desktop |
 | `HIVE_WATCH_ALL` | off | `1` makes quiet letters loud again |
 | `HIVE_WATCH_COALESCE`, `HIVE_WATCH_COALESCE_MAX` | 3 s, 15 s | how long a burst of letters is gathered into one line |
-| `HIVE_SWEEP_RENOTIFY` | 3600 s | before the sweep repeats the same alert |
-| `HIVE_SWEEP_BGWAIT` | 7200 s | before a drone waiting on background shells is reported |
+| `HIVE_WORKING_WARN` | 3600 s | before a drone that works without a report is reported; `hc-hive` counts one turn, hive all of its work on the brief |
+| `HIVE_SWEEP_RENOTIFY` | 3600 s | before the sweep, or `hc-hive`, repeats the same alert |
+| `HIVE_SWEEP_BGWAIT` | 7200 s | before a drone waiting on background shells is reported, in `hc-hive` too |
 | `HIVE_SWEEP_NOSCAN` | 6 | failed `/proc` scans in a row before the coordinator hears the sweep cannot tell |
 | `HIVE_USAGE_TIMEOUT` | 45 s | each step of a `/usage` measurement |
 
