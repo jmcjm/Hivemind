@@ -615,9 +615,12 @@ need() { local n=$fails; check "$@"; [ "$fails" = "$n" ]; }
 asleep() { [ "$(fg_name "$FRESH")" = sleep ]; }
 # kept: the coordinator on record runs the kept session, resumed, and has settled.
 kept() { local t; t=$(json "$H/coord.json" 'd["terminal"]') && [[ " $(fg_argv "$t") " == *" --resume $sid_kept "* ]] && idle "$t"; }
+background() { pgrep -P "$(term "$FRESH" 'd["pid"]')" -xf 'sleep 301'; }
+in_background() { background >/dev/null; }
+no_background() { ! in_background; }
 lost() { finished "$1" || bare_shell "$1"; }
 two_restarts() {
-  local turns out rc pid back log
+  local turns out rc pid back log refused
   sid_kept=$(json "$H/coord.json" 'd["session_id"]')
   turns=$(turn "$FRESH")
   sb hc send "$FRESH" 'said before the two restarts' >/dev/null
@@ -625,9 +628,12 @@ two_restarts() {
   sleep 10 # so that the first restart resumes it, and only the second falls to the guard
   sb hc server stop >/dev/null; sb hc server start >/dev/null
   need "the first restart resumes it" wait_for 9 resumed || return
+  echo 'sleep 302 & disown' >"$SB/home/.bashrc" # a helper of the shell's, not a job of the owner's
   sb hc server stop >/dev/null; sb hc server start >/dev/null
   need "the second leaves a bare shell" wait_for 30 bare_shell "$FRESH" || return
   sb hc send "$FRESH" 'sleep 300' >/dev/null
+  rm -f "$SB/home/.bashrc"
+  need "with a helper its rc started" pgrep -P "$(term "$FRESH" 'd["pid"]')" -xf 'sleep 302' || return
   need "a program runs in that shell" wait_for 15 asleep || return
   pid=$(term "$FRESH" 'd["foreground"]["pid"]')
   out=$(sb hc-hive coord-start 2>&1); rc=$?
@@ -635,8 +641,14 @@ two_restarts() {
   need "it is the sleep that gets ended" same "$(cat "/proc/$pid/comm")" sleep || return
   kill "$pid"
   need "the shell is bare again" wait_for 15 bare_shell "$FRESH" || return
+  sb hc send "$FRESH" 'sleep 301 &' >/dev/null
+  need "a program runs in that shell's background" wait_for 15 in_background || return
+  out=$(sb hc-hive coord-start 2>&1); rc=$?
+  check "coord-start names it, and ends nothing" test "$rc" != 0 -a -n "$(grep "'sleep 301', suspended or in the background" <<<"$out")" -a "$(term "$FRESH" 'd["state"]')" = live
+  kill "$(background)"
+  need "it is gone" wait_for 15 no_background || return
   out=$(sb hc-hive coord-start 2>&1)
-  check "coord-start says that it resumed the conversation" grep -q 'RESUMED its previous conversation' <<<"$out"
+  check "the rc's helper does not stop coord-start, which says that it resumed the conversation" grep -q 'RESUMED its previous conversation' <<<"$out"
   back=$(json "$H/coord.json" 'd["terminal"]')
   need "the same session runs again" wait_for 60 kept || return
   check "in a new terminal" test "$back" != "$FRESH"
@@ -651,9 +663,10 @@ two_restarts() {
   kill -9 "$(term "$back" 'd["pid"]')"
   need "its Claude Code is lost" wait_for 30 bare_shell "$back" || return
   cp "$log" "$SB/kept.jsonl" && : >"$log"
-  sb hc-hive coord-start >/dev/null 2>&1
-  back=$(json "$H/coord.json" 'd["terminal"]')
-  need "a resume of an unreadable transcript fails" wait_for 30 lost "$back" || return
+  need "coord-start tries to resume an unreadable transcript" sb hc-hive coord-start || return
+  refused=$(json "$H/coord.json" 'd["terminal"]')
+  need "in a terminal of its own" test -n "$refused" -a "$refused" != "$back" || return
+  need "Claude Code refuses it" wait_for 30 lost "$refused" || return
   cp "$SB/kept.jsonl" "$log"
   sb hc-hive coord-start >/dev/null 2>&1
   check "the next coord-start still resumes the conversation" wait_for 60 kept

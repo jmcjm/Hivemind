@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -73,26 +74,43 @@ func taskPrompt(dir string) string {
 
 // liveCoord is the front's coordinator when its terminal runs on the core answering now.
 func (e *Env) liveCoord() (*Session, core.Terminal, error) {
-	c, err := readSession(e.coordPath())
+	c, t, absent, err := e.findCoord()
 	if err != nil {
-		return nil, core.Terminal{}, Die("no coordinator: start one with hc-hive coord-start")
+		return c, t, err
+	}
+	return c, t, absent
+}
+
+// findCoord looks for the front's coordinator. absent says why there is none, for certain; err
+// that the record or the core gave no clear answer, so one may well run.
+func (e *Env) findCoord() (c *Session, t core.Terminal, absent, err error) {
+	c, err = readSession(e.coordPath())
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, t, Die("no coordinator: start one with hc-hive coord-start"), nil
+	}
+	if err != nil {
+		return nil, t, nil, Die("cannot read the coordinator's record %s: %v. Repair that file, or move it away: coord-start then starts a fresh coordinator, or names the one that still runs", e.coordPath(), err)
 	}
 	ctx, cancel := e.ctx()
 	defer cancel()
 	st, err := e.Core.Status(ctx)
 	if err != nil {
-		return nil, core.Terminal{}, Die("%v", err)
+		return c, t, nil, Die("%v", err)
 	}
 	if st.Core.ID != c.CoreID {
-		return c, core.Terminal{}, Die("the coordinator was started on another core (%s, this one is %s): start one here with hc-hive coord-start", c.CoreID, st.Core.ID)
+		return c, t, Die("the coordinator was started on another core (%s, this one is %s): start one here with hc-hive coord-start", c.CoreID, st.Core.ID), nil
 	}
-	t, err := e.Core.Get(ctx, c.Terminal)
+	if c.Terminal != "" {
+		if t, err = e.Core.Get(ctx, c.Terminal); err != nil && !core.NotFound(err) {
+			return c, t, nil, Die("cannot tell whether the coordinator (%s) runs: %v", c.Terminal, err)
+		}
+	}
 	// A kept terminal whose Claude died alone, or that came back from a reboot without a session
 	// to resume, is a bare shell under the coordinator's labels: no coordinator.
-	if err != nil || !t.Live() || bareShell(t) || t.Labels[LabelRole] != RoleCoord || t.Labels[LabelFront] != e.Front.Label() {
-		return c, t, Die("the coordinator (%s) is not running: start one with hc-hive coord-start", c.Terminal)
+	if !t.Live() || bareShell(t) || t.Labels[LabelRole] != RoleCoord || t.Labels[LabelFront] != e.Front.Label() {
+		return c, t, Die("the coordinator (%s) is not running: start one with hc-hive coord-start", c.Terminal), nil
 	}
-	return c, t, nil
+	return c, t, nil, nil
 }
 
 // effort is the reasoning effort setting key names, "" for none, refused when Claude Code would
@@ -109,10 +127,14 @@ func (e *Env) effort(key string) (string, error) {
 // its conversation, with the options it had and new settings and prompt files; without a
 // transcript to resume, or with o.Fresh, it starts fresh.
 func (e *Env) CoordStart(o LaunchOptions) error {
-	var err error
-	if o.Effort, err = e.effort("HIVE_COORD_EFFORT"); err != nil {
+	effort, err := e.effort("HIVE_COORD_EFFORT")
+	if err != nil {
 		return Die("coord-start: %v — nothing started", err)
 	}
+	if f := sessionFlag(o.Extra); f != "" {
+		return &ExitError{Code: 2, Msg: fmt.Sprintf("coord-start: %s after -- picks a conversation, which coord-start does itself: the lost coordinator's, or with --fresh a new one — nothing started", f)}
+	}
+	o.lift()
 	if err := os.MkdirAll(e.Front.Dir, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", e.Front.Dir, err)
 	}
@@ -130,8 +152,11 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err := e.adoptCoord(ctx, st.Core.ID); err != nil {
 		return err
 	}
-	old, ot, err := e.liveCoord()
-	if err == nil && !e.typedInto(ot) {
+	old, ot, absent, err := e.findCoord()
+	if err != nil {
+		return Die("coord-start: %v — nothing started", err)
+	}
+	if absent == nil && !e.typedInto(ot) {
 		if busyShell(ot) {
 			return notClaude(ot)
 		}
@@ -159,12 +184,13 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		}
 		was := launchOptions(old.Argv)
 		o.Model = cmp.Or(o.Model, was.Model)
-		o.Effort = cmp.Or(was.Effort, o.Effort) // o's is only the configured one
+		o.Effort = cmp.Or(o.Effort, was.Effort)
 		o.RemoteControl = cmp.Or(o.RemoteControl, was.RemoteControl)
 		if len(o.Extra) == 0 {
 			o.Extra = was.Extra
 		}
 	}
+	o.Effort = cmp.Or(o.Effort, effort)
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", home, err)
 	}
@@ -194,14 +220,26 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		if !e.fallen(ot) {
 			return notClaude(ot)
 		}
-	}
-	if stale || o.resume {
-		// From here on no terminal holds the conversation: the next coord-start goes on from the
-		// record, should this one not get to its end.
-		old.Terminal = ""
-		if err := writeSession(e.coordPath(), old); err != nil {
-			return Die("coord-start: cannot record that the coordinator's terminal is replaced: %v — nothing started", err)
+		// Typed into the shell, coord-start leaves it alive, and its programs with it.
+		if jobs := children(ot.PID); len(jobs) > 0 && !e.inside(ctx, ot.Address) {
+			return Die("coord-start: the coordinator's terminal %s fell back to a shell, which still has %s, suspended or in the background — nothing started. End that, or run hc-hive coord-start in that terminal, which leaves the shell alive", ot.Address, strings.Join(jobs, ", "))
 		}
+	}
+	ts, err := e.Core.List(ctx, map[string]string{LabelRole: RoleCoord, LabelFront: e.Front.Label()}, false)
+	if err != nil {
+		return Die("coord-start: cannot tell whether a coordinator runs: %v — nothing started", err)
+	}
+	for _, t := range ts {
+		if t.Live() && !(stale && t.Address == ot.Address) {
+			return Die("coord-start: %s is a live terminal of this front's coordinator that %s does not name — nothing started. If it is not wanted: hc kill %s, then hc-hive coord-start again", t.Address, e.coordPath(), t.Address)
+		}
+	}
+	// The record of what is started now, still without its terminal: should this coord-start not get
+	// to its end, the next one goes on from here.
+	s := &Session{Role: RoleCoord, CoreID: st.Core.ID, SessionID: sid,
+		Argv: argv, Cwd: home, ConfigDir: &accDir, Started: e.Now().Format(time.RFC3339)}
+	if err := writeSession(e.coordPath(), s); err != nil {
+		return Die("coord-start: cannot record the coordinator: %v — nothing started", err)
 	}
 	if stale {
 		if err := e.retireShell(ctx, ot); err != nil {
@@ -228,8 +266,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err != nil {
 		return Die("coord-start: %v", err)
 	}
-	s := &Session{Name: name, Role: RoleCoord, Terminal: t.Address, CoreID: st.Core.ID, SessionID: sid,
-		Argv: argv, Cwd: home, ConfigDir: &accDir, Started: e.Now().Format(time.RFC3339)}
+	s.Name, s.Terminal = name, t.Address
 	if err := writeSession(e.coordPath(), s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v", err)
 	}
@@ -258,10 +295,7 @@ func (e *Env) adoptCoord(ctx context.Context, coreID string) error {
 	}
 	for _, t := range ts {
 		if t.Live() {
-			c.Terminal, c.CoreID = t.Address, coreID
-			if sid := t.Labels[LabelSession]; sid != "" && claudeIn(t) {
-				c.SessionID = sid
-			}
+			c.Name, c.Terminal, c.CoreID = t.Name, t.Address, coreID
 			if err := writeSession(e.coordPath(), c); err != nil {
 				return Die("coord-start: cannot record the coordinator: %v — nothing started", err)
 			}
