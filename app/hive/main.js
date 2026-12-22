@@ -9,6 +9,8 @@ import { exec, readTextFile, watchFolder, home, checking, terminals, theme, run,
 const REFRESH_MS = 30000;
 // A finished drone stays listed this long after its last brief, report or kill.
 const RECENT_S = 2 * 3600;
+// Holds the widest ago(), "20h00": 38.4 px at text size 12 in Geist, the app's default UI font.
+const AGE_W = 40;
 
 const now = () => Date.now() / 1000;
 
@@ -300,14 +302,14 @@ export default class Hive extends View {
         .child(div().flex_1().truncate().text_color(t.foreground).when(a.pick, (el) => el.font_semibold()).child(a.name))
         .child(div().text_color(a.week >= 100 || over ? t.blocked : t.foreground).child(a.week == null ? "—" : `${a.week}%`))
         .child(div().w(74).flex_none().truncate().text_color(t.muted).child(a.reset || ""))
-        .child(div().w(30).flex_none().text_color(stale ? t.blocked : t.dim).child(age == null ? "never" : ago(age))));
+        .child(div().w(AGE_W).flex_none().whitespace_nowrap().text_color(stale ? t.blocked : t.dim).child(age == null ? "never" : ago(age))));
       // Per-model weekly limits (drones run on one model, so this is often the binding one).
       for (const m of a.models) {
         body.child(row(`acc-${a.name}-${m.name}`).pl(25).text_size(11.5)
           .child(div().flex_1().truncate().text_color(t.muted).child(`week (${m.name})`))
           .child(div().text_color(m.pct >= 100 ? t.blocked : t.foreground).child(m.pct == null ? "—" : `${m.pct}%`))
           .child(div().w(74).flex_none().truncate().text_color(t.dim).child(m.reset && m.reset !== a.reset ? m.reset : ""))
-          .child(div().w(30).flex_none()));
+          .child(div().w(AGE_W).flex_none()));
       }
     }
 
