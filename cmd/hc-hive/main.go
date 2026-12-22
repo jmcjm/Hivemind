@@ -110,7 +110,7 @@ func newRoot() *cobra.Command {
 
 	var co hive.LaunchOptions
 	coordStart := &cobra.Command{
-		Use:   "coord-start [--model M] [--remote-control[=name]] [-- <claude args>...]",
+		Use:   "coord-start [--fresh] [--model M] [--remote-control[=name]] [-- <claude args>...]",
 		Short: "start the coordinator in a terminal of its own (the app shows it in a 'hive' space)",
 		RunE: func(c *cobra.Command, args []string) error {
 			var err error
@@ -125,6 +125,7 @@ func newRoot() *cobra.Command {
 		},
 	}
 	launchFlags(coordStart, &co)
+	coordStart.Flags().BoolVar(&co.Fresh, "fresh", false, "start a new conversation although the lost coordinator's could be resumed")
 
 	var to hive.TaskOptions
 	task := &cobra.Command{

@@ -34,7 +34,11 @@
 #   7. control: a prompt typed with hc send is caught by the check that found none above.
 #   8. hc kill of the coordinator leaves its drones (outlive_parent) running.
 #      A coordinator's kept terminal that fell back to a bare shell, labels and all, is no
-#      coordinator: coord-start typed into that very shell starts a fresh one beside it.
+#      coordinator: coord-start typed into that very shell starts a fresh one beside it when it
+#      has no conversation. After two quick core restarts (the core's rapid-loss guard leaves the
+#      shell) coord-start resumes the coordinator's conversation, with a coordinator's settings and
+#      the options it was started with; a program run in that shell is named, not taken for the
+#      coordinator. A resume that Claude Code refused does not cost the conversation.
 #   9. accounts and gate, shared with today's hive: a new drone lands on the account with room in
 #      accounts.conf, or on the one --account names; only a named account puts CLAUDE_CONFIG_DIR
 #      into its environment; a full account is refused. A gate window held by a drone of today's
@@ -572,7 +576,7 @@ check "kill -9 its Claude Code alone" kill -9 "$(term "$STALE" 'd["pid"]')"
 bare_shell() { [ "$(fg_name "$1")" = bash ]; }
 check "its terminal falls back to a shell, still labelled coordinator" wait_for 30 bare_shell "$STALE"
 check "the label is still there" same "$(role "$STALE")" coordinator
-sb hc send "$STALE" 'hc-hive coord-start' >/dev/null
+sb hc send "$STALE" 'hc-hive coord-start --remote-control --model sonnet -- --fallback-model haiku' >/dev/null # options 8c wants back
 fresh() { local t; t=$(json "$H/coord.json" 'd["terminal"]') && [ "$t" != "$STALE" ] && [ "$(fg_name "$t")" = claude ] && idle "$t"; }
 check "coord-start typed into that shell starts a coordinator in a terminal of its own" wait_for 60 fresh
 check "in a new conversation, not the lost one" test "$(json "$H/coord.json" '(d["session_id"] != sys.argv[3], "--resume" in d["argv"])' "$sid_stale")" = "(True, False)"
@@ -595,6 +599,57 @@ for sh in bash zsh; do
   check "$sh: it comes back in its own terminal" wait_for 60 resumed
 done
 printf 'shell = ["/bin/bash"]\n' >"$SB/home/.config/herdr-core/config.toml"
+
+echo "--- 8c. two core restarts within 10 s: coord-start brings the conversation back"
+# need <label> <command...>: a check the rest of the section stands on; false when it fails.
+need() { local n=$fails; check "$@"; [ "$fails" = "$n" ]; }
+asleep() { [ "$(fg_name "$FRESH")" = sleep ]; }
+# kept: the coordinator on record runs the kept session, resumed, and has settled.
+kept() { local t; t=$(json "$H/coord.json" 'd["terminal"]') && [[ " $(fg_argv "$t") " == *" --resume $sid_kept "* ]] && idle "$t"; }
+lost() { finished "$1" || bare_shell "$1"; }
+two_restarts() {
+  local turns out rc pid back log
+  sid_kept=$(json "$H/coord.json" 'd["session_id"]')
+  turns=$(turn "$FRESH")
+  sb hc send "$FRESH" 'said before the two restarts' >/dev/null
+  need "the coordinator has a conversation" wait_for 60 turn_above "$FRESH" "$turns" || return
+  sleep 10 # so that the first restart resumes it, and only the second falls to the guard
+  sb hc server stop >/dev/null; sb hc server start >/dev/null
+  need "the first restart resumes it" wait_for 9 resumed || return
+  sb hc server stop >/dev/null; sb hc server start >/dev/null
+  need "the second leaves a bare shell" wait_for 30 bare_shell "$FRESH" || return
+  sb hc send "$FRESH" 'sleep 300' >/dev/null
+  need "a program runs in that shell" wait_for 15 asleep || return
+  pid=$(term "$FRESH" 'd["foreground"]["pid"]')
+  out=$(sb hc-hive coord-start 2>&1); rc=$?
+  check "coord-start says that it is not Claude Code, and starts nothing" test "$rc" != 0 -a -n "$(grep "'sleep 300', not Claude Code" <<<"$out")" -a "$(json "$H/coord.json" 'd["terminal"]')" = "$FRESH"
+  need "it is the sleep that gets ended" same "$(cat "/proc/$pid/comm")" sleep || return
+  kill "$pid"
+  need "the shell is bare again" wait_for 15 bare_shell "$FRESH" || return
+  out=$(sb hc-hive coord-start 2>&1)
+  check "coord-start says that it resumed the conversation" grep -q 'RESUMED its previous conversation' <<<"$out"
+  back=$(json "$H/coord.json" 'd["terminal"]')
+  need "the same session runs again" wait_for 60 kept || return
+  check "in a new terminal" test "$back" != "$FRESH"
+  check "with the coordinator's settings and prompt" test "$(fg_argv "$back" | grep -- "--settings $H/coordinator-settings.json " | grep -c -- "--append-system-prompt-file $H/coord-prompt.md ")" = 1
+  check "and the options it was started with" test "$(fg_argv "$back" | grep -- '--model sonnet ' | grep -- '--remote-control hive-coord' | grep -c -- '--fallback-model haiku')" = 1
+  turns=$(turn "$back")
+  sb hc send "$back" 'said after the two restarts' >/dev/null
+  check "it answers" wait_for 60 turn_above "$back" "$turns"
+  check "its next request carries the earlier conversation" history 'said after the two restarts' 'said before the two restarts'
+  # A resume that Claude Code refuses ends the new terminal, with the old shell gone too.
+  log=$(find "$SB/claude/projects" -name "$sid_kept.jsonl")
+  kill -9 "$(term "$back" 'd["pid"]')"
+  need "its Claude Code is lost" wait_for 30 bare_shell "$back" || return
+  cp "$log" "$SB/kept.jsonl" && : >"$log"
+  sb hc-hive coord-start >/dev/null 2>&1
+  back=$(json "$H/coord.json" 'd["terminal"]')
+  need "a resume of an unreadable transcript fails" wait_for 30 lost "$back" || return
+  cp "$SB/kept.jsonl" "$log"
+  sb hc-hive coord-start >/dev/null 2>&1
+  check "the next coord-start still resumes the conversation" wait_for 60 kept
+}
+two_restarts
 
 echo "=== 9. accounts and gate, shared with today's hive"
 S=$SB/herdr-hive

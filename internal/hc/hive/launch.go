@@ -127,6 +127,10 @@ type LaunchOptions struct {
 	RemoteControl string
 	// Extra are Claude Code flags passed through as they are, before the prompt.
 	Extra []string
+	// Fresh starts a coordinator in a new conversation although its last one could be resumed.
+	Fresh bool
+	// resume continues the session claudeArgv names instead of starting it.
+	resume bool
 }
 
 // claudeArgv is the command line of a hc-hive session, without the prompt. The system prompt
@@ -144,11 +148,38 @@ func claudeArgv(settings, sessionID, promptFile string, o LaunchOptions) []strin
 	if promptFile != "" {
 		argv = append(argv, "--append-system-prompt-file", promptFile)
 	}
-	argv = append(argv, "--session-id", sessionID)
+	if o.resume {
+		argv = append(argv, "--resume", sessionID)
+	} else {
+		argv = append(argv, "--session-id", sessionID)
+	}
 	if o.RemoteControl != "" {
 		argv = append(argv, "--remote-control", o.RemoteControl)
 	}
 	return append(argv, o.Extra...)
+}
+
+// launchOptions reads back the options claudeArgv made argv from, but for the session: a flag of
+// Extra that names or continues one is dropped.
+func launchOptions(argv []string) (o LaunchOptions) {
+	rest := offAccount(argv)
+	take := func(flag string) (v string) {
+		if len(rest) > 1 && rest[0] == flag {
+			v, rest = rest[1], rest[2:]
+		}
+		return v
+	}
+	rest = rest[min(2, len(rest)):] // claude --dangerously-skip-permissions
+	o.Model = take("--model")
+	o.Effort = take("--effort")
+	take("--settings")
+	take("--append-system-prompt-file")
+	take("--session-id")
+	take("--resume")
+	o.RemoteControl = take("--remote-control")
+	extra := ResumeArgv(rest, "", "", true)
+	o.Extra = extra[:len(extra)-2] // without the --resume it ends in
+	return o
 }
 
 // withPrompt appends the positional prompt after "--", so no flag before it can take it as its

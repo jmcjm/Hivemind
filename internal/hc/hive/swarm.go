@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
@@ -102,35 +104,67 @@ func (e *Env) effort(key string) (string, error) {
 
 // CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of
 // the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
-// alone.
+// alone. One that was lost (its terminal fell back to a bare shell, because the core does not
+// resume a program lost within 10 s of its start, or ended other than by hc kill) comes back in
+// its conversation, with the options it had and new settings and prompt files; without a
+// transcript to resume, or with o.Fresh, it starts fresh.
 func (e *Env) CoordStart(o LaunchOptions) error {
 	var err error
 	if o.Effort, err = e.effort("HIVE_COORD_EFFORT"); err != nil {
 		return Die("coord-start: %v — nothing started", err)
 	}
+	if err := os.MkdirAll(e.Front.Dir, 0o777); err != nil {
+		return Die("coord-start: cannot create %s: %v", e.Front.Dir, err)
+	}
+	unlock, err := lock.Flock(filepath.Join(e.Front.Dir, ".coord-start.lock"), 30*time.Second)
+	if err != nil {
+		return Die("coord-start: another coord-start of this front is under way: %v — nothing started", err)
+	}
+	defer unlock()
 	ctx, cancel := e.ctx()
 	defer cancel()
 	st, err := e.Core.Up(ctx)
 	if err != nil {
 		return Die("%v", err)
 	}
+	if err := e.adoptCoord(ctx, st.Core.ID); err != nil {
+		return err
+	}
 	old, ot, err := e.liveCoord()
-	// Typed into the coordinator's terminal while no Claude Code runs there: that terminal is a
-	// shell taking input, whatever its foreground shows (this very command).
-	typedIn := err == nil && !claudeIn(ot) && e.inside(ctx, ot.Address)
-	if err == nil && !typedIn {
+	if err == nil && !e.typedInto(ot) {
+		if busyShell(ot) {
+			return notClaude(ot)
+		}
 		fmt.Fprintf(e.Out, "coord-start: the coordinator runs already in %s (%s)\n", ot.Address, old.SessionID)
 		return nil
 	}
-	name := e.coordName()
-	// Only a terminal that still carries the coordinator's label is retired: a shell that lost it
-	// in an earlier coord-start which then failed is somebody's shell, not ours to end.
-	if old != nil && old.CoreID == st.Core.ID && ot.Live() && (typedIn || bareShell(ot)) && ot.Labels[LabelRole] == RoleCoord {
-		if name, err = e.retireShell(ctx, ot); err != nil {
-			return err
+	// Only a terminal that still carries this front's coordinator labels is retired: any other
+	// shell is somebody's, not ours to end.
+	stale := old != nil && old.CoreID == st.Core.ID && e.fallen(ot)
+	home, sid, accDir := e.coordHome(), newSessionID(), e.Getenv("CLAUDE_CONFIG_DIR")
+	ended := !ot.Live() && ot.Reason == "killed" // on purpose, by hc kill
+	if old != nil && old.SessionID != "" && !o.Fresh && !ended && !(ot.Live() && claudeIn(ot)) {
+		if dir, known := ranOn(old, ot); known {
+			accDir = dir
+		}
+		o.resume = e.accountsEngine().SeesSession(accDir, old.SessionID)
+		if !o.resume {
+			accDir = e.Getenv("CLAUDE_CONFIG_DIR")
 		}
 	}
-	home := e.coordHome()
+	if o.resume {
+		sid = old.SessionID
+		if old.Cwd != "" { // --resume finds a session only from the directory it ran in
+			home = old.Cwd
+		}
+		was := launchOptions(old.Argv)
+		o.Model = cmp.Or(o.Model, was.Model)
+		o.Effort = cmp.Or(was.Effort, o.Effort) // o's is only the configured one
+		o.RemoteControl = cmp.Or(o.RemoteControl, was.RemoteControl)
+		if len(o.Extra) == 0 {
+			o.Extra = was.Extra
+		}
+	}
 	if err := os.MkdirAll(home, 0o777); err != nil {
 		return Die("coord-start: cannot create %s: %v", home, err)
 	}
@@ -150,13 +184,39 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err := writePrompt(prompt, text); err != nil {
 		return Die("coord-start: cannot write the coordinator's prompt: %v", err)
 	}
-	sid := newSessionID()
-	argv := onAccount(claudeArgv(settings, sid, prompt, o), e.Getenv("CLAUDE_CONFIG_DIR"))
-	accounts.EnsureTrusted(e.Machine.Home, e.Getenv("CLAUDE_CONFIG_DIR"), home)
+	argv := onAccount(claudeArgv(settings, sid, prompt, o), accDir)
+	accounts.EnsureTrusted(e.Machine.Home, accDir, home)
+	if stale {
+		// Somebody may have started a program in the shell since the look above.
+		if ot, err = e.Core.Get(ctx, ot.Address); err != nil || !ot.Live() {
+			return Die("coord-start: the coordinator's terminal ended just now — nothing started. Run hc-hive coord-start again")
+		}
+		if !e.fallen(ot) {
+			return notClaude(ot)
+		}
+	}
+	if stale || o.resume {
+		// From here on no terminal holds the conversation: the next coord-start goes on from the
+		// record, should this one not get to its end.
+		old.Terminal = ""
+		if err := writeSession(e.coordPath(), old); err != nil {
+			return Die("coord-start: cannot record that the coordinator's terminal is replaced: %v — nothing started", err)
+		}
+	}
+	if stale {
+		if err := e.retireShell(ctx, ot); err != nil {
+			return err
+		}
+	}
+	name := e.coordName()
+	if t, err := e.Core.Get(ctx, name); err == nil && t.Live() {
+		fmt.Fprintf(e.Out, "coord-start: %s keeps the name %s until it exits; the new coordinator's terminal has no name\n", t.Address, name)
+		name = ""
+	}
 	t, err := e.Core.Start(ctx, core.Run{
 		Argv: argv,
 		Cwd:  home,
-		Env:  e.termEnv(RoleEnv, RoleCoord, "CLAUDE_CONFIG_DIR", e.Getenv("CLAUDE_CONFIG_DIR")),
+		Env:  e.termEnv(RoleEnv, RoleCoord, "CLAUDE_CONFIG_DIR", accDir),
 		Labels: map[string]string{
 			LabelRole: RoleCoord, LabelFront: e.Front.Label(), LabelSession: sid,
 			"herdr.space": space, "herdr.tab": e.coordName(), "herdr.pinned": "1",
@@ -169,37 +229,93 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 		return Die("coord-start: %v", err)
 	}
 	s := &Session{Name: name, Role: RoleCoord, Terminal: t.Address, CoreID: st.Core.ID, SessionID: sid,
-		Argv: argv, Cwd: home, Started: e.Now().Format(time.RFC3339)}
+		Argv: argv, Cwd: home, ConfigDir: &accDir, Started: e.Now().Format(time.RFC3339)}
 	if err := writeSession(e.coordPath(), s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v", err)
+	}
+	switch {
+	case o.resume:
+		fmt.Fprintf(e.Out, "coord-start: the coordinator was lost: RESUMED its previous conversation, session %s. If it does not come up, or for a fresh one: hc kill %s; hc-hive coord-start --fresh\n", sid, t.Address)
+	case stale && !o.Fresh:
+		fmt.Fprintln(e.Out, "coord-start: the coordinator's terminal had fallen back to a shell and there is no conversation to resume: started a FRESH coordinator")
+	default:
+		fmt.Fprintln(e.Out, "coord-start: started a FRESH coordinator")
 	}
 	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (session %s, space %s, tab %s)\n", e.Front.Label(), t.Address, home, sid, space, e.coordName())
 	return nil
 }
 
+// adoptCoord goes on from a coord-start that got no further than coord.json without a terminal:
+// a live terminal of this front's coordinator, the old shell or the new one, goes back on record.
+func (e *Env) adoptCoord(ctx context.Context, coreID string) error {
+	c, err := readSession(e.coordPath())
+	if err != nil || c.Terminal != "" {
+		return nil
+	}
+	ts, err := e.Core.List(ctx, map[string]string{LabelRole: RoleCoord, LabelFront: e.Front.Label()}, false)
+	if err != nil {
+		return Die("coord-start: cannot look for the coordinator's terminal: %v — nothing started", err)
+	}
+	for _, t := range ts {
+		if t.Live() {
+			c.Terminal, c.CoreID = t.Address, coreID
+			if sid := t.Labels[LabelSession]; sid != "" && claudeIn(t) {
+				c.SessionID = sid
+			}
+			if err := writeSession(e.coordPath(), c); err != nil {
+				return Die("coord-start: cannot record the coordinator: %v — nothing started", err)
+			}
+			break
+		}
+	}
+	return nil
+}
+
+// fallen reports whether t is this front's coordinator terminal, fallen back to a shell with
+// nothing at its front but, at most, this command.
+func (e *Env) fallen(t core.Terminal) bool {
+	return t.Live() && (bareShell(t) || e.typedInto(t)) &&
+		t.Labels[LabelRole] == RoleCoord && t.Labels[LabelFront] == e.Front.Label()
+}
+
+// typedInto reports whether this command is what t's foreground shows.
+func (e *Env) typedInto(t core.Terminal) bool {
+	return !claudeIn(t) && e.Getenv("HC_TERMINAL_ID") == t.Address && t.Foreground != nil && t.Foreground.PID == syscall.Getpgrp()
+}
+
+// notClaude refuses to replace t, the coordinator's terminal, because of what its shell runs.
+func notClaude(t core.Terminal) error {
+	runs := "something else"
+	if t.Foreground != nil {
+		runs = "'" + strings.Join(t.Foreground.Argv, " ") + "'"
+	}
+	if claudeIn(t) {
+		return Die("coord-start: Claude Code was just started in %s, the coordinator's terminal: %s — nothing started", t.Address, runs)
+	}
+	return Die("coord-start: no coordinator runs: its terminal %s fell back to a shell, which now runs %s, not Claude Code — nothing started. End that program, then run hc-hive coord-start again", t.Address, runs)
+}
+
 // retireShell takes the coordinator's place away from t, the shell a coordinator's kept terminal
-// fell back to, and returns the name the new coordinator's terminal can take. The shell is ended,
-// unless coord-start runs inside it (typed there, or in a terminal below it): then it only loses
-// the coordinator's labels and its keep, and holds the coordinator's name for as long as it lives.
-func (e *Env) retireShell(ctx context.Context, t core.Terminal) (string, error) {
+// fell back to. The shell is ended, unless coord-start runs inside it (typed there, or in a
+// terminal below it): then it only loses the coordinator's labels and its keep.
+func (e *Env) retireShell(ctx context.Context, t core.Terminal) error {
 	if !e.inside(ctx, t.Address) {
 		if _, err := e.Core.Kill(ctx, t.Address); err != nil {
-			return "", Die("coord-start: cannot end %s, the shell the coordinator's terminal fell back to: %v", t.Address, err)
+			return Die("coord-start: cannot end %s, the shell the coordinator's terminal fell back to: %v", t.Address, err)
 		}
-		return e.coordName(), nil
+		return nil
 	}
 	gone := map[string]string{}
 	for k := range t.Labels {
 		gone[k] = ""
 	}
 	if err := e.Core.Label(ctx, t.Address, gone); err != nil {
-		return "", Die("coord-start: cannot take the coordinator's labels off %s, this shell: %v", t.Address, err)
+		return Die("coord-start: cannot take the coordinator's labels off %s, this shell: %v", t.Address, err)
 	}
 	if err := e.Core.Keep(ctx, t.Address, false); err != nil {
-		return "", Die("coord-start: cannot take keep off %s, this shell: %v", t.Address, err)
+		return Die("coord-start: cannot take keep off %s, this shell: %v", t.Address, err)
 	}
-	fmt.Fprintf(e.Out, "coord-start: this shell (%s) was the coordinator's terminal and keeps the name %s until it exits; the new coordinator's terminal has no name\n", t.Address, e.coordName())
-	return "", nil
+	return nil
 }
 
 // inside reports whether this process runs in terminal address or in a terminal below it.
