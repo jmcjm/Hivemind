@@ -80,6 +80,7 @@ function tidyReset(text) {
 export default class Hive extends View {
   init(_props, cx) {
     this.data = null;
+    this.error = null; // why the last load failed; data keeps what the one before read
     this.busy = false;
     this.again = false;
     this.dirty = false;
@@ -115,10 +116,11 @@ export default class Hive extends View {
         do {
           this.again = false;
           this.data = await this.load();
+          this.error = null;
           cx.notify();
         } while (this.again && !this.closed);
       } catch (e) {
-        this.data = { ...(this.data ?? {}), error: String(e) };
+        this.error = String(e);
         cx.notify();
       } finally {
         this.busy = false;
@@ -280,8 +282,11 @@ export default class Hive extends View {
 
     const body = v_flex().w_full();
     if (!D) {
-      return v_flex().id("hive").size_full().bg(t.chrome).text_color(t.muted).p(12).text_size(12).child("Reading the hive…");
+      return v_flex().id("hive").size_full().bg(t.chrome).text_color(t.muted).p(12).text_size(12)
+        .child(this.error ? `Cannot read the hive: ${this.error}` : "Reading the hive…");
     }
+
+    if (this.error) body.child(row("err-load").child(div().truncate().text_color(t.blocked).child(`not refreshed: ${this.error}`)));
 
     // Accounts
     body.child(head("ACCOUNTS", div().text_size(11).text_color(t.dim).child(D.pick ? `next: ${D.pick}` : "next: ?")));
