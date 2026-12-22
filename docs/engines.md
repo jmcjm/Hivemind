@@ -122,8 +122,9 @@ the account's own default.
   another name in it a codex drone is refused.
 - A thread keeps the instructions it began with: a changed `HIVE_CODEX_RULES`, or a changed rules
   file, does not reach a drone that comes back on its thread. `HIVE_CODEX_RULES` new in `hive.conf` is
-  then not recorded either. For other rules, `hc kill` the drone and give it the task anew. A new
-  `HIVE_CODEX_EFFORT` does apply when the drone comes back.
+  then not recorded either. For other rules, `hc kill` the drone and give it the task anew. A
+  `HIVE_CODEX_EFFORT` new in `hive.conf` does apply when the drone comes back, but only if the drone has
+  no effort on record yet.
 - No profile file is written. The drone's settings go to its app-server on the command line, except
   the instructions, which other users could read there: they go over its socket. The sockets and the
   server's log (`codex-server.log`) are in the drone's directory.
