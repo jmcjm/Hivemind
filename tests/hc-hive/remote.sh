@@ -258,7 +258,7 @@ sb hc kill box/far9 >/dev/null
 echo "--- 19g. a machine under a new name"
 check "hc machine rename" sb hc machine rename box crate
 check "far1 is found there" wait_for 60 known far1
-check "and reads a letter" eval 'sb hc-hive send far1 "after the rename" --body x && wait_for 60 mailbox_empty far1 && read_once "$(far_sid far1)" "after the rename"'
+check "and reads a letter" eval 'sb hc-hive send far1 "after the rename" --body x && wait_for 60 mailbox_empty far1 && wait_for 30 read_once "$(far_sid far1)" "after the rename"'
 check "a machine taken away" sb hc machine rm crate
 check "is told at once" wait_for 60 read_letter hc-hive link 'is gone from hc'
 fi # part 11
