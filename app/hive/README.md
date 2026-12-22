@@ -3,11 +3,20 @@
 A read-only panel that shows both hives on this machine: hc-hive (`~/.hc-hive`) and today's
 TUI hive (`~/.herdr-hive`).
 
-- **Accounts**: every enabled account from `accounts.conf` with its weekly usage and reset from
-  `usage-cache.json`, under it each per-model weekly limit (`model_weeks`, e.g. `week (Fable)`)
-  with its reset when that differs from the all-models week, the age of that measurement (red when older than `max_age`), and `next:`,
-  the account a spawn would take. The pick is the row `hive accounts` marks SELECTED, so it is the
-  same ranking; `hive accounts` without flags reads the cache and never measures.
+- **Accounts**: every enabled account from `accounts.conf`, three lines each, from `usage-cache.json`:
+  - the name, a `next` badge on the account a spawn would take, and the weekly usage. The pick is the
+    row `hive accounts` marks SELECTED, so it is the same ranking; `hive accounts` without flags reads
+    the cache and never measures. When the pick is unknown there is no badge, and a failed
+    `hive accounts` shows its reason in the error row at the bottom;
+  - a usage bar, with a tick at `week_threshold` when that is below 100%;
+  - the weekly reset, `full until …`, `over its N% threshold` or `never measured`, then
+    `refresh failed` when the last measurement failed; on the right the per-model weekly limits
+    (`model_weeks`, e.g. `Fable 3%`).
+
+  Red marks only a full account, one over its threshold, and a model at 100%. A limit whose reset has
+  passed since the measurement counts as 0%, as in `hive accounts`. The header shows the age of the
+  measurements, or the `oldest` one when they differ; it turns yellow from 24 hours, or when an
+  account's last measurement failed.
 - **Fronts**: for each front of both hives, the coordinator's unread letters (files in
   `mail/coord/`) and its drones with their report state (no report, DONE, BLOCKED, FAILED, from
   the STATUS line of `report.md`).
