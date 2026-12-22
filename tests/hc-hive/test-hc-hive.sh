@@ -9,7 +9,7 @@
 #      command line and writes report.md, its Stop hook mails the coordinator, the coordinator's
 #      hook wakes it, it reads its inbox and answers, and the answers wake the drones. A second
 #      task reaches a running drone by letter; a task for a busy or just started drone is
-#      refused. Nothing is typed into any prompt.
+#      refused, and so is a revive of one just started. Nothing is typed into any prompt.
 #   2. drafts: a person's half-typed text in the coordinator's and in a drone's prompt survives a
 #      mail delivery that wakes the session.
 #   3. remote control: --remote-control reaches Claude Code's argv with its name, before the
@@ -48,9 +48,9 @@
 #      the coordinator's environment refuses hc-hive's HIVE_DIR.
 #  10. guards: a drone killed mid-turn sends the coordinator a 'died' letter and reads as killed in
 #      state; revive brings it back in its conversation; a lone SIGKILL of its Claude Code is
-#      revived by itself, once: dying again right after, it is reported instead; revive moves a
-#      drone to another account that sees its transcript, and refuses one that does not or has no
-#      room.
+#      revived by itself, once: dying again right after, it is reported instead, also with
+#      HIVE_REVIVE_AGAIN=0; revive moves a drone to another account that sees its transcript, and
+#      refuses one that does not or has no room.
 #  11. inbox --from shows one sender's letters and leaves the rest; --wait waits for one.
 #  12. a letter for a working drone is taken into its running turn after the next tool call,
 #      twice in one turn, and is labelled as swarm mail, not as a hook error.
@@ -195,6 +195,8 @@ brief d3 "d3 first" "$SB/work/d3.md"
 brief d3 "d3 intruder" "$SB/work/d3b.md"
 check "task d3 starts the drone" sb hc-hive task d3 "$SB/work/d3.md"
 check "a second task for the drone just started is refused" refused_for d3 "$SB/work/d3b.md"
+revive_refused() { ! sb hc-hive revive "$1" >/dev/null 2>"$SB/refusal.txt" && grep -q 'has not reported a state yet' "$SB/refusal.txt"; }
+check "a revive of the drone just started is refused" revive_refused d3
 check "d3 runs its first brief" wait_for 90 grep -q 'd3 first' "$H/drones/d3/report.md"
 for t in hive-coord d1 d2 d3; do wait_for 60 idle "$t"; done
 
@@ -759,6 +761,7 @@ check "  once per epoch, its state in the front's directory" test -z "$(guard)" 
 check "  and never in a drone" test -z "$(sb env HC_HIVE_ROLE=drone HIVE_DRONE=pj hc-hive hook coord-guard <<<'{}')"
 
 echo "=== 10. a drone's end is never unheard; revive brings it back in its conversation"
+printf 'HIVE_REVIVE_AGAIN=0\n' >"$H/hive.conf" # takes the default: 10b's second death is not revived
 check "a coordinator runs" sb hc-hive coord-start
 check "the coordinator settles" wait_for 60 idle hive-coord
 # letter_in <from> <kind> <text>: letters from <from> of <kind> that say <text>, read or not.
