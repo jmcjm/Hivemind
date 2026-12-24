@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 	"github.com/jmcjm/Hivemind/internal/pytext"
@@ -14,7 +15,7 @@ import (
 
 // RenderInbox prints the letters at paths as the inbox lists them:
 //
-//	── <ts>  from: <from>  [<label>]
+//	── <ts, in local time>  from: <from>  [<label>]
 //	   <subject>
 //	   | <body line>
 //	   ↳ reply: hive peer reply <id>      (mail from a peer only)
@@ -52,7 +53,11 @@ func RenderInbox(w io.Writer, paths []string, archive string) (shown []string, e
 			if label == "PEER" {
 				label, peerID = peerLabel(e)
 			}
-			fmt.Fprintf(&b, "── %s  from: %s  [%s]\n", get("ts", "?"), get("from", "?"), label)
+			ts := get("ts", "?")
+			if t, err := time.Parse(TSLayout, ts); err == nil {
+				ts = t.Local().Format(TimeLayout)
+			}
+			fmt.Fprintf(&b, "── %s  from: %s  [%s]\n", ts, get("from", "?"), label)
 			subject := get("subject", "")
 			if k, ok := e.Get("kind"); ok && k.Kind == pyjson.String && (k.Str == KindPeer || k.Str == KindReceipt) {
 				// Another machine wrote it: a newline in it must not start a forged entry. Local

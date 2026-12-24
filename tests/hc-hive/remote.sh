@@ -112,7 +112,7 @@ check "it goes again" sb hc machine rm box2
 down_file() { ls "$H"/.link-*.down >/dev/null; }
 check "the ear notices" wait_for 60 down_file
 echo $(($(date +%s) - 200)) >"$(ls "$H"/.link-*.down)" # as if two minutes had passed
-check "the coordinator is told" wait_for 60 read_letter hc-hive link 'machine box does not answer: far1, far2; 1 letter(s) wait here'
+check "the coordinator is told" wait_for 60 read_letter hc-hive link 'machine box does not answer: far1, far2; 1 letter(s) to them not known to be read'
 check "far2 finishes on its own" wait_for 60 has_file "$OUT/drones/far2/report.md"
 join_line
 check "the line comes back" wait_for 60 connected

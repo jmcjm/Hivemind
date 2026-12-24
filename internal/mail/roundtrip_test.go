@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The fixtures in testdata/bash were written by the bash hive, before it left this repository: letters
@@ -44,6 +45,27 @@ func TestInboxReadsLikeBash(t *testing.T) {
 	RenderInbox(&b, paths, "")
 	if want := golden(t, "inbox.txt", dir); b.String() != want {
 		t.Errorf("inbox listing differs from bash's\n got:\n%s\nwant:\n%s", b.String(), want)
+	}
+}
+
+// A letter from a machine in another time zone shows the reader's time.
+func TestInboxShowsLocalTime(t *testing.T) {
+	was := time.Local
+	defer func() { time.Local = was }()
+	box := t.TempDir()
+	time.Local = time.FixedZone("CET", 3600)
+	p := mustPut(t, box, Letter{From: "coord"})
+	fi, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Local = time.UTC
+	var b bytes.Buffer
+	RenderInbox(&b, []string{p}, "")
+	line, _, _ := strings.Cut(b.String(), "  from: ")
+	got, err := time.Parse("── "+TimeLayout, line)
+	if err != nil || fi.ModTime().Sub(got).Abs() > time.Minute {
+		t.Errorf("the inbox of a reader in UTC shows %q for a letter written at %v (%v)", line, fi.ModTime().UTC(), err)
 	}
 }
 
