@@ -91,6 +91,11 @@ check "a third gives it a long turn" sb hc run --bg --name long --cwd "$SB/work"
 check "a fourth gives it settings of its own" sb hc run --bg --name own --cwd "$SB/work" --no-parent -- claude --settings '{}' 'words with settings'
 spoke() { grep -q "$1" "$SB_API_LOG"; }
 check "they have talked" eval 'wait_for 60 spoke "first words" && wait_for 60 spoke "words in the shell" && wait_for 60 spoke "with settings" && for t in mine shell own; do wait_for 60 idle $t; done'
+sb hc send mine '/model haiku' >/dev/null
+switching() { sb hc read mine | grep -q "$1"; }
+check "the first one's person changes the model" eval 'wait_for 20 switching "Switch model" && sb hc keys mine enter >/dev/null && wait_for 20 switching "Set model to Haiku"'
+sb hc send mine 'words to the other model' >/dev/null
+check "  and goes on with it" eval 'wait_for 60 spoke "words to the other model" && wait_for 60 idle mine'
 MINE=$(term mine 'd["address"]') SHELL_T=$(term shell 'd["address"]')
 check "a drone cannot be adopted" refused "is a drone of front default already" hc-hive adopt x1 rbg
 check "nor a terminal without Claude Code" refused "runs no Claude Code" hc-hive adopt x1 "$(sb hc run --bg --no-parent --json -- sleep 500 | json - 'd["address"]')"
@@ -101,9 +106,13 @@ check "adopt am mine" sb hc-hive adopt am mine
 check "it is a drone under the coordinator" test "$(place am)" = "am $COORD am live"
 check "  the old terminal is gone" test "$(term "$MINE" 'd["state"]')" = finished
 wait_for 60 back am
-check "  it has a drone's settings and permissions, and its own model" grep -q -- "--dangerously-skip-permissions .*--model opus .*--settings $H/drone-settings.json .*--resume $(sid am)" <<<"$(fg_argv am)"
+check "  it has a drone's settings and permissions" grep -q -- "--dangerously-skip-permissions .*--settings $H/drone-settings.json .*--resume $(sid am)" <<<"$(fg_argv am)"
 check "it is told, and reads it" wait_for 60 got coord 'you are drone am now'
 check "  in the conversation it had" wait_for 60 history 'you are drone am now' 'first words of the person'
+model_of() { python3 -I -c '
+import json, sys
+print([r["model"] for r in map(json.loads, open(sys.argv[1])) if any(sys.argv[2] in t for t in r.get("user_texts") or [])][-1])' "$SB_API_LOG" "$1"; }
+check "  on the model it had last" grep -q haiku <<<"$(model_of 'you are drone am now')"
 check "its turn letter reaches the coordinator" wait_for 60 turns am
 wait_for 60 idle am
 check "it takes a task" rtask am "FAKE-RUN: printf 'STATUS: DONE\\n' > $D/am/report.md"
@@ -118,3 +127,14 @@ shell_front() { [ "$(term "$SHELL_T" 'd["state"]+" "+(d["foreground"] or {}).get
 check "  and the shell stays" wait_for 20 shell_front || term "$SHELL_T" 'd["state"], d["foreground"], d["argv"]'
 check "  it hears the letter" eval 'wait_for 60 idle as && wait_for 60 mailbox_empty as'
 check "adopt --force takes the one with settings, and says what is gone" grep -q 'without --settings' <<<"$(sb hc-hive adopt ao own --force)"
+frozen=$(sb hc run --bg --name slow --cwd "$SB/work" --no-parent -- bash --norc >/dev/null; sb hc send slow "claude 'words of the slow one'" >/dev/null
+  wait_for 60 spoke "words of the slow one" && wait_for 60 idle slow && term slow 'd["foreground"]["pid"]')
+check "one that does not end in time" kill -STOP "$frozen"
+check "  is on record, and adopt says how it comes back" refused "revive az brings it back" hc-hive adopt az slow
+sb hc send slow fg >/dev/null # its shell took it for a job somebody stopped
+gone() { [ ! -e "/proc/$1" ]; }
+check "  it ends when it can" wait_for 20 gone "$frozen"
+check "  and comes back as the drone" eval 'sb hc-hive revive az && wait_for 60 back az && wait_for 60 history "you are drone az now" "words of the slow one"'
+wait_for 60 idle az; wait_for 60 turns az
+check "hc kill az" sb hc kill az
+check "its death letter names no brief, since it had none" eval 'wait_for 60 read_letter az died "died without a report" && test "$(letter_in az died "Its brief")" = 0'

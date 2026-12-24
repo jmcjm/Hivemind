@@ -223,7 +223,7 @@ func (e *Env) diedAlone(name string, d *Session, t core.Terminal) {
 	}
 	note := "it reported before, nothing is lost."
 	if !reported(e.Front.DroneDir(name)) {
-		note = "it has no report for its brief yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
+		note = "it has not reported yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
 	}
 	if d.waitsForBrief() {
 		note = "it had not confirmed its brief, which is handed over again; a brief it has already is not repeated. Should it sit idle without a report, tell it to carry on (hc-hive send " + name + " …)."
@@ -245,7 +245,10 @@ func (e *Env) reviveAgain() time.Duration {
 
 // died is the letter of a drone that ended without a report for its brief.
 func (e *Env) died(name, why, extra string) {
-	body := "Its brief: " + filepath.Join(e.Front.DroneDir(name), "brief.md") + "\n"
+	body := ""
+	if f := filepath.Join(e.Front.DroneDir(name), "brief.md"); regularFile(f) { // an adopted one has none at first
+		body = "Its brief: " + f + "\n"
+	}
 	if extra != "" {
 		body += extra
 	} else {

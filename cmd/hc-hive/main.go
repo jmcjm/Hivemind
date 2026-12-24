@@ -258,9 +258,9 @@ func newRoot() *cobra.Command {
 		Short: "make a drone of a Claude Code somebody started in a terminal of this core",
 		Long: "Make a drone of a Claude Code somebody started in a terminal of this core (hc ls).\n\n" +
 			"The session is ended and goes on at once in its conversation, in a new terminal under the coordinator,\n" +
-			"with a drone's hooks, mail and report. It keeps its account, directory and model, and runs without\n" +
-			"permission prompts from then on. Text typed into its prompt but not sent is lost. In a shell somebody\n" +
-			"typed claude into, only Claude Code is ended.",
+			"with a drone's hooks, mail and report. It keeps its account, its directory and the model that answered\n" +
+			"last, and runs without permission prompts from then on. Text typed into its prompt but not sent is\n" +
+			"lost. In a shell somebody typed claude into, only Claude Code is ended.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			e, err := env(c, false)

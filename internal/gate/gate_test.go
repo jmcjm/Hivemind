@@ -123,3 +123,22 @@ func TestAMovedGate(t *testing.T) {
 		t.Errorf("the new log: %q", b)
 	}
 }
+
+// A rename that cannot write the log leaves the queue as it was, too.
+func TestAFailedRenameChangesNothing(t *testing.T) {
+	m := gateAt(t)
+	const log, queue = "2026-12-19T10:00:00+01:00 d1 ENTER build\n", "d0\nd1\n"
+	os.WriteFile(m.GateLog, []byte(log), 0o444)
+	os.WriteFile(m.GateQueue, []byte(queue), 0o644)
+	if f, err := os.OpenFile(m.GateLog, os.O_WRONLY, 0); err == nil {
+		f.Close()
+		t.Skip("running with permissions that write a read-only file")
+	}
+	var out bytes.Buffer
+	if err := (&Gate{Machine: m, Out: &out, Err: &out}).Rename("d1", "d2"); err == nil {
+		t.Error("no error")
+	}
+	if b, _ := os.ReadFile(m.GateQueue); string(b) != queue {
+		t.Errorf("queue = %q", b)
+	}
+}

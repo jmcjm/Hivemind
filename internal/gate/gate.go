@@ -135,13 +135,19 @@ func (g *Gate) lock() (func(), int) {
 	}
 }
 
-func (g *Gate) append(who, kind, desc string) error {
+func (g *Gate) append(who, kind, desc string) error { return g.write(g.line(who, kind, desc)) }
+
+// line is one act: a line break in a description would forge a record of its own.
+func (g *Gate) line(who, kind, desc string) string {
+	return fmt.Sprintf("%s %s %s %s\n", Stamp(g.now()), oneLine(who), kind, oneLine(desc))
+}
+
+func (g *Gate) write(lines string) error {
 	f, err := os.OpenFile(g.Machine.GateLog, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
 	if err != nil {
 		return err
 	}
-	// One act is one line: a line break in a description would forge a record of its own.
-	_, err = fmt.Fprintf(f, "%s %s %s %s\n", Stamp(g.now()), oneLine(who), kind, oneLine(desc))
+	_, err = f.WriteString(lines)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -243,24 +249,35 @@ func (g *Gate) Rename(old, name string) error {
 			lines[i] = name
 		}
 	}
-	if next := strings.Join(lines, "\n"); next != string(queue) {
-		fi, err := os.Stat(g.Machine.GateQueue)
-		if err != nil {
+	next := strings.Join(lines, "\n")
+	if next != string(queue) {
+		if err := g.rewriteQueue(next); err != nil {
 			return err
 		}
-		if err := tmpfile.Write(g.Machine.GateQueue, ".gate.queue.", []byte(next), 0o644); err != nil {
-			return err
-		}
-		os.Chtimes(g.Machine.GateQueue, fi.ModTime(), fi.ModTime()) // who had a window since goes by it
 	}
 	if last.kind != "ENTER" {
 		return nil
 	}
 	_, desc, _ := strings.Cut(last.line, " ENTER ")
-	if err := g.append(name, "ENTER", desc); err != nil {
+	// Both lines in one write: with the first alone the window would be open twice.
+	err = g.write(g.line(name, "ENTER", desc) + g.line(old, "RELEASE", "renamed to "+name))
+	if err != nil && next != string(queue) {
+		err = errors.Join(err, g.rewriteQueue(string(queue)))
+	}
+	return err
+}
+
+// rewriteQueue puts text in the queue's file with the time it has: who had a window since goes by it.
+func (g *Gate) rewriteQueue(text string) error {
+	fi, err := os.Stat(g.Machine.GateQueue)
+	if err != nil {
 		return err
 	}
-	return g.append(old, "RELEASE", "renamed to "+name)
+	if err := tmpfile.Write(g.Machine.GateQueue, ".gate.queue.", []byte(text), 0o644); err != nil {
+		return err
+	}
+	os.Chtimes(g.Machine.GateQueue, fi.ModTime(), fi.ModTime())
+	return nil
 }
 
 // ForceRelease closes another's window, the only way out of a window a dead drone left open. A
