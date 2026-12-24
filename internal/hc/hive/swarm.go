@@ -559,7 +559,8 @@ func (e *Env) droneRuns(name string) bool {
 }
 
 // installBrief makes text drone name's brief.md. The previous report is kept beside, not deleted: it
-// is often the input to the next task.
+// is often the input to the next task. The drone's context guard starts afresh with every brief, and
+// takes its limit from the brief's 'Context:' line.
 func (e *Env) installBrief(name string, text []byte) error {
 	dir := e.Front.DroneDir(name)
 	report := filepath.Join(dir, "report.md")
@@ -579,6 +580,7 @@ func (e *Env) installBrief(name string, text []byte) error {
 		os.Remove(staged)
 		return Die("cannot install the brief for %s", name)
 	}
+	os.Remove(filepath.Join(dir, ".ctx-guard"))
 	return nil
 }
 
@@ -674,6 +676,10 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		return Die("brief refused: %s", refused.Msg)
 	default:
 		return Die("brief refused: could not expand its boundaries")
+	}
+	limit, written, ok := brief.ContextLimit(text)
+	if !ok {
+		return Die("brief refused: 'Context: %s' — use large, off or a token count (900k)", written)
 	}
 	dir := e.Front.DroneDir(name)
 	there := &checkAnswer{Dir: dir}
@@ -804,6 +810,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	}
 	if err := e.installBrief(name, text); err != nil {
 		return err
+	}
+	if limit != "" {
+		fmt.Fprintf(e.Out, "task: context limit of %s for this task: %s\n", name, limit)
 	}
 	assigned := func() {
 		var kv []string

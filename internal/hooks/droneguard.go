@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jmcjm/Hivemind/internal/brief"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
 
@@ -33,8 +34,8 @@ func droneContextGuard(_ context.Context, e *Env, args []string) int {
 // has already reported its task (report.md not older than brief.md) is not held: the warning is
 // only recorded, and its letter names the limit next to the report's status.
 //
-// The limit: meta.json "ctx_limit" ("off" or a token count), else HIVE_DRONE_WARN_TOKENS, else
-// 600000. One warning per limit: a raised limit arms again at its new value, and a context back
+// The limit: meta.json "ctx_limit" ("off" or a token count), else the brief's 'Context:' line, else
+// HIVE_DRONE_WARN_TOKENS, else 600000. One warning per limit: a raised limit arms again at its new value, and a context back
 // under the limit (a /clear) arms the same limit again.
 //
 // State, <drone-dir>/.ctx-guard: tokens (the context at the last turn end), limit, warned_at (the
@@ -78,6 +79,10 @@ func GuardTurn(e *Env, dir string, tokens int64) string {
 	src := def
 	if v, ok := meta.Get("ctx_limit"); ok && v.Truthy() {
 		src = v.PyStr()
+	} else if text, err := os.ReadFile(filepath.Join(dir, "brief.md")); err == nil {
+		if v, _, ok := brief.ContextLimit(text); ok && v != "" {
+			src = v
+		}
 	}
 	limit, off, ok := tokensOf(src)
 	if !ok {

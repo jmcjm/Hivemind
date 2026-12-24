@@ -34,7 +34,7 @@ pointing elsewhere, set the keys in its own file.
 | `HIVE_PLUGINS` | none | enabled plugins, separated by commas or spaces ([protocol](plugin-protocol.md)) |
 | `HIVE_RULES_DIR` | `~/.herdr-hive/rules` | boundary blocks |
 | `HIVE_NO_RULES` | `0` | `1` lets a brief without boundaries through |
-| `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit |
+| `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit. A line `Context: large` (no limit) or `Context: 900k` in a brief sets it for that task |
 | `HIVE_COORD_DIR` | `~/.herdr-hive/coord` | the coordinator's home |
 | `HIVE_COORD_MODEL` | `opus` | the coordinator's model on Claude Code; one on codex takes `--model` or the account's own, one on opencode needs `--model` |
 | `HIVE_COORD_EFFORT` | unset | the coordinator's reasoning effort, as `HIVE_EFFORT` (`hive coord-start` and `hc-hive coord-start`); a coordinator on codex passes it to codex as it is, one on opencode ignores it |

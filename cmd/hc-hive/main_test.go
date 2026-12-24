@@ -33,6 +33,7 @@ func TestTaskRefusesBriefs(t *testing.T) {
 			"brief has no boundaries — add a line 'Rules: <blocks>' (blocks in RULES: repo sandbox ) or a '## Boundaries' section (HIVE_NO_RULES=1 to skip on purpose)"},
 		{"unknown block", "# Brief\nRules: repo nosuch\nDo the thing.\n", "", "", "", 1, "brief refused: "},
 		{"boundaries section passes the check", "# Brief\n## Boundaries\n- none\nDo it.\n", "", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
+		{"a context limit of nothing", "# Brief\nRules: repo\nContext: 0k\nDo it.\n", "", "", "", 1, "brief refused: 'Context: 0k'"},
 		{"named blocks pass the check", "# Brief\nRules: repo\nDo it.\n", "", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
 		{"HIVE_NO_RULES=1 skips it on purpose", "# Brief\nDo it.\n", "HIVE_NO_RULES=1", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
 		{"a brief given as text", "", "", "", "# Brief\nRules: repo\nDo it.\n", 1, "no coordinator: start one with hc-hive coord-start"},

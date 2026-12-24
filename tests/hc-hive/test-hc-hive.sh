@@ -62,7 +62,7 @@
 #  12. a letter for a working drone is taken into its running turn after the next tool call,
 #      twice in one turn, and is labelled as swarm mail, not as a hook error.
 #  13. the drone's soft context guard holds the turn end that crosses its limit, and the letter
-#      after it names the limit.
+#      after it names the limit; 'Context:' in a brief sets the limit, and each task starts it afresh.
 #  14. a letter a drone leaves unread past HIVE_MAIL_OVERDUE reaches the coordinator as a reminder.
 #  15. a letter for a coordinator that does not run raises a desktop notice.
 #  15b. a coordinator of the same front on a machine connected with hc machine add is not this
@@ -1110,6 +1110,19 @@ check "told once" test "$(letter_in hc-hive stranded 'dw has not read')" = 1
 : >"$H/hive.conf"
 
 echo "=== 15. a letter for a coordinator that does not run raises a desktop notice"
+# dx_next [line]: dx's next task, with that line in its brief, is read and its turn is over.
+dx_next() {
+  local t
+  wait_for 60 mailbox_empty dx && wait_for 60 idle dx && t=$(turn dx) && sed "s/^Rules:.*/&\n${1:-}/" "$SB/work/dx.md" >"$SB/work/dx2.md" &&
+    sb hc-hive task dx "$SB/work/dx2.md" && wait_for 60 turn_above dx "$t" && wait_for 60 mailbox_empty dx
+}
+dx_guard() { json "$H/drones/dx/.ctx-guard" '(d["limit"], d.get("warned_at"))'; }
+check "dx's next task, with 'Context: large'" dx_next 'Context: large'
+check "  has no limit" test "$(dx_guard)" = "('off', None)"
+check "  and names none in its letter" limit_letter
+check "the task after it, without the line" dx_next
+limit_letters() { [ "$(letter_in dx done 'context limit 0k')" = 2 ]; }
+check "  is held at the default limit again: each task starts the guard afresh" wait_for 60 limit_letters
 printf '#!/bin/sh\necho "$*" >>%s/notify.log\n' "$SB" >"$SB/bin/notify-send" && chmod +x "$SB/bin/notify-send"
 check "with the coordinator running, a letter to it" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'heard' --body x
 check "raises no notice" test ! -e "$SB/notify.log"
