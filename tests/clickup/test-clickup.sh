@@ -1,21 +1,16 @@
 #!/usr/bin/env bash
-# tests/clickup/test-clickup.sh [skill-dir]  (default: $HIVE_SKILL_DIR) — ClickUp task tracking: off without a config, the
-# taxonomy, 'hive ct' (find, new, show, set, check, apply, stale, todo, sync, ack, decision), the 'hive task'
-# gate with its collisions, clickup-sync applying reports, drone-ping's subject, 'hive move', and the
+# tests/clickup/test-clickup.sh — ClickUp task tracking, the plugin hive-clickup: off without a config, the
+# taxonomy, 'ct' (find, new, show, set, check, apply, stale, todo, sync, ack, decision), the gate of a
+# brief with its collisions, clickup-sync applying reports, the note in the turn letter, a moved drone, and the
 # API token never reaching argv, a letter or a log.
-# Nothing real runs: herdr and notify-send are the tests/ctx stand-ins. HOME, HIVE_DIR and TMPDIR are
-# throwaway directories. The skill directory under test, a test stage written by
-# 'hive install --stage DIR', is COPIED into a throwaway skill directory.
-#
-# ClickUp tracking is the external plugin hive-clickup, enabled by HIVE_PLUGINS=clickup in
-# $HIVE_DIR/hive.conf and installed in $HIVE_DIR/plugins/bin. ClickUp is fakecu
-# (internal/clickupfake over files in $FAKE_CU), reached through HIVE_CLICKUP_API; the sync is
-# 'hive plugin run clickup sync'. Both binaries are built from this checkout with CGO_ENABLED=0 go
-# build, unless HIVE_CLICKUP_BIN / HIVE_CLICKUP_FAKE_BIN name prebuilt ones. What needs a library
-# call rather than the binary runs as Go tests (plugins/clickup/parity_*_test.go).
+# Nothing real runs: the program that runs the plugin is the stand-in in host/ (hc-hive with the plugin is in
+# tests/hc-hive), and ClickUp is fakecu (internal/clickupfake over files in $FAKE_CU), reached through
+# HIVE_CLICKUP_API. HOME, HIVE_DIR and TMPDIR are throwaway directories. The binaries are built from this
+# checkout, unless HIVE_CLICKUP_BIN names a plugin. What needs a library call rather than the binary runs as
+# Go tests (plugins/clickup/*_test.go).
 #
 # The sections are split into PARTS that need nothing from each other and run side by side, each
-# with a ClickUp and a hive of its own; '--part N' in front of the skill dir runs one of them.
+# with a ClickUp and a hive of its own; '--part N' runs one of them.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -25,26 +20,18 @@ if [ "${1:-}" != --part ]; then
   . "$ROOT/tests/lib/parallel.sh"
   BIN="$(mktemp -d)" || exit 2
   trap 'rm -rf "$BIN"' EXIT
-  # Built once for all the parts.
-  if [ -z "${HIVE_CLICKUP_BIN:-}" ]; then
-    (cd "$ROOT" && CGO_ENABLED=0 go build -o "$BIN/hive-clickup" ./cmd/hive-clickup) || { echo "cannot build hive-clickup" >&2; exit 2; }
-    export HIVE_CLICKUP_BIN="$BIN/hive-clickup"
-  fi
-  if [ -z "${HIVE_CLICKUP_FAKE_BIN:-}" ]; then
-    (cd "$ROOT" && CGO_ENABLED=0 go build -o "$BIN/fakecu" ./tests/clickup/fakecu) || { echo "cannot build fakecu" >&2; exit 2; }
-    export HIVE_CLICKUP_FAKE_BIN="$BIN/fakecu"
-  fi
-  SKILL_ARG=("$@")
-  one() { bash "$HERE/test-clickup.sh" --part "$1" "${SKILL_ARG[@]}"; }
+  # Built once for all the parts. The stand-in is called hive: the plugin names that program in its texts.
+  (cd "$ROOT" && export CGO_ENABLED=0 && go build -o "$BIN/hive-clickup" ./cmd/hive-clickup &&
+    go build -o "$BIN/fakecu" ./tests/clickup/fakecu && go build -o "$BIN/hive" ./tests/clickup/host) || { echo "cannot build the plugin and its stand-ins" >&2; exit 2; }
+  [ -z "${HIVE_CLICKUP_BIN:-}" ] || cp "$HIVE_CLICKUP_BIN" "$BIN/hive-clickup" || exit 2
+  one() { bash "$HERE/test-clickup.sh" --part "$1" "$BIN"; }
   parallel "$PARTS" one $(seq "$PARTS")
   exit
 fi
 PART=$2; shift 2
 part() { [ "$1" -le "$PARTS" ] || { echo "part $1 of $PARTS never runs" >&2; exit 2; }; [ "$PART" = "$1" ]; }
-# Read before env.sh drops every HIVE_* variable.
-CU_BIN_IN="${HIVE_CLICKUP_BIN:-}" CU_FAKE_IN="${HIVE_CLICKUP_FAKE_BIN:-}"
+BIN=${1:?the directory of the binaries}
 . "$HERE/../lib/env.sh"
-SRC="$(hive_skill_dir "$ROOT" "${1:-}")" || exit 2
 T="$(mktemp -d)"; ERRF="$(mktemp)"
 FAKE_PID=""
 cleanup() {
@@ -57,41 +44,13 @@ cleanup() {
 }
 trap cleanup EXIT
 
-SK="$T/skill"; mkdir -p "$SK"
-cp -a "$SRC"/. "$SK"/ || exit 2   # the whole stage: the binary, its data files and the hook shims
-[ -x "$SK/drone-ping.sh" ] || { echo "missing: $SRC/drone-ping.sh (the hook shim)" >&2; exit 2; }
-# Built before HOME moves to the throwaway one: go keeps its caches under the real HOME.
-mkdir -p "$T/bin"
-CU_BIN="${CU_BIN_IN:-$T/bin/hive-clickup}" CU_FAKE="${CU_FAKE_IN:-$T/bin/fakecu}"
-if [ -z "$CU_BIN_IN" ]; then
-  (cd "$ROOT" && CGO_ENABLED=0 go build -o "$CU_BIN" ./cmd/hive-clickup) || { echo "cannot build hive-clickup" >&2; exit 2; }
-fi
-if [ -z "$CU_FAKE_IN" ]; then
-  (cd "$ROOT" && CGO_ENABLED=0 go build -o "$CU_FAKE" ./tests/clickup/fakecu) || { echo "cannot build fakecu" >&2; exit 2; }
-fi
-[ -x "$CU_BIN" ] && [ -x "$CU_FAKE" ] || { echo "not executable: $CU_BIN or $CU_FAKE" >&2; exit 2; }
-HIVE="$SK/hive"
-# hive refuses a second task for a drone that reads as working while its first one waits
-# in its queue (.task-queued). These tests re-task drones whose stand-in pane says working; the
-# previous turn ended long ago in their story, so the marker goes before every task.
-cat > "$T/hive-task" <<EOF
-#!/bin/sh
-if [ "\$1" = task ] && [ -n "\${2:-}" ]; then
-  rm -f "\$HIVE_DIR"/drones/"\$2"/.task-queued "\$HIVE_DIR"/fronts/*/drones/"\$2"/.task-queued
-fi
-exec "$SK/hive" "\$@"
-EOF
-chmod +x "$T/hive-task"
-HIVE="$T/hive-task"
-echo "testing: $SRC (plugin $CU_BIN)"
+HIVE="$BIN/hive" CU_BIN="$BIN/hive-clickup" CU_FAKE="$BIN/fakecu"
 
 export TZ=UTC
-export HOME="$T/home" HIVE_DIR="$T/hive" TMPDIR="$T/tmp" FAKE_CU="$T/cu" FAKE_PANES="$T/panes" FAKE_HERDR_LOG="$T/herdr.log"
-export HIVE_RULES_DIR="$T/rules" HIVE_COORD_DIR="$T/coord"
-export PATH="$HERE/../ctx/fake-bin:$PATH"   # no fake curl: the plugin speaks HTTP to fakecu
+export HOME="$T/home" HIVE_DIR="$T/hive" TMPDIR="$T/tmp" FAKE_CU="$T/cu" FAKE_PANES="$T/panes"
+export HIVE_RULES_DIR="$T/rules"
 unset HIVE_DRONE HIVE_FRONT HERDR_PANE_ID HIVE_ACCOUNT CLAUDE_CONFIG_DIR FAKE_CURRENT_PANE HIVE_NO_CLICKUP HIVE_NO_RULES HIVE_WATCH_ALL KIND
-mkdir -p "$HOME/.claude/skills" "$HIVE_DIR/fronts/web/drones" "$TMPDIR" "$FAKE_CU/tasks" "$FAKE_CU/comments" "$FAKE_PANES" "$HIVE_RULES_DIR"
-ln -s "$SK" "$HOME/.claude/skills/hivemind"   # drone-ping.sh calls hive at its installed path
+mkdir -p "$HOME" "$HIVE_DIR/drones" "$HIVE_DIR/fronts/web/drones" "$TMPDIR" "$FAKE_CU/tasks" "$FAKE_CU/comments" "$FAKE_PANES" "$HIVE_RULES_DIR"
 touch "$FAKE_CU/requests.log"
 CU="$HIVE_DIR/clickup"
 # The plugin is enabled from the start: without clickup/config (the first section) it answers as
@@ -192,9 +151,9 @@ has "and why" "ClickUp tracking is off" "$ERR"
 run sync_now
 eq "clickup-sync is a no-op" "0 0" "$RC $(nrequests)"
 mkdir -p "$HIVE_DIR/drones/d0"; printf 'STATUS: DONE\n## Result\nok\n' > "$HIVE_DIR/drones/d0/report.md"
-HIVE_DRONE=d0 bash "$SK/drone-ping.sh" done </dev/null
-wait_subject 'finished a turn'
-has "drone-ping sends the plain end-of-turn letter" "finished a turn (report: DONE)" "$(subjects)"
+HIVE_DRONE=d0 "$HIVE" turn
+wait_subject 'turn ended'
+has "drone-ping sends the plain end-of-turn letter" "turn ended (report: DONE)" "$(subjects)"
 hasnt "without a word about ClickUp" "ClickUp" "$(subjects)"
 
 # --- turn tracking on ---------------------------------------------------------
@@ -1102,9 +1061,9 @@ section "drone-ping: the subject carries the outcome"
 mkdrone p-1 pp1 idle
 jq '. + {clickup_task: "thold01"}' "$HIVE_DIR/drones/p-1/meta.json" > "$T/m" && mv "$T/m" "$HIVE_DIR/drones/p-1/meta.json"
 report p-1 "STATUS: DONE" "## Result" "ok" "## ClickUp" "task: thold01" "status: in review" "comment: ping"
-HIVE_DRONE=p-1 bash "$SK/drone-ping.sh" done </dev/null
+HIVE_DRONE=p-1 "$HIVE" turn
 for _ in $(seq 1 50); do subjects | grep -q 'p-1\|ClickUp thold01' && break; sleep 0.2; done
-has "ClickUp <id> → <status> ✓" "finished a turn (report: DONE, ClickUp thold01 → in review ✓)" "$(subjects)"
+has "ClickUp <id> → <status> ✓" "turn ended (report: DONE, ClickUp thold01 → in review ✓)" "$(subjects)"
 
 # =============================================================================
 section "hive move: the task goes along"
