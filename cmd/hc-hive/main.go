@@ -268,7 +268,7 @@ func newRoot() *cobra.Command {
 		Short: "the machine window for full gates, one queue with today's hive",
 		Long: "The machine gate shared with today's hive (its gate.log, queue and HIVE_GATE_CAPACITY): a window held by\n" +
 			"a drone of either hive counts for both. enter '<what, ~N min>' (exit 3 at capacity), release, status\n" +
-			"(0 free, 3 busy, 4 no entries), queue [list|set <names…>|pop|clear], force-release <drone> '<reason>'.",
+			"(0 when enter would let you in, 3 when not), queue [list|set <names…>|pop|clear], force-release <drone> '<reason>'.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			if len(args) == 0 || args[0] == "" {

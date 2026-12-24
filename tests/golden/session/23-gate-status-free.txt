@@ -3,6 +3,6 @@ $ hive gate status
 queue (coordinator's assignment, top first):
    1. picker  (waiting)
    2. kafka  (ALREADY HAD A WINDOW — pop it: hive gate queue pop)
-gate: FREE (no window is open)
+gate: FREE — you can enter (0 of 2 windows open)
 --- stderr
 --- exit 0

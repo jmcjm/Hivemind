@@ -14,8 +14,8 @@ func gateCmd(app *App) *cobra.Command {
 		Use:   "gate enter|release|status|queue|force-release [description]",
 		Short: "the machine window for full gates",
 		Long: "One machine gate for every front: HIVE_GATE_CAPACITY windows (default 2) for anything that eats the\n" +
-			"whole machine. enter '<what, ~N min>' (exit 3 at capacity), release, status (0 free, 3 busy, 4 no\n" +
-			"entries), queue [list|set <names…>|pop|clear], force-release <drone> '<reason>'.",
+			"whole machine. enter '<what, ~N min>' (exit 3 at capacity), release, status (0 when enter would let\n" +
+			"you in, 3 when not), queue [list|set <names…>|pop|clear], force-release <drone> '<reason>'.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 0 || args[0] == "" {

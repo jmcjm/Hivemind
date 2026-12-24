@@ -1,6 +1,6 @@
 $ hive gate status
 --- stdout
-queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.
+queue: empty
 gate: FULL (2 of 2 windows):
   <TIME> kafka ENTER full suite, ~5 min
   <TIME> sql ENTER browser proofs
