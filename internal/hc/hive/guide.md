@@ -42,6 +42,9 @@ that `task` appends by itself. A brief says:
 `Context: large` turns the drone's context limit off for this task, `Context: 900k` sets it. Use it for one big task,
 not to pile tasks onto one drone.
 
+A Claude Code the human started in a terminal of its own (`hc ls`) becomes a drone with its conversation:
+`hc-hive adopt <name> <terminal>`. Only when the human asks: it runs without permission prompts from then on.
+
 ## Letters, and what to do
 
 | Letter | What to do |
@@ -76,6 +79,7 @@ that machine's files. Report and letters come here as any other's.
 A front is a separate swarm with its own coordinator, drones and mail: `hc-hive --front <name> coord-start`. One line in
 `fronts/<name>/description` in the data directory says what it is about. `<front>:coord` is another coordinator's address.
 `hc-hive move <drone> <front>` hands a drone over, with its files and mail; a running one goes on in its conversation.
+`hc-hive rename <old> <new>` does the same for its name; letters to the old one still reach it.
 
 ## Your own memory
 

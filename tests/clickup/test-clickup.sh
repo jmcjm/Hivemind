@@ -1074,6 +1074,17 @@ eq "the move succeeds" 0 "$RC"
 has "the task's front follows the drone" "front-web" "$(tags_of tinv002)"
 has "with a comment" "hive move mv1 (front default -> web)" "$(comments_of tinv002)"
 
+# A sync that runs before the event of a move: the report is in a place it does not know.
+mktask tmove01 "in progress" "front-default,area-other,mod-docs" "Moved"
+mkdrone mv2 pm2 dead
+jq '. + {clickup_task: "tmove01"}' "$HIVE_DIR/drones/mv2/meta.json" > "$T/m" && mv "$T/m" "$HIVE_DIR/drones/mv2/meta.json"
+report mv2 "STATUS: DONE" "## Result" "x" "## ClickUp" "task: tmove01" "status: in review" "comment: before the move"
+sync_now
+eq "a report is applied" "in review" "$(task_field tmove01 .status.status)"
+run "$HIVE" ct set tmove01 --status "in progress"
+mv "$HIVE_DIR/drones/mv2" "$HIVE_DIR/fronts/web/drones/mv2"; sync_now
+eq "and not again from a new place" "in progress" "$(task_field tmove01 .status.status)"
+
 # =============================================================================
 section "ct apply"
 mktask apply01 backlog "front-default,area-other,mod-db" "Apply one"

@@ -84,6 +84,9 @@
 #  22. retention (clean.sh): finished drones shrink to their reports and move to the archive; live ones,
 #      those without a report, on another machine or of another core, unread letters and git work that is
 #      nowhere else stay.
+#  23. rename and adopt (rename.sh): a live drone gets another name with its mail, gate window and worktrees,
+#      or stays as it was when a step fails; a Claude Code somebody started, in a terminal or typed into a
+#      shell, goes on as a drone; both refuse to end a turn or background work.
 #
 # usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
 #                                     every part. A part has a sandbox of its own and needs nothing
@@ -96,7 +99,7 @@ HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CACHE=${HC_HIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hc-hive-tests}
 
-PARTS=16
+PARTS=17
 if [ $# = 0 ]; then
   source "$ROOT/tests/lib/parallel.sh"
   "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
@@ -1217,6 +1220,7 @@ if part 10 || part 11; then source "$HERE/remote.sh"; fi
 if part 12 || part 13; then source "$HERE/coord-codex.sh"; fi
 if part 14 || part 15; then source "$HERE/coord-opencode.sh"; fi
 if part 16; then source "$HERE/clean.sh"; fi
+if part 17; then source "$HERE/rename.sh"; fi
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }

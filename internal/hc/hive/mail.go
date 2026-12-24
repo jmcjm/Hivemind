@@ -125,7 +125,12 @@ func (e *Env) targets(from, to string) ([]target, error) {
 	case !reservedName(to):
 		f, ok := e.droneFront(to)
 		if !ok {
-			return nil, Die("send: no drone %s", to)
+			if f, to, ok = e.formerly(to); ok {
+				fmt.Fprintf(e.Out, "send: that drone is called %s now\n", to)
+			}
+		}
+		if !ok {
+			return nil, Die("send: no drone %s", a.Name)
 		}
 		targets = []target{{f, to}}
 	default:

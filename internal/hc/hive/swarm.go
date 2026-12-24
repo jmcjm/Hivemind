@@ -421,7 +421,7 @@ func (e *Env) start(name string, coord *Session, eng droneEngine, o TaskOptions,
 		return err
 	}
 	if old, _ := e.drone(name); old != nil {
-		s.Extra = old.Extra
+		s.Extra, s.Former = old.Extra, old.Former
 	}
 	if err := e.startDrone(s, coord, l); err != nil {
 		return Die("task: %v", err)

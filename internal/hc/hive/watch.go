@@ -290,6 +290,18 @@ func (e *Env) markEnded(name, terminal string) {
 	tmpfile.Write(e.endedPath(name), ".ended.", []byte(terminal+"\n"), 0o644)
 }
 
+// end ends terminal of drone name for a command that starts the drone anew: no death to report, unless the
+// core gave no answer. Then the terminal may end later, and nobody else would tell.
+func (e *Env) end(ctx context.Context, name, terminal string) error {
+	before := e.ended(name)
+	e.markEnded(name, terminal)
+	_, err := e.Core.Kill(ctx, terminal)
+	if err != nil {
+		e.markEnded(name, before)
+	}
+	return err
+}
+
 // watchSince is when the front was first watched (unix ms): a drone that ended before that, on a
 // hive from before the watch, is old news and sends no letter.
 func (e *Env) watchSince() int64 {

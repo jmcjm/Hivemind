@@ -97,8 +97,8 @@ Look with `gate status`, and close it with `gate force-release <drone> '<reason>
 | `ctx allow` | a letter telling the drone to go on; for a task planned big, `Context: 900k` in its brief |
 | `coord --remote` | `task --on <machine>` |
 | `move` | `move`, for a drone on this machine. It refuses one that is in a turn, at a dialog or waiting for background work (`--force`). For one on another machine: a new drone in the other front, from its report |
-| `adopt` | start a new drone with `task`; for a session you talk to yourself, `hc run claude` |
-| `rename` | let the drone report, then start one with the new name from that report |
+| `adopt` | `adopt <name> <terminal>`, for a Claude Code in a terminal of herdr-core. The session is ended and goes on at once in its conversation, as a drone. For one that runs elsewhere: end it, resume it in a terminal of `hc run`, then adopt that |
+| `rename` | `rename`, also for a drone that runs. As `move`, it refuses one that is in a turn, at a dialog or waiting for background work, and one on another machine |
 | `mute` | nothing: a turn without a report wakes nobody |
 | `schedule` | a systemd timer of your own that runs a script calling `hc-hive send coord` |
 | `front add` | `hc-hive --front <name> coord-start` makes the front |
