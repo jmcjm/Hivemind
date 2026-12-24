@@ -99,8 +99,7 @@ func (e *Env) Revive(name string, o ReviveOptions) error {
 	}
 
 	if live {
-		e.markEnded(name, old.Address)
-		if _, err := e.Core.Kill(ctx, old.Address); err != nil {
+		if err := e.end(ctx, name, old.Address); err != nil {
 			return Die("revive: cannot end %s's terminal %s: %v", name, old.Address, err)
 		}
 	}

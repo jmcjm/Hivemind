@@ -87,9 +87,15 @@ func agentPID(t core.Terminal) int {
 
 // jobsBelow are the command lines, quoted, of the commands that agent pid runs in the background. codex and
 // opencode start each command in a process session of its own; the servers beside them are in the agent's.
+// codex's own app-server has one too, and goes by its command line: npm's codex is a script, whose process
+// has the name of its interpreter.
 func jobsBelow(pid int) (out []string) {
 	if pid == 0 {
 		return nil
+	}
+	server := func(words []string) bool {
+		i := slices.Index(words, "app-server")
+		return i >= 0 && i+1 < len(words) && words[i+1] == "--listen"
 	}
 	parent := map[int]int{}
 	var leaders []int
@@ -99,14 +105,14 @@ func jobsBelow(pid int) (out []string) {
 		comm, ppid := procStat(p)
 		parent[p] = ppid
 		sid, _, _ := syscall.RawSyscall(syscall.SYS_GETSID, uintptr(p), 0, 0)
-		if int(sid) == p && p != pid && !slices.Contains([]string{EngineCodex, EngineOpencode, "hc-hive"}, comm) {
+		if int(sid) == p && p != pid && !slices.Contains([]string{EngineOpencode, "hc-hive"}, comm) {
 			leaders = append(leaders, p)
 		}
 	}
 	for _, p := range leaders {
 		for up := parent[p]; up > 1; up = parent[up] {
 			if up == pid {
-				if words := procWords(p, "cmdline"); words != nil { // nil: a zombie
+				if words := procWords(p, "cmdline"); words != nil && !server(words) { // nil: a zombie
 					out = append(out, "'"+strings.Join(words, " ")+"'")
 				}
 				break
@@ -248,8 +254,7 @@ func (e *Env) relocate(r relocation) error {
 	defer signal.Reset(os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 
 	if live {
-		src.markEnded(r.old, t.Address)
-		if _, err := e.Core.Kill(ctx, t.Address); err != nil {
+		if err := src.end(ctx, r.old, t.Address); err != nil {
 			return refuse("cannot end %s's terminal %s: %v", r.old, t.Address, err)
 		}
 		undo = append(undo, func() error {

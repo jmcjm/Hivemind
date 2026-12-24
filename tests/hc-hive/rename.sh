@@ -3,6 +3,9 @@
 echo "=== 23. rename: a live drone gets another name, whole or not at all"
 D=$H/drones GATE=$SB/herdr-hive
 cx_home "$SB/home/.codex"
+# codex as npm installs it: a script that starts the real one, so the process has the interpreter's name.
+real=$(readlink -f "$SB/bin/codex"); rm "$SB/bin/codex"
+printf '#!/usr/bin/env python3\nimport subprocess, sys\nsys.exit(subprocess.call(["%s"] + sys.argv[1:]))\n' "$real" >"$SB/bin/codex"; chmod +x "$SB/bin/codex"
 rtask() { # rtask <drone> <brief line> [task options]
   local n=$1; printf '# Brief %s\nRules: sandbox\n## Task\n%s\n' "$n" "$2" >"$SB/work/$n.md"; shift 2
   sb hc-hive task "$n" "$SB/work/$n.md" "$@"
@@ -19,6 +22,7 @@ COORD=$(json "$H/coord.json" 'd["terminal"]')
 check "task ra, which reports" rtask ra "FAKE-RUN: printf 'STATUS: DONE\\n' > $D/ra/report.md"
 check "task rwork, one long turn" rtask rwork 'FAKE-RUN: sleep 500'
 check "task rbg, with a background shell" rtask rbg 'FAKE-BG: sleep 500'
+check "task rci, which reports, on codex" rtask rci "FAKE-RUN: printf 'STATUS: DONE\\n' > $D/rci/report.md" --engine codex
 check "task rcx, the same on codex, which does not report it" rtask rcx 'FAKE-BG: sleep 500' --engine codex
 check "ra has reported, and the coordinator has answered" eval 'wait_for 90 acked ra && wait_for 60 idle ra && wait_for 60 mailbox_empty ra'
 check "rwork works" wait_for 60 working rwork
@@ -65,6 +69,7 @@ check "  and its turn letters come from the new one" wait_for 60 turns rb
 check "nobody died" test "$(letter_in ra died ''):$(letter_in rb died '')" = 0:0
 check "rename --force ends a turn" sb hc-hive rename rwork rw2 --force
 check "  and the drone goes on" test "$(place rw2)" = "rw2 $COORD rw2 live"
+check "an idle codex drone needs no --force" eval 'wait_for 60 acked rci && wait_for 60 idle rci && wait_for 60 mailbox_empty rci && wait_for 60 idle rci && sb hc-hive rename rci rcj'
 cxsid=$(sid rcx)
 check "codex goes on in its thread too" sb hc-hive rename rcx rcx2 --force
 check "  under the new name" eval 'wait_for 60 idle rcx2 && test "$(place rcx2) $(sid rcx2)" = "rcx2 $COORD rcx2 live $cxsid"'

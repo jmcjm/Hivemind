@@ -370,6 +370,9 @@ func (s *syncRun) oneReport(report string, first bool, since int64) {
 	if hasLine(s.state, s.key) || hasLine(s.failed, s.key) {
 		return
 	}
+	if s.settledElsewhere(ddir, mtime) {
+		return
+	}
 	if first && mtime < since {
 		s.add(s.state, s.key)
 		return
@@ -388,7 +391,7 @@ func (s *syncRun) oneReport(report string, first bool, since int64) {
 		if s.cut() { // not ClickUp: this run ran out of time; the report waits for the next one
 			return
 		}
-		s.outcome = "✗ ClickUp unavailable, retrying"
+		s.outcome = "✗ " + retrying
 		s.log("ClickUp unavailable for %s/%s — will retry", s.front, s.drone)
 		if !hasLine(s.retry, s.key) {
 			if s.letter(s.front, "CLICKUP ✗ "+s.drone+prefixed(s.task)+": ClickUp unavailable", "report: "+report+`
@@ -408,6 +411,25 @@ hive ct set, then: hive ct ack `+s.drone+` --manual "<what you did>"`) {
 		return
 	}
 	os.WriteFile(filepath.Join(ddir, ".clickup-sync"), []byte(strconv.FormatInt(mtime, 10)+"\t"+s.outcome+"\n"), 0o644)
+}
+
+// retrying ends the outcome of a report that ClickUp did not take yet.
+const retrying = "ClickUp unavailable, retrying"
+
+// settledElsewhere reports whether the report at hand was settled under another path: the drone was moved or
+// renamed, and the event that tells of it has not come yet. The outcome beside the report came along.
+func (s *syncRun) settledElsewhere(ddir string, mtime int64) bool {
+	b, _ := os.ReadFile(filepath.Join(ddir, ".clickup-sync"))
+	stamp, outcome, ok := strings.Cut(strings.TrimRight(string(b), "\n"), "\t")
+	if !ok || stamp != strconv.FormatInt(mtime, 10) || strings.HasSuffix(outcome, retrying) {
+		return false
+	}
+	if strings.HasPrefix(outcome, "✗ ") {
+		s.add(s.failed, s.key) // still to be settled by hand
+	} else {
+		s.add(s.state, s.key)
+	}
+	return true
 }
 
 func prefixed(task string) string {
