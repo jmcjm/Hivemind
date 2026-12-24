@@ -1,7 +1,8 @@
-package hooks
+package guard
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,9 +14,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
 
-// contextGuard is the coordinator's Stop guard (coord-context-guard), wired in coord-settings.json
-// only. The coordinator runs with auto-compaction, and what a summary drops is exactly the running
-// state. Once the context passes HIVE_COORD_WARN_TOKENS (330000) this blocks ONE end of turn per
+// Coord is the coordinator's Stop guard. The coordinator runs with auto-compaction, and what a summary
+// drops is exactly the running state. Once the context passes HIVE_COORD_WARN_TOKENS (330000) this blocks ONE end of turn per
 // epoch and asks for the state to be saved. An epoch ends when the context falls back under the
 // threshold, after the compaction, and the guard arms again. stop_hook_active is no reason to stay
 // silent: it is also set in a turn that swarm mail started.
@@ -23,7 +23,8 @@ import (
 // State: HIVE_DIR/.context-guard, {"<session id>": <tokens warned at>}, shared by every front.
 // HIVE_COORD_GUARD_MSG sets the reason ({k}: the context in thousands, {front}: the session's
 // front); HIVE_COORD_GUARD_NOTIFY=0 turns the desktop notification off.
-func contextGuard(ctx context.Context, e *Env, _ []string) int {
+func Coord(ctx context.Context, e *Env) int {
+	defer func() { recover() }()
 	if e.env("HIVE_DRONE") != "" { // never in a drone, whatever loaded the settings
 		return 0
 	}
@@ -84,9 +85,9 @@ func contextGuard(ctx context.Context, e *Env, _ []string) int {
 	}
 	front := e.env("HIVE_FRONT")
 	if front == "" {
-		front = defaultFront
+		front = "default"
 	}
-	printDecision(e, strings.ReplaceAll(strings.ReplaceAll(msg, "{k}", k), "{front}", front), false)
+	fmt.Fprintln(e.Stdout, decision(strings.ReplaceAll(strings.ReplaceAll(msg, "{k}", k), "{front}", front)))
 	if v, set := e.Cfg.Get("HIVE_COORD_GUARD_NOTIFY"); !set || v != "0" {
 		nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()

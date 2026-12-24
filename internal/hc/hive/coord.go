@@ -14,7 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/jmcjm/Hivemind/internal/config"
-	"github.com/jmcjm/Hivemind/internal/hooks"
+	"github.com/jmcjm/Hivemind/internal/guard"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
@@ -178,8 +178,7 @@ func (e *Env) contextGuard(stdin io.Reader, stdout io.Writer) int {
 	}
 	cfg.Warn = io.Discard
 	_, eng := e.coordinator()
-	return hooks.Run(context.Background(), &hooks.Env{Cfg: cfg, Context: eng.transcript(e), Stdin: stdin, Stdout: stdout, Stderr: io.Discard},
-		"coord-context-guard", nil)
+	return guard.Coord(context.Background(), &guard.Env{Cfg: cfg, Context: eng.transcript(e), Stdin: stdin, Stdout: stdout, Stderr: io.Discard})
 }
 
 // compactBrief is the PreCompact hook: what the summary must keep.

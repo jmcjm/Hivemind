@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/guard"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
@@ -49,7 +50,7 @@ func dronePing(ctx context.Context, e *Env, args []string) int {
 	// Over the drone's context limit for the first time, the end of the turn is held so the drone
 	// writes its handoff. No letter for that stop: the turn goes on.
 	if kind == "done" {
-		if v := droneGuard(e, droneDir, p); v != "" {
+		if v := guard.Drone(e.Cfg, droneDir, p.or("transcript_path", "")); v != "" {
 			fmt.Fprintln(e.Stdout, v)
 			return 0
 		}
@@ -142,7 +143,7 @@ func ctxNote(path string, hasReport bool) (how, what string, ok bool) {
 	if !okP || !pending.Truthy() || !okW {
 		return "", "", false
 	}
-	warned, isI := isInt(w)
+	warned, isI := guard.IsInt(w)
 	if !isI {
 		return "", "", false
 	}
@@ -151,7 +152,7 @@ func ctxNote(path string, hasReport bool) (how, what string, ok bool) {
 		how = "held"
 	}
 	t, okT := st.Get("tokens")
-	what = fmt.Sprintf("context limit %dk (context ~%dk)", floorDiv(warned, 1000), floorDiv(pyIntOf(t, okT), 1000))
+	what = fmt.Sprintf("context limit %dk (context ~%dk)", floorDiv(warned, 1000), floorDiv(guard.IntOf(t, okT), 1000))
 	if hasReport {
 		st.Set("pending", &pyjson.Value{Kind: pyjson.False})
 		tmp := path + ".tmp"

@@ -1,7 +1,6 @@
 package hive
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/brief"
-	"github.com/jmcjm/Hivemind/internal/hooks"
+	"github.com/jmcjm/Hivemind/internal/guard"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
@@ -58,7 +57,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 			return 0
 		}
 		if name == "drone-deny" {
-			return e.codexDeny(stdin, stderr)
+			return guard.CodexDeny(&guard.Env{Cfg: e.Cfg, Stdin: stdin, Stdout: io.Discard, Stderr: stderr}, "hc-hive")
 		}
 		return e.droneEvent(d, args, io.LimitReader(stdin, 1<<20), stdout)
 	}
@@ -103,7 +102,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	case name == "resume" && (role == RoleCoord && drone == "" || role == RoleDrone && drone != ""):
 		e.resumeReport(p)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
-		e.droneStop(drone, p.Event == "StopFailure", raw, stdout)
+		e.droneStop(drone, p, stdout)
 	case name == "drone-turn" && role == RoleDrone && drone != "":
 		e.droneTurn(drone, args)
 	}
@@ -335,17 +334,13 @@ func procStat(pid int) (comm string, ppid int) {
 // droneStop is the drone's Stop and StopFailure hook: one letter to the coordinator per turn end.
 // A new or changed report makes it loud ("turn ended (report: DONE)"); a turn without one is quiet,
 // so the coordinator is woken by results, not by every turn. A failed turn is always loud.
-// Over its soft context limit for the first time (today's hive's guard, unchanged), the turn end
+// Over its soft context limit for the first time (guard.Drone), the turn end
 // is held instead, so the drone writes a handoff: no letter for that stop, the turn goes on.
-func (e *Env) droneStop(name string, failed bool, raw []byte, stdout io.Writer) {
-	dir := e.Front.DroneDir(name)
+func (e *Env) droneStop(name string, p payload, stdout io.Writer) {
+	dir, failed := e.Front.DroneDir(name), p.Event == "StopFailure"
 	if !failed {
-		var held strings.Builder
-		ctx, cancel := e.ctx()
-		hooks.Run(ctx, &hooks.Env{Cfg: e.Cfg, Stdin: bytes.NewReader(raw), Stdout: &held, Stderr: io.Discard}, "drone-context-guard", []string{dir})
-		cancel()
-		if held.Len() > 0 {
-			io.WriteString(stdout, held.String())
+		if held := guard.Drone(e.Cfg, dir, p.TranscriptPath); held != "" {
+			fmt.Fprintln(stdout, held)
 			return
 		}
 	}
