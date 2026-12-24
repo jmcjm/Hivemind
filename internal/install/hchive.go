@@ -28,7 +28,8 @@ const panelRecord = ".hc-hive-install"
 
 // RunHC is `hc-hive install`: the binary as ~/.local/bin/hc-hive, with the one it replaces kept as
 // hc-hive.prev, bash and zsh completion, the hive panel of the Herdr app where the app is set up,
-// and the directory shared with hive (HiveDir) if there is none. It reads Home, HiveDir, Exe, Completion, Zsh, Getenv, Out and Err.
+// the directory shared with hive (HiveDir) if there is none, and the systemd units (hcunits.go). It
+// reads Home, HiveDir, HCDir, Exe, Plugins, Completion, Systemctl, Zsh, Getenv, Out and Err.
 //
 // The rest needs no install: hc-hive writes its settings files, prompts and directories itself
 // when it starts a coordinator or a drone, and its hooks ride in those settings files, so nothing
@@ -50,6 +51,9 @@ func RunHC(ctx context.Context, o Options) error {
 	// The gate, the rule blocks and accounts.conf are shared with hive, whose install makes their
 	// directory; without hive nobody does, and the gate cannot take its lock.
 	if err := os.MkdirAll(r.HiveDir, 0o755); err != nil {
+		return err
+	}
+	if err := r.hcUnits(); err != nil {
 		return err
 	}
 	r.hcRequirements()

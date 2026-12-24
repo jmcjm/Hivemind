@@ -46,7 +46,8 @@ type Options struct {
 	Managed bool
 
 	Home    string // $HOME
-	HiveDir string // the swarm's directory (HIVE_DIR, default ~/.herdr-hive)
+	HiveDir string // the swarm's directory (HIVE_DIR, default ~/.herdr-hive); for RunHC the shared one
+	HCDir   string // RunHC: hc-hive's own directory (HIVE_DIR, default ~/.hc-hive)
 	Exe     string // the hive binary to install: normally the running one
 
 	// Plugins are the machine's plugins: their jobs get units, their skill.doc text SKILL.local.md.
@@ -587,7 +588,7 @@ func (r *run) pluginUnits(dir, exe string, put func(string, []byte) error) ([]st
 	}
 	want := map[string]bool{}
 	var timers []string
-	for _, u := range r.Plugins.JobUnits(unitPath(r.Home, exe), unitPATH) {
+	for _, u := range r.Plugins.JobUnits(plugin.UnitStyle{Prefix: "hive-", Mark: plugin.UnitPrefix, Exe: unitPath(r.Home, exe), Env: unitPATH}) {
 		want[u.Name] = true
 		if err := put(u.Name, []byte(u.Content)); err != nil {
 			return nil, err
