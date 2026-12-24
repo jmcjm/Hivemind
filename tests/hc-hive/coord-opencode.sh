@@ -255,7 +255,7 @@ check "with it" co_start >"$SB/back.txt"
 check "a fresh one starts" grep -q 'started a FRESH coordinator$' "$SB/back.txt"
 cc_letter 'cc board' >/dev/null
 check "it reads a letter" cc_read
-check "beside the board, with the drone it knows nothing of" test "$(cc_api '[e["parts"] for e in r if e["session"] == "'"$(cc_sid)"'"][0]')" = "['rules', 'board']"
+check "beside the board, with the drone it knows nothing of" test "$(cc_api '[e["parts"] for e in r if e["session"] == "'"$(cc_sid)"'"][0]')" = "['rules', 'creed', 'board']"
 sb hc kill "$(cc_terminal)" >/dev/null
 check "after hc kill, a coord-start without --engine" sb hc-hive coord-start
 check "is on Claude Code" test "$(json "$H/coord.json" 'd.get("engine", "none"), d["argv"][3]')" = "('none', 'claude')"

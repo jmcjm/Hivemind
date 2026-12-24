@@ -26,7 +26,6 @@ import (
 	"github.com/jmcjm/Hivemind/internal/engine"
 	"github.com/jmcjm/Hivemind/internal/engine/codex"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
-	"github.com/jmcjm/Hivemind/internal/hooks"
 )
 
 // codexEngine is codex, on today's hive's engine for it: instructions, deny hook, turn events,
@@ -138,7 +137,7 @@ func (e *Env) codexAccount(cmd, account string, force bool) (label, dir string, 
 // and the accounts are the shared directory's.
 func (e *Env) codexHome(label string) (string, error) {
 	was, had := os.LookupEnv("HIVE_DIR")
-	os.Setenv("HIVE_DIR", e.Shared.Dir)
+	os.Setenv("HIVE_DIR", filepath.Dir(e.Shared.AccountsConf))
 	defer func() {
 		if had {
 			os.Setenv("HIVE_DIR", was)
@@ -868,14 +867,4 @@ func (l *codexLine) tell(text string) bool {
 	l.told, l.handed = nil, nil
 	l.mu.Unlock()
 	return false
-}
-
-// codexDeny is a codex drone's PreToolUse hook: today's hive's deny list, exit 2 for a refusal.
-func (e *Env) codexDeny(stdin io.Reader, stderr io.Writer) int {
-	var said strings.Builder
-	ctx, cancel := e.ctx()
-	defer cancel()
-	code := hooks.Run(ctx, &hooks.Env{Cfg: e.Cfg, Stdin: stdin, Stdout: io.Discard, Stderr: &said}, "drone-deny", []string{"--engine", "codex"})
-	io.WriteString(stderr, strings.ReplaceAll(said.String(), "hive send coord", "hc-hive send coord"))
-	return code
 }

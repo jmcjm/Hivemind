@@ -1,5 +1,5 @@
 // The hive at a glance: accounts, every front's mail and drones, the machine gate.
-// Read-only: it runs `hc-hive state --json` and `hive accounts` (both read stored files only)
+// Read-only: it runs `hc-hive state --json` and `hc-hive accounts` (both read stored files only)
 // and reads the swarm files; it never writes, mails, starts or kills anything.
 
 import { View, div } from "gpui-kit";
@@ -30,14 +30,14 @@ async function sh(cmd, args) {
   }
 }
 
-// `hive` and `hc-hive` for the default front. An app started from the desktop may have neither
-// ~/.local/bin (they and the `hc` they call) nor Homebrew's folder (`herdr`, which `hive` needs) in PATH.
+// `hc-hive` for the default front. An app started from the desktop may not have ~/.local/bin (`hc-hive`
+// and the `hc` it calls) or Homebrew's folder in PATH.
 const swarm = (...cmd) => sh("sh", ["-c",
   'export PATH="$PATH:$HOME/.local/bin:/home/linuxbrew/.linuxbrew/bin"; exec env -u HIVE_DIR -u HIVE_FRONT -u HIVE_DRONE "$@"', "sh", ...cmd]);
 
 const reportStatus = (text) => /^STATUS:\s*([A-Z]+)/m.exec(text ?? "")?.[1] ?? "";
 
-// accounts.conf: the thresholds the panel shows; the ranking itself comes from `hive accounts`.
+// accounts.conf: the thresholds the panel shows; the ranking itself comes from `hc-hive accounts`.
 function parseConf(text) {
   const accounts = {};
   for (const raw of (text ?? "").split("\n")) {
@@ -54,7 +54,7 @@ function parseConf(text) {
   return accounts;
 }
 
-// The account a spawn would take: the row `hive accounts` marks SELECTED.
+// The account a spawn would take: the row `hc-hive accounts` marks SELECTED.
 function selected(table) {
   for (const line of (table ?? "").split("\n")) if (line.includes("SELECTED")) return line.trim().split(/\s+/)[0];
   return null;
@@ -62,7 +62,7 @@ function selected(table) {
 
 function capacity(conf) {
   const m = /^\s*HIVE_GATE_CAPACITY\s*=\s*"?(\d+)/m.exec(conf ?? "");
-  return m ? Number(m[1]) : 2;
+  return m ? Number(m[1]) : null;
 }
 
 // gate.log: "<stamp> <who> ENTER|RELEASE <desc>"; a window is open while its who's last record is ENTER.
@@ -83,7 +83,7 @@ function tidyReset(text) {
 }
 
 // A weekly limit as it stands now: one whose reset has passed since the measurement is at 0%, as
-// `hive accounts` counts it.
+// `hc-hive accounts` counts it.
 function limit(pct, reset, resetText) {
   if (pct != null && reset && reset <= now()) return { pct: 0, reset: "" };
   return { pct, reset: tidyReset(resetText) };
@@ -168,16 +168,23 @@ export default class Hive extends View {
 
   async load() {
     const H = home();
+    // What belongs to the machine is in ~/.hc-hive, or, until hc-hive install took it over, in the
+    // classic hive's directory: the gate while there is one, a file while ~/.hc-hive has none.
+    const own = `${H}/.hc-hive`;
     const tui = `${H}/.herdr-hive`;
-    const [hcState, table, cache, conf, hiveConf, log, queue, frontList] = await Promise.all([
+    const gateDir = (await readTextFile(`${tui}/gate.log`)) != null ? tui : own;
+    const accountsDir = (await readTextFile(`${own}/accounts.conf`)) != null ? own : tui;
+    const [hcState, table, cache, conf, ownConf, tuiConf, log, queue, frontList, tuiDir] = await Promise.all([
       swarm("hc-hive", "state", "--json"),
-      swarm("hive", "accounts"),
-      readTextFile(`${tui}/usage-cache.json`),
-      readTextFile(`${tui}/accounts.conf`),
+      swarm("hc-hive", "accounts"),
+      readTextFile(`${accountsDir}/usage-cache.json`),
+      readTextFile(`${accountsDir}/accounts.conf`),
+      readTextFile(`${own}/hive.conf`),
       readTextFile(`${tui}/hive.conf`),
-      readTextFile(`${tui}/gate.log`),
-      readTextFile(`${tui}/gate.queue`),
+      readTextFile(`${gateDir}/gate.log`),
+      readTextFile(`${gateDir}/gate.queue`),
       sh("find", [`${tui}/fronts`, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-printf", "%f\n"]),
+      sh("test", ["-d", `${tui}/drones`]),
     ]);
     const errors = [];
 
@@ -188,13 +195,13 @@ export default class Hive extends View {
       errors.push(`hc-hive state: ${(hcState.stderr || "no output").trim().split("\n")[0]}`);
     }
     const hcFronts = (hc?.fronts ?? []).map((f) => ({ kind: "hc", name: f.name, dir: f.dir, coord: f.coord_pane, drones: f.drones ?? [] }));
-    const tuiFronts = [{ kind: "tui", name: "default", dir: tui }].concat(
+    const tuiFronts = tuiDir.code !== 0 ? [] : [{ kind: "tui", name: "default", dir: tui }].concat(
       frontList.stdout.split("\n").filter(Boolean).sort().map((n) => ({ kind: "tui", name: n, dir: `${tui}/fronts/${n}` })));
 
     const mailDirs = [...hcFronts, ...tuiFronts].map((f) => `${f.dir}/mail/coord`);
     const [mail, files] = await Promise.all([
       sh("find", [...mailDirs, "-mindepth", "1", "-maxdepth", "1", "-type", "f", "!", "-name", ".*", "-printf", "%h\n"]),
-      sh("find", [...tuiFronts.map((f) => `${f.dir}/drones`), "-mindepth", "2", "-maxdepth", "2",
+      !tuiFronts.length ? { stdout: "" } : sh("find", [...tuiFronts.map((f) => `${f.dir}/drones`), "-mindepth", "2", "-maxdepth", "2",
         "(", "-name", ".killed", "-o", "-name", "report.md", "-o", "-name", "brief.md", ")", "-printf", "%h\t%f\t%T@\n"]),
     ]);
     const unread = new Map();
@@ -238,7 +245,7 @@ export default class Hive extends View {
     }
     const c = parseConf(conf);
     const pick = selected(table.stdout);
-    if (!pick && table.code !== 0) errors.push(`hive accounts: ${(table.stderr || "failed").trim().split("\n")[0]}`);
+    if (!pick && table.code !== 0) errors.push(`hc-hive accounts: ${(table.stderr || "failed").trim().split("\n")[0]}`);
     const names = [...new Set([...Object.keys(c), ...Object.keys(usage)])];
     const accounts = names.filter((n) => !c[n]?.disabled).map((n) => {
       const u = usage[n] ?? {};
@@ -249,7 +256,7 @@ export default class Hive extends View {
 
     return {
       hcDir: hc?.dir ?? null, mailDirs, unread, hcFronts, tuiFronts, accounts,
-      gate: gateState(log, queue), capacity: capacity(hiveConf), errors, at: t,
+      gate: gateState(log, queue), capacity: capacity(ownConf) ?? capacity(tuiConf) ?? 2, errors, at: t,
     };
   }
 

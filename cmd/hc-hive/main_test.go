@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The test binary runs as hc-hive itself when HC_HIVE_TEST_MAIN is set.
@@ -31,6 +33,7 @@ func TestTaskRefusesBriefs(t *testing.T) {
 	}{
 		{"no boundaries", "# Brief\nDo the thing.\n", "", "", "", 1,
 			"brief has no boundaries — add a line 'Rules: <blocks>' (blocks in RULES: repo sandbox ) or a '## Boundaries' section (HIVE_NO_RULES=1 to skip on purpose)"},
+		{"a context limit of nothing", "# Brief\nRules: repo\nContext: 0k\nDo it.\n", "", "", "", 1, "brief refused: 'Context: 0k'"},
 		{"unknown block", "# Brief\nRules: repo nosuch\nDo the thing.\n", "", "", "", 1, "brief refused: "},
 		{"boundaries section passes the check", "# Brief\n## Boundaries\n- none\nDo it.\n", "", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
 		{"named blocks pass the check", "# Brief\nRules: repo\nDo it.\n", "", "", "", 1, "no coordinator: start one with hc-hive coord-start"},
@@ -219,6 +222,8 @@ func TestCompletion(t *testing.T) {
 		directive string // default ":4"
 	}{
 		{name: "commands", line: []string{"c"}, want: "clean completion coord-start"},
+		{name: "accounts --refresh takes accounts", line: []string{"accounts", "--refresh", ""}, want: "alt default work"},
+		{name: "accounts takes none without it", line: []string{"accounts", ""}, want: ""},
 		{name: "task: a drone of the default front", line: []string{"task", ""}, want: "kafka kestrel"},
 		{name: "task: then the brief file", line: []string{"task", "kafka", ""}, want: "", directive: ":0"},
 		{name: "--front before the command", line: []string{"--front", "ops", "task", ""}, want: "owl"},
@@ -287,4 +292,46 @@ func TestCompletion(t *testing.T) {
 			}
 		}
 	})
+}
+
+// A letter the coordinator was told of and did not read is told again after HIVE_MAIL_REMIND; one
+// that wakes nobody is not counted.
+func TestEarRemindsOfUnreadMail(t *testing.T) {
+	home := t.TempDir()
+	box := filepath.Join(home, ".hc-hive", "mail", "coord")
+	os.MkdirAll(box, 0o777)
+	old := time.Now().Add(-20 * time.Minute)
+	for name, l := range map[string]string{
+		"1-d1.json": `{"from": "d1", "to": "coord", "kind": "msg", "subject": "a question", "body": "x"}`,
+		"2-d2.json": `{"from": "d2", "to": "coord", "kind": "done", "subject": "turn ended (report: no report)", "body": ""}`,
+		".ear.told": "1-d1.json\n2-d2.json\n",
+	} {
+		os.WriteFile(filepath.Join(box, name), []byte(l), 0o666)
+		os.Chtimes(filepath.Join(box, name), old, old)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, os.Args[0], "hook", "coord-ear")
+	cmd.Env = []string{"HC_HIVE_TEST_MAIN=1", "HOME=" + home, "PATH=/usr/bin:/bin", "HC_HIVE_ROLE=coordinator",
+		"HC_SOCKET=" + filepath.Join(home, "no-core.sock")}
+	cmd.Stdin = strings.NewReader("{}")
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	cmd.Run()
+	if want := "HIVE-MAIL reminder: 1 unread, oldest 20 min — run: hc-hive inbox\n"; cmd.ProcessState.ExitCode() != 2 || stderr.String() != want {
+		t.Fatalf("exit %d, stderr %q; want exit 2 and %q", cmd.ProcessState.ExitCode(), stderr.String(), want)
+	}
+	if fi, err := os.Stat(filepath.Join(box, ".ear.told")); err != nil || time.Since(fi.ModTime()) > time.Minute {
+		t.Error("the period does not start again after a reminder")
+	}
+
+	// HIVE_MAIL_REMIND=0 is off: the ear goes on listening.
+	os.Chtimes(filepath.Join(box, ".ear.told"), old, old)
+	quiet, stop := context.WithTimeout(t.Context(), 3*time.Second)
+	defer stop()
+	off := exec.CommandContext(quiet, os.Args[0], "hook", "coord-ear")
+	off.Env, off.Stdin, off.Stderr = append(cmd.Env, "HIVE_MAIL_REMIND=0"), strings.NewReader("{}"), &stderr
+	if off.Run(); off.ProcessState.ExitCode() != -1 {
+		t.Errorf("HIVE_MAIL_REMIND=0: exit %d, stderr %q; want it killed while it listens", off.ProcessState.ExitCode(), stderr.String())
+	}
 }

@@ -341,9 +341,6 @@ type DroneEvent struct {
 	SessionID string
 	Subagent  bool
 	Tokens    int // 0 = unknown
-	// Continued: this turn end follows one a turn-end hook held (Claude Code's and codex's
-	// stop_hook_active). The turn is over now; the context guard does not hold it again.
-	Continued bool
 	// Transcript is the agent's own record of the session (session-start), "" when it has none.
 	Transcript string
 }

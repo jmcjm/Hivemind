@@ -1,7 +1,6 @@
 package hive
 
 import (
-	"bytes"
 	"context"
 	"encoding/json/v2"
 	"fmt"
@@ -16,7 +15,7 @@ import (
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/brief"
-	"github.com/jmcjm/Hivemind/internal/hooks"
+	"github.com/jmcjm/Hivemind/internal/guard"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
@@ -58,7 +57,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 			return 0
 		}
 		if name == "drone-deny" {
-			return e.codexDeny(stdin, stderr)
+			return guard.CodexDeny(&guard.Env{Cfg: e.Cfg, Stdin: stdin, Stdout: io.Discard, Stderr: stderr}, "hc-hive")
 		}
 		return e.droneEvent(d, args, io.LimitReader(stdin, 1<<20), stdout)
 	}
@@ -103,7 +102,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 	case name == "resume" && (role == RoleCoord && drone == "" || role == RoleDrone && drone != ""):
 		e.resumeReport(p)
 	case name == "drone-stop" && role == RoleDrone && drone != "":
-		e.droneStop(drone, p.Event == "StopFailure", raw, stdout)
+		e.droneStop(drone, p, stdout)
 	case name == "drone-turn" && role == RoleDrone && drone != "":
 		e.droneTurn(drone, args)
 	}
@@ -115,7 +114,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 // Code wakes the session with that line, idle or mid-turn, and the prompt is never touched. One
 // ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
 // owner, the agent it listens for. forget (a new or resumed process) drops the list of letters
-// already told. The coordinator's ear also watches the front's drones (watchDrones) and their
+// already told. The coordinator's ear repeats itself about letters that stay unread (unreadLine), and watches the front's drones (watchDrones) and their
 // unread mail (strandedMail), and exchanges mail with those on other machines (watchMachines), while
 // it listens.
 func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) int {
@@ -150,6 +149,17 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		go e.watchDrones(ctx, &busy)
 		go e.watchMachines(ctx, &busy)
 	}
+	say := func(line string) int {
+		if coord {
+			if r := e.siteLine("mail-reminder.txt"); r != "" {
+				line += " — " + r
+			}
+		}
+		busy.Lock()
+		leaves = true
+		fmt.Fprintln(stderr, line)
+		return 2
+	}
 	for {
 		if coord && time.Since(lastStranded) >= 5*time.Second {
 			lastStranded = time.Now()
@@ -183,22 +193,42 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 			if len(fresh) == 0 { // read meanwhile: nothing to tell
 				continue
 			}
-			line := earLine(fresh)
-			if coord {
-				if r := e.siteLine("mail-reminder.txt"); r != "" {
-					line += " — " + r
-				}
+			return say(earLine(fresh))
+		}
+		if coord {
+			if line := e.unreadLine(box); line != "" {
+				return say(line)
 			}
-			busy.Lock()
-			leaves = true
-			fmt.Fprintln(stderr, line)
-			return 2
 		}
 		if syscall.Kill(owner, 0) != nil {
 			return 0
 		}
 		time.Sleep(tick)
 	}
+}
+
+// unreadLine reminds the coordinator of loud letters it was told of and has not read for
+// HIVE_MAIL_REMIND (600 s), "" when there is nothing to say. The period runs from the last line about
+// its mail, a reminder included. 0 switches it off: Claude Code stops a session that wakes itself.
+func (e *Env) unreadLine(box string) string {
+	every, now := time.Duration(e.Cfg.Secs("HIVE_MAIL_REMIND", 600))*time.Second, time.Now()
+	fi, err := os.Stat(toldPath(box))
+	if every <= 0 || err != nil || now.Sub(fi.ModTime()) < every {
+		return ""
+	}
+	n, oldest := 0, now
+	for _, en := range mail.Classify(mail.List(box), false) {
+		if fi, err := os.Stat(en.Path); en.Loud && err == nil {
+			n++
+			if fi.ModTime().Before(oldest) {
+				oldest = fi.ModTime()
+			}
+		}
+	}
+	if n == 0 || now.Sub(oldest) < every || os.Chtimes(toldPath(box), now, now) != nil {
+		return ""
+	}
+	return fmt.Sprintf("HIVE-MAIL reminder: %d unread, oldest %d min — run: hc-hive inbox", n, int(now.Sub(oldest).Minutes()))
 }
 
 // toldPath is the list of the letters in box its ear has told of, by file name.
@@ -304,17 +334,13 @@ func procStat(pid int) (comm string, ppid int) {
 // droneStop is the drone's Stop and StopFailure hook: one letter to the coordinator per turn end.
 // A new or changed report makes it loud ("turn ended (report: DONE)"); a turn without one is quiet,
 // so the coordinator is woken by results, not by every turn. A failed turn is always loud.
-// Over its soft context limit for the first time (today's hive's guard, unchanged), the turn end
+// Over its soft context limit for the first time (guard.Drone), the turn end
 // is held instead, so the drone writes a handoff: no letter for that stop, the turn goes on.
-func (e *Env) droneStop(name string, failed bool, raw []byte, stdout io.Writer) {
-	dir := e.Front.DroneDir(name)
+func (e *Env) droneStop(name string, p payload, stdout io.Writer) {
+	dir, failed := e.Front.DroneDir(name), p.Event == "StopFailure"
 	if !failed {
-		var held strings.Builder
-		ctx, cancel := e.ctx()
-		hooks.Run(ctx, &hooks.Env{Cfg: e.Cfg, Stdin: bytes.NewReader(raw), Stdout: &held, Stderr: io.Discard}, "drone-context-guard", []string{dir})
-		cancel()
-		if held.Len() > 0 {
-			io.WriteString(stdout, held.String())
+		if held := guard.Drone(e.Cfg, dir, p.TranscriptPath); held != "" {
+			fmt.Fprintln(stdout, held)
 			return
 		}
 	}
@@ -336,7 +362,7 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 			if word == "" {
 				word = "no STATUS line"
 			}
-			subject, body = "turn ended (report: "+word+")", "report: "+report
+			subject, body = "turn ended (report: "+word+")", "report: "+report+e.keepReport(name)
 			tmpfile.Write(mark, ".reported.", []byte(stamp+"\n"), 0o644)
 		}
 	}
@@ -355,6 +381,28 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 	if e.tellCoord(name, "done", subject, body) && !quietTurn(subject) {
 		e.unheard(name, subject)
 	}
+}
+
+// keepReport copies drone name's report to the place HIVE_REPORT_ARCHIVE names ({hive}, {front} and
+// {drone} in it are filled in), where it outlives the drone's directory, and returns what the letter
+// about the report has to add: nothing, or why there is no copy.
+func (e *Env) keepReport(name string) string {
+	t := e.Cfg.String("HIVE_REPORT_ARCHIVE", "")
+	if t == "" || e.inOutpost() { // from an outpost the coordinator's side gets the report, and keeps it
+		return ""
+	}
+	dst := strings.NewReplacer("{hive}", e.Machine.Dir, "{front}", e.Front.Label(), "{drone}", name).Replace(t)
+	data, err := os.ReadFile(filepath.Join(e.Front.DroneDir(name), "report.md"))
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(dst), 0o777)
+	}
+	if err == nil {
+		err = tmpfile.Write(dst, ".report.", data, 0o644)
+	}
+	if err != nil {
+		return fmt.Sprintf("\nnot copied to HIVE_REPORT_ARCHIVE: %v", err)
+	}
+	return ""
 }
 
 func quietTurn(subject string) bool { return strings.Contains(subject, "(report: no report") }

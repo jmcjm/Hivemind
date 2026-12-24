@@ -16,8 +16,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/gate"
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
+	"github.com/jmcjm/Hivemind/internal/install"
 	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
@@ -127,6 +129,7 @@ func newRoot() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			install.WarnClassicDir(install.Options{Home: e.Machine.Home, Out: e.Out, Err: e.Err})
 			return e.CoordStart(co)
 		},
 	}
@@ -222,6 +225,21 @@ func newRoot() *cobra.Command {
 	revive.Flags().StringVar(&ro.Account, "account", "", "the Claude account to go on on (it must see the session: a shared projects/)")
 	revive.Flags().BoolVar(&ro.Force, "force", false, "revive on a named account that has no room")
 
+	var force bool
+	move := &cobra.Command{
+		Use:   "move <drone> <front> [--force]",
+		Short: "hand a drone to another front: its files and mail go along, a running one goes on under that front's coordinator",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Move(args[0], args[1], force)
+		},
+	}
+	move.Flags().BoolVar(&force, "force", false, "also when that loses the turn it is in, a dialog or background work")
+
 	hook := &cobra.Command{
 		Use:    "hook <coord-ear|coord-session|drone-ear|drone-stop|drone-event|drone-deny|resume>",
 		Short:  "a hook of the settings files and plugins hc-hive writes",
@@ -307,6 +325,46 @@ func newRoot() *cobra.Command {
 	// A description is free text: nothing after the subcommand is read as a flag.
 	gateCmd.Flags().SetInterspersed(false)
 
+	guide := &cobra.Command{
+		Use:   "guide",
+		Short: "how to run a swarm: briefs, letters, what to do when something is stuck (for the coordinator)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			e.Guide()
+			return nil
+		},
+	}
+
+	var ac accounts.Command
+	accountsCmd := &cobra.Command{
+		Use:   "accounts [--refresh [account...]] [--pick]",
+		Short: "the accounts of accounts.conf: limits, resets, and the one a new drone takes",
+		Long: "The accounts of accounts.conf with their weekly limits as last measured, when these reset, and the one a\n" +
+			"new drone without --account starts on (SELECTED). --refresh measures every enabled account now, or only\n" +
+			"the accounts named after it, also one accounts.conf does not list. --pick prints what a new drone would\n" +
+			"take and why; it measures first when the last measurement is older than max_age.",
+		Args: func(_ *cobra.Command, args []string) error {
+			ac.Names = args
+			if why := ac.CheckArgs(); why != "" {
+				return &hive.ExitError{Code: 2, Msg: why}
+			}
+			return nil
+		},
+		RunE: func(c *cobra.Command, _ []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Accounts(ac)
+		},
+	}
+	accountsCmd.Flags().BoolVar(&ac.Refresh, "refresh", false, "measure every enabled account now, or only the accounts named after it")
+	accountsCmd.Flags().BoolVar(&ac.Pick, "pick", false, "the account a new drone would take, and why")
+
 	ver := &cobra.Command{
 		Use:   "version",
 		Short: "print the version",
@@ -375,7 +433,7 @@ func newRoot() *cobra.Command {
 	cleanCmd.Flags().BoolVar(&clean.Timer, "timer", false, "what the daily timer does, as HIVE_CLEAN_TIMER says: on (default), dry-run or off")
 	cleanCmd.MarkFlagsMutuallyExclusive("apply", "timer")
 
-	root.AddCommand(coordStart, task, send, inbox, revive, cleanCmd, gateCmd, hook, outpost, droneRun, installCmd(), ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, move, accountsCmd, guide, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

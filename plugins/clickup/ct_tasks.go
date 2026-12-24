@@ -302,7 +302,7 @@ func ctNew(e *ctEnv, args []string) error {
 	}
 	fmt.Fprintf(e.out, "new: %s %s\n", id, made.URL)
 	if epic := e.cfg.EpicOf(area); parent == "" && epic != "" {
-		fmt.Fprintf(e.out, "hint: the epic of %s is %s — hive ct set %s --parent %s\n", e.cfg.Short("area", area), epic, id, epic)
+		fmt.Fprintf(e.out, commands("hint: the epic of %s is %s — hive ct set %s --parent %s\n"), e.cfg.Short("area", area), epic, id, epic)
 	}
 	e.c.Refresh()
 	return nil
@@ -1089,7 +1089,7 @@ func ctStale(e *ctEnv, args []string) error {
 		text += " → '" + to + "'."
 		if err := e.c.CommentOnce(k.id, text, ""); err != nil {
 			e.say("%v", err)
-			fmt.Fprintf(e.out, "FAILED %s comment — add it with: hive ct set %s --comment '%s'\n", k.id, k.id, strings.ReplaceAll(text, "'", `'\''`))
+			fmt.Fprintf(e.out, commands("FAILED %s comment — add it with: hive ct set %s --comment '%s'\n"), k.id, k.id, strings.ReplaceAll(text, "'", `'\''`))
 		}
 	}
 	dry := ""

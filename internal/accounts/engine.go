@@ -30,6 +30,8 @@ type Engine struct {
 	Example string // accounts.conf.example shipped next to hive; "" when unknown
 	Config  *config.Config
 	Stderr  io.Writer
+	// Prog is the program its messages name; "hive" when empty.
+	Prog string
 
 	// Sessions are the measurement sessions open in this process; the commands kill them when
 	// the process is terminated (Sessions.OnSignal).
@@ -60,6 +62,18 @@ func (e *Engine) now() int64 {
 
 func (e *Engine) say(format string, a ...any) { fmt.Fprintf(e.Stderr, format+"\n", a...) }
 
+func (e *Engine) prog() string {
+	if e.Prog == "" {
+		return "hive"
+	}
+	return e.Prog
+}
+
+// complain is say for what went wrong, with the program's name in front.
+func (e *Engine) complain(format string, a ...any) {
+	e.say("%s: accounts: %s", e.prog(), fmt.Sprintf(format, a...))
+}
+
 // reported is an error whose message is on Stderr already.
 type reported struct{ code int }
 
@@ -82,7 +96,7 @@ func ExitCode(err error) (code int, print bool) {
 func (e *Engine) report(err error) error {
 	var ae *Error
 	if errors.As(err, &ae) {
-		e.say("hive: accounts: %s", ae.Msg)
+		e.complain("%s", ae.Msg)
 		return reported{ae.Code}
 	}
 	return err
@@ -187,7 +201,7 @@ func (e *Engine) refresh(all bool, eng string, only []string) error {
 	patience := 2*timeout + 60
 	unlock, err := lock.Flock(e.Lock, time.Duration(patience)*time.Second)
 	if err != nil {
-		e.say("hive: accounts: another measurement holds the lock (%d s) — nothing measured", patience)
+		e.complain("another measurement holds the lock (%d s) — nothing measured", patience)
 		return reported{1}
 	}
 	defer unlock()
@@ -290,7 +304,7 @@ func (e *Engine) store(names []string, results []outcome) error {
 		e.say("accounts: %s: %s", name, why)
 	}
 	if err := cache.Save(e.Cache); err != nil {
-		e.say("hive: accounts: cannot write %s: %s", e.Cache, readError(err))
+		e.complain("cannot write %s: %s", e.Cache, readError(err))
 		return reported{1}
 	}
 	return nil
@@ -397,7 +411,7 @@ func (e *Engine) PickFor(eng, sid, own string) (name, reason string, err error) 
 		return "", "", toReported(err)
 	}
 	if err := e.refresh(false, eng, nil); err != nil {
-		e.say("hive: accounts: picking on the measurements already stored")
+		e.complain("picking on the measurements already stored")
 	}
 	all, err := e.Check()
 	if err != nil {
@@ -416,9 +430,9 @@ func (e *Engine) PickFor(eng, sid, own string) (name, reason string, err error) 
 	ranked := Rank(c, cache, now)
 	if len(ranked) == 0 {
 		if len(c.Accounts) == 0 {
-			e.say("hive: accounts: accounts.conf lists no %s account", eng)
+			e.complain("accounts.conf lists no %s account", eng)
 		} else {
-			e.say("hive: accounts: %s", Refusal(c, cache, now))
+			e.complain("%s", Refusal(c, cache, now))
 		}
 		return "", "", reported{1}
 	}
@@ -449,7 +463,7 @@ func (e *Engine) PickFor(eng, sid, own string) (name, reason string, err error) 
 		}
 		return r.Name, reason + note, nil
 	}
-	e.say("hive: accounts: no selectable account can take this drone%s", note)
+	e.complain("no selectable account can take this drone%s", note)
 	return "", "", reported{1}
 }
 

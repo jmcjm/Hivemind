@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 )
@@ -139,6 +140,15 @@ func ServeArgs(ctx context.Context, p Plugin, args []string, stdin io.Reader, st
 func hiveBin() string {
 	if b := os.Getenv("HIVE_BIN"); b != "" {
 		return b
+	}
+	return "hive"
+}
+
+// Program is the name of the program that runs the plugin, for the commands a plugin names in its
+// texts: "hc-hive" or "hive".
+func Program() string {
+	if filepath.Base(hiveBin()) == "hc-hive" {
+		return "hc-hive"
 	}
 	return "hive"
 }

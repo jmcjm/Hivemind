@@ -1,14 +1,19 @@
 package hive
 
 import (
+	"os"
+
 	"github.com/jmcjm/Hivemind/internal/gate"
+	"github.com/jmcjm/Hivemind/internal/paths"
 )
 
-// Gate is today's hive's machine gate on the shared files, so a window held by a drone of either
-// hive counts against one capacity (HIVE_GATE_CAPACITY, read from the shared hive.conf).
+// Gate is the machine's gate: one queue for the drones of every front, of coordinators on other machines,
+// and of a classic hive still in use (HIVE_GATE_CAPACITY, a setting of the machine).
 func (e *Env) Gate() *gate.Gate {
 	cp, _ := e.SharedCfg.Get("HIVE_GATE_CAPACITY")
-	return &gate.Gate{Machine: e.Shared, Who: e.gateWho(), Capacity: cp, Out: e.Out, Err: e.Err, Now: e.Now}
+	os.MkdirAll(e.Shared.Dir, 0o777) // the lock is a file in it; never makes the classic directory again
+	return &gate.Gate{Machine: e.Shared, Who: e.gateWho(), Capacity: cp, Out: e.Out, Err: e.Err, Now: e.Now, Prog: "hc-hive",
+		Locate: func() paths.Machine { return gatePaths(e.Shared, e.Classic.Dir) }}
 }
 
 // gateWho is the caller as the gate log names it: the drone, else the coordinator as hc-coord,

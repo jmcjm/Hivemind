@@ -14,19 +14,41 @@ import (
 	"unicode/utf8"
 
 	"github.com/jmcjm/Hivemind/internal/config"
-	"github.com/jmcjm/Hivemind/internal/hooks"
+	"github.com/jmcjm/Hivemind/internal/guard"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// coordCreed is the coordinator's discipline, printed back after a compaction.
+// coordCreed is the coordinator's discipline.
 //
 //go:embed coord-creed.md
 var coordCreed string
 
-// ownerRule is the creed rule about the owner's CLAUDE.md.
-const ownerRule = "12"
+// guideText is the longer part, which the coordinator reads when it needs it.
+//
+//go:embed guide.md
+var guideText string
+
+// Guide prints the coordinator's guide and, after it, what the site and the plugins add (skill.doc).
+func (e *Env) Guide() {
+	fmt.Fprint(e.Out, guideText)
+	if more := e.slot(hiveplugin.SlotSkillDoc, ""); more != "" {
+		fmt.Fprint(e.Out, "\n"+more+"\n")
+	}
+}
+
+// creed is the coordinator's rules: hc-hive's, then the site's text/coord.creed.md (instead of them with
+// HIVE_CREED_MODE=replace) and what the plugins add.
+func (e *Env) creed() string {
+	more := e.slot(hiveplugin.SlotCreed, "")
+	if e.Cfg.String("HIVE_CREED_MODE", "") == "replace" {
+		if site := mustRead(filepath.Join(e.Machine.Dir, "text", hiveplugin.SlotCreed+".md")); strings.TrimSpace(string(site)) != "" {
+			return more
+		}
+	}
+	return withSlot(strings.TrimRight(coordCreed, "\n"), more)
+}
 
 // coordSettings are the coordinator's settings beside its hooks, as today's coord-settings.json
 // has them. The window is also set in env: a CLAUDE_CODE_AUTO_COMPACT_WINDOW inherited from the
@@ -44,14 +66,14 @@ func coordSettings() map[string]any {
 	}
 }
 
-// coordPrompt is the coordinator's system prompt addition: the protocol, the creed slot, and the
-// owner's style card, which a compaction never touches.
+// coordPrompt is the coordinator's system prompt addition: the protocol, the creed, and the owner's
+// style card. A compaction never touches it.
 func (e *Env) coordPrompt() (string, error) {
 	style, err := e.styleCard()
 	if err != nil {
 		return "", err
 	}
-	return withSlot(withSlot(coordProtocol(e.Front.Label()), e.slot(hiveplugin.SlotCreed, "")), style), nil
+	return withSlot(withSlot(coordProtocol(e.Front.Label()), e.creed()), style), nil
 }
 
 // siteDirs are where the owner's style files are looked for: the front's coordinator home in
@@ -60,7 +82,7 @@ func (e *Env) coordPrompt() (string, error) {
 func (e *Env) siteDirs() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, d := range []string{e.coordHome(), filepath.Join(e.Shared.CoordHome, e.Front.Name), e.Machine.CoordHome, e.Shared.CoordHome} {
+	for _, d := range []string{e.coordHome(), filepath.Join(e.Classic.CoordHome, e.Front.Name), e.Machine.CoordHome, e.Classic.CoordHome} {
 		if d != "" && !seen[d] {
 			seen[d] = true
 			out = append(out, d)
@@ -156,8 +178,7 @@ func (e *Env) contextGuard(stdin io.Reader, stdout io.Writer) int {
 	}
 	cfg.Warn = io.Discard
 	_, eng := e.coordinator()
-	return hooks.Run(context.Background(), &hooks.Env{Cfg: cfg, Context: eng.transcript(e), Stdin: stdin, Stdout: stdout, Stderr: io.Discard},
-		"coord-context-guard", nil)
+	return guard.Coord(context.Background(), &guard.Env{Cfg: cfg, Context: eng.transcript(e), Stdin: stdin, Stdout: stdout, Stderr: io.Discard})
 }
 
 // compactBrief is the PreCompact hook: what the summary must keep.
@@ -188,28 +209,37 @@ Verbose tool output, file listings and full drone reports may be dropped: they a
 questions may not.
 `
 
-// maxShown caps the board's in-flight rows: Claude Code cuts hook output over 10,000 characters.
+// maxHookText is how long the text of a hook may get: Claude Code cuts one over 10,000 characters down to a
+// preview.
+const maxHookText = 9500
+
+// maxShown caps the board's in-flight rows: they are for a glance.
 const maxShown = 12
 
-// creedInject is the SessionStart hook for a rebuilt context (compact, resume, clear, fork): the
-// creed, then a board read from disk and the core now, so the state in it is not recollection.
+// creedInject is the SessionStart hook for a rebuilt context (compact, resume, clear, fork): a board
+// read from disk and the core now, so the state in it is not recollection. The creed is in the system
+// prompt; it is printed here when the prompt file does not have it as it is now (a coordinator started by
+// an older hc-hive, or rules changed since), and always on a resume: Claude Code and codex go on with the
+// instructions the conversation began with, whatever the file says by now.
 // A new session gets the board alone, and only beside drones in flight: a coordinator the core
 // started again is new, and knows nothing of the swarm under it.
 func (e *Env) creedInject(source string, stdout io.Writer) {
 	var w strings.Builder
+	rules := ""
 	pr := func(format string, a ...any) { fmt.Fprintf(&w, format, a...) }
 	switch source {
 	case "compact", "resume", "clear", "fork":
-		pr("=== HC-HIVE: coordinator discipline restored (SessionStart: %s) ===\n\n", source)
+		pr("=== HC-HIVE: the context of this coordinator was rebuilt (SessionStart: %s) ===\n\n", source)
 		if e.Front.Name != "" {
 			pr("You coordinate front '%s': its drones, its mail. Other fronts have coordinators of their own.\n\n", e.Front.Name)
 		}
-		pr("The context you are reading was rebuilt. The rules below are re-stated because they are the\n")
-		pr("operating discipline of this session, and the board under them was read from %s just now.\n\n", e.Front.Dir)
-		w.WriteString(strings.TrimRight(coordCreed, "\n") + "\n")
-		if more := e.slot(hiveplugin.SlotCreed, ""); more != "" {
-			w.WriteString("\n" + more + "\n")
+		if creed := e.creed(); source != "resume" && strings.Contains(string(mustRead(e.coordPromptPath())), creed) {
+			pr("The rules in your system prompt hold as before. ")
+		} else {
+			rules = "The rules of this session:\n\n" + creed + "\n\n"
+			pr("%s", rules)
 		}
+		pr("The board below was read from %s just now.\n", e.Front.Dir)
 	case "startup":
 		if _, total := e.inflight(); total == 0 {
 			return
@@ -242,10 +272,16 @@ func (e *Env) creedInject(source string, stdout io.Writer) {
 	pr("Live state of every drone: hc ls --label %s=%s\n", LabelFront, e.Front.Label())
 	s, eng := e.coordinator()
 	if owner := eng.ownerRules(e, s); source != "startup" && len(owner) > 0 {
-		pr("\n--- The owner's instructions (creed rule %s) ---\n", ownerRule)
+		pr("\n--- The owner's instructions ---\n")
 		pr("Read `%s` in full now, first of all: it outranks everything above.\n", strings.Join(owner, "`, `"))
 	}
-	fmt.Fprint(stdout, w.String())
+	text := w.String()
+	if rules != "" && utf8.RuneCountInString(text) > maxHookText {
+		if path := filepath.Join(e.Front.Dir, "coord-rules.md"); writePrompt(path, rules) == nil {
+			text = strings.Replace(text, rules, "The rules of this session are in "+path+": read it in full now, before anything else.\n\n", 1)
+		}
+	}
+	fmt.Fprint(stdout, text)
 }
 
 // inflight are the board's rows for the front's drones with a brief and no report, with their
@@ -305,7 +341,7 @@ func (e *Env) markDir() {
 	if err != nil || !fi.IsDir() {
 		return
 	}
-	if si, err := os.Stat(e.Shared.Dir); err == nil && os.SameFile(fi, si) {
+	if si, err := os.Stat(e.Classic.Dir); err == nil && os.SameFile(fi, si) {
 		return
 	}
 	if p := filepath.Join(e.Machine.Dir, paths.HCHiveMarker); !regularFile(p) && !e.Machine.HasPanes() {

@@ -58,6 +58,13 @@ bg_waits() { [ "$(term sbg 'd["status"]["state"]+" "+d["status"].get("msg", "")'
 check "  and that sbg works, on a shell that still runs" wait_for 60 bg_waits
 check "  and nothing at all of sraw" test "$(term sraw '(d["state"], d["status"])')" = "('live', None)"
 
+stays() { ! sb hc-hive move "$1" web 2>"$SB/refusal.txt" && grep -q "$2" "$SB/refusal.txt" || { cat "$SB/refusal.txt"; return 1; }; }
+mkdir -p "$H/fronts/web"
+check "a move that would end a turn is refused" stays swork 'in the middle of a turn'
+check "  or a dialog" stays sask 'waits on a dialog'
+check "  or a background shell" stays sbg 'background work: 1 shell still running'
+check "  also one that codex keeps quiet about" stays sxbg 'background work: .*sleep 500'
+
 check "the coordinator is woken over swork's long turn, and reads it" wait_for 200 read_letter swork stuck 'working in one turn since'
 check "  and over sxwork's" wait_for 70 read_letter sxwork stuck 'working in one turn since'
 check "it is told of sask's dialog, with the question" wait_for 70 read_letter sask stuck 'blocked on a dialog since .*which way to go'

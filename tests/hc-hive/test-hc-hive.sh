@@ -25,7 +25,8 @@
 #      <front>:coord.
 #   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
 #      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
-#      sync job reading hc-hive's state, and its ct command.
+#      sync job reading hc-hive's state, and its ct command. The Slack plugin's watch. move takes a drone
+#      to another front and back, in its conversation, with its ClickUp task (drone.moved).
 #   6. restarts: after hc server stop/start, a SIGKILL of the core, and a SIGKILL of the core, its
 #      holders and every Claude Code, both fronts' coordinators and their drones come back in their
 #      own terminals and conversations (OSC 7577 resume), with Remote Control, working ears on their
@@ -49,8 +50,8 @@
 #      start the core refuses leaves no drone directory; a caller's or a core's CLAUDE_CONFIG_DIR
 #      never reaches a default-account drone.
 #   8. the coordinator: its settings (auto-compaction, window, idle floor, context guard, PreCompact
-#      brief, creed and board after a compaction, the board alone for a new session beside drones
-#      in flight), the owner's style card and reminder lines;
+#      brief), the creed in its system prompt, the board after a compaction and for a new session beside
+#      drones in flight, rules changed since the start, the guide, the owner's style card and reminder lines;
 #      today's global coord-start-alarm stays silent in hc-hive sessions, and today's hive run in
 #      the coordinator's environment refuses hc-hive's HIVE_DIR.
 #  10. guards: a drone killed mid-turn sends the coordinator a 'died' letter and reads as killed in
@@ -62,7 +63,7 @@
 #  12. a letter for a working drone is taken into its running turn after the next tool call,
 #      twice in one turn, and is labelled as swarm mail, not as a hook error.
 #  13. the drone's soft context guard holds the turn end that crosses its limit, and the letter
-#      after it names the limit.
+#      after it names the limit; 'Context:' in a brief sets the limit, and each task starts it afresh.
 #  14. a letter a drone leaves unread past HIVE_MAIL_OVERDUE reaches the coordinator as a reminder.
 #  15. a letter for a coordinator that does not run raises a desktop notice.
 #  15b. a coordinator of the same front on a machine connected with hc machine add is not this
@@ -129,9 +130,9 @@ wait_for() {
 
 "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
 BUILD=$(mktemp -d)
-(cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup &&
+(cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup && CGO_ENABLED=0 go build -o "$BUILD/hive-slack" ./cmd/hive-slack &&
   CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu && CGO_ENABLED=0 go build -o "$BUILD/hive" ./cmd/hive) ||
-  { echo "cannot build hc-hive, hive-clickup, fakecu or hive" >&2; exit 2; }
+  { echo "cannot build hc-hive, hive-clickup, hive-slack, fakecu or hive" >&2; exit 2; }
 unshare -rn true 2>/dev/null || { echo "unprivileged user and network namespaces are unavailable" >&2; exit 2; }
 
 source "$HERE/sandbox.sh"
@@ -483,7 +484,7 @@ echo "=== 5. plugins: today's ClickUp plugin, unchanged, against hc-hive"
 CU=$H/clickup FAKE_CU=$SB/cu
 mkdir -p "$H/plugins/bin" "$CU" "$FAKE_CU/tasks" "$FAKE_CU/comments"
 cp "$BUILD/hive-clickup" "$H/plugins/bin/"
-printf 'HIVE_PLUGINS=clickup\n' >"$H/hive.conf"
+printf 'HIVE_PLUGINS=clickup\nHIVE_REPORT_ARCHIVE={hive}/kept/{front}-{drone}.md\n' >"$H/hive.conf"
 printf 'pk_fake_SECRET_TOKEN\n' >"$SB/cu-token"  # the token fakecu accepts
 cat >"$CU/config" <<EOF
 workspace = 1234567
@@ -527,20 +528,25 @@ Rules: sandbox
 ## Task
 FAKE-RUN: printf 'STATUS: DONE\\n## Result\\np1 done\\n## ClickUp\\ntask: tpl0001\\nstatus: in review\\ncomment: written by an hc-hive drone\\n' > $W/drones/p1/report.md
 EOF
-check "the plugin's gate refuses a brief without a ClickUp line" refused_with "no 'ClickUp: <task id>' line" env HIVE_CLICKUP_API="$API" hc-hive --front web task p0 "$SB/work/p0.md"
+check "the plugin's gate refuses a brief without a ClickUp line" refused_with "(hc-hive ct find / hc-hive ct new)" env HIVE_CLICKUP_API="$API" hc-hive --front web task p0 "$SB/work/p0.md"
 check "the refused drone was never started" test -z "$(sb hc ls --json --label hive.drone=p0 | json - '",".join(t["name"] for t in d["terminals"])')"
 check "task p1 passes the gate" cu hc-hive --front web task p1 "$SB/work/p1.md"
 check "the gate's meta keys are in p1's meta.json, beside hc-hive's" test "$(json "$W/drones/p1/meta.json" 'd["clickup_task"]+" "+d["modules"]+" "+d["role"]')" = "tpl0001 docs drone"
 check "the brief carries the plugin's report section" grep -q '## ClickUp' "$W/drones/p1/brief.md"
+check "  which names hc-hive's commands" test "$(grep -c "'hc-hive ct show" "$W/drones/p1/brief.md"):$(grep -cE "'hive (ct|send)" "$W/drones/p1/brief.md")" = 2:0
+check "the coordinator's rules have the plugin's" grep -q 'Everything about tasks goes through `hc-hive ct`' \
+  <<<"$(sb env HC_HIVE_ROLE=coordinator HIVE_FRONT=web hc-hive hook coord-creed <<<'{"session_id":"s","source":"compact"}')"
 check "the start writes reached ClickUp (task.assigned): status" test "$(task_status tpl0001)" = "in progress"
 check "and the start comment names the drone and its front" grep -q 'drone p1 (front web) start' <<<"$(comments tpl0001)"
 check "p1 writes its report" wait_for 90 has_file "$W/drones/p1/report.md"
 turn_note() { grep -qs 'turn ended (report: DONE, ClickUp' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json; }
 check "the turn letter carries the plugin's note (drone.turn_ended)" wait_for 150 turn_note
 grep -hs '"subject"' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json | sed 's/^/      /'
+check "p1's report is copied to where HIVE_REPORT_ARCHIVE says" cmp -s "$W/drones/p1/report.md" "$H/kept/web-p1.md"
 check "the plugin's sync job runs against hc-hive" cu hc-hive plugin run clickup sync
 check "it applied p1's report: status" test "$(task_status tpl0001)" = "in review"
 check "and comment" grep -q 'written by an hc-hive drone' <<<"$(comments tpl0001)"
+check "which names the copy" grep -q "report: $H/kept/web-p1.md" <<<"$(comments tpl0001)"
 state_p1() { cu hc-hive state --json | json - '[(f["name"], x["name"], x["status"] in ("idle", "done"), x["meta"]["clickup_task"], x["report"]["status"], x["report"]["written"]) for f in d["fronts"] for x in f["drones"] if x["name"] == "p1"]'; }
 check "hc-hive state --json: p1 in front web, alive, its meta and report" test "$(state_p1)" = "[('web', 'p1', True, 'tpl0001', 'DONE', True)]"
 check "and a drone whose terminal ended reads dead" test "$(sb hc kill d3 >/dev/null; cu hc-hive state --json | json - '[x["status"] for f in d["fronts"] for x in f["drones"] if x["name"] == "d3"][0]')" = dead
@@ -555,6 +561,44 @@ python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["Ext
 check "revive p1" cu hc-hive --front web revive p1
 check "the plugin's keys survive hc-hive's rewrite of p1's meta.json, a stray Extra does not" test "$(json "$W/drones/p1/meta.json" 'd.get("clickup_task"), d.get("modules"), "Extra" in d')" = "('tpl0001', 'docs', False)"
 wait_for 90 idle p1
+check "a move to a front that does not exist is refused" refused_with "unknown front 'nosuch'" hc-hive move p1 nosuch
+psid=$(json "$W/drones/p1/meta.json" 'd["session_id"]'); wait_for 60 mailbox_empty_in "$W" p1
+given=$(stat -c %Y "$W/drones/p1/brief.md")
+check "move p1 to the default front" cu hc-hive move p1 default
+check "p1's directory went along" test -s "$H/drones/p1/report.md" -a ! -e "$W/drones/p1"
+check "its brief is as old as it was, so its report still answers it" test "$(stat -c %Y "$H/drones/p1/brief.md")" = "$given"
+check "it goes on in its conversation, under the default coordinator, with the label of its front" \
+  test "$(term p1 'd["parent"]+" "+d["labels"]["hive.front"]') $(json "$H/drones/p1/meta.json" 'd["session_id"]')" = "$COORD default $psid"
+check "nothing it runs with or is told names the old place" test -z "$(grep -l "$W/drones/p1" "$H/drones/p1/"{meta.json,brief.md,prompt.md})"
+told_paths() { grep -qs "the report goes to $H/drones/p1/report.md" "$H/mail/.archive/"*-coord.json; }
+p1_turn() { grep -qs 'turn ended' "$H/mail/coord/"*-p1.json "$H/mail/.archive/"*-p1.json; }
+check "its ear hears the letter with the new paths" wait_for 60 told_paths
+told_coord() { grep -qs "drone p1 is yours now, moved from front 'web'" "$H/mail/.archive/"*-hc-hive.json; }
+check "the default coordinator is woken by a letter about it" wait_for 60 told_coord
+check "its turn letter goes to the default coordinator" wait_for 60 p1_turn
+check "the web coordinator hears of no death" test -z "$(grep -ls 'died' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json 2>/dev/null)"
+check "its ClickUp task follows (drone.moved)" test "$(json "$FAKE_CU/tasks/tpl0001.json" '",".join(sorted(t["name"] for t in d["tags"] if t["name"].startswith("front-")))')" = front-default
+check "with a comment" grep -q 'hc-hive move p1 (front web -> default)' <<<"$(comments tpl0001)"
+wait_for 90 idle p1
+check "somebody sets the task's status by hand" cu hc-hive ct set tpl0001 --status "in progress"
+check "the next sync" cu hc-hive plugin run clickup sync
+check "  does not apply p1's report again from its new place" test "$(task_status tpl0001)" = "in progress"
+check "and back" cu hc-hive move p1 web
+check "a drone that does not run is only moved" grep -q 'd3 does not run' <<<"$(cu hc-hive move d3 web)"
+check "with its files" test -s "$W/drones/d3/report.md" -a ! -e "$H/drones/d3"
+for t in p1 hive-coord hive-coord-web; do wait_for 90 idle "$t"; done
+# The Slack plugin's job, with the reader's answer from a file: one new message in a conversation of front web.
+cp "$BUILD/hive-slack" "$H/plugins/bin/"
+printf 'HIVE_PLUGINS=clickup,slack\n' >"$H/hive.conf"
+printf 'dm Bob D1 web\nself UOWNER\n' >"$H/slack-watch.conf"
+now=$(date +%s)
+printf 'D1 %s.000100\n' $((now - 3600)) >"$H/slack-watch-last.txt"
+printf '{"results":[{"key":"D1","ok":true,"messages":[{"user":"U2","user_name":"Bob","ts":"%s.000100","text":"is the release out"}]}]}' $((now - 60)) >"$SB/slack.json"
+check "the Slack watch runs as a job of hc-hive" sb env HIVE_SLACK_REPLAY="$SB/slack.json" hc-hive plugin run slack watch
+check "its letter reaches the coordinator of the conversation's front" \
+  wait_for 30 grep -qs 'SLACK: Bob is the release out' "$W/mail/coord/"*-slack-watch.json "$W/mail/.archive/"*-slack-watch.json
+check "its marker moved" grep -qx "D1 $((now - 60)).000100" "$H/slack-watch-last.txt"
+check "its notes on the letters are in the guide" grep -q '^## Slack letters' <<<"$(sb hc-hive guide)"
 rm -f "$H/hive.conf"
 
 echo "=== 6. restarts: the coordinator and the drones come back in their conversations"
@@ -758,6 +802,8 @@ two_restarts() {
   check "coord-start names it, and ends nothing" test "$rc" != 0 -a -n "$(grep "'sleep 301', suspended or in the background" <<<"$out")" -a "$(term "$FRESH" 'd["state"]')" = live
   kill "$(background)"
   need "it is gone" wait_for 15 no_background || return
+  # Rules that change while it is lost: a resumed Claude Code keeps the prompt it began with.
+  mkdir -p "$H/text" && printf 'NEW-SITE-RULE\n' >"$H/text/coord.creed.md"
   out=$(sb hc-hive coord-start 2>&1)
   check "the rc's helper does not stop coord-start, which says that it resumed the conversation" grep -q 'RESUMED its previous conversation' <<<"$out"
   back=$(json "$H/coord.json" 'd["terminal"]')
@@ -769,8 +815,10 @@ two_restarts() {
   sb hc send "$back" 'said after the two restarts' >/dev/null
   check "it answers" wait_for 60 turn_above "$back" "$turns"
   check "its next request carries the earlier conversation" history 'said after the two restarts' 'said before the two restarts'
-  # A resume that Claude Code refuses ends the new terminal, with the old shell gone too.
   log=$(find "$SB/claude/projects" -name "$sid_kept.jsonl")
+  check "it is told the rules as they are now" grep -q 'NEW-SITE-RULE' "$log"
+  rm "$H/text/coord.creed.md"
+  # A resume that Claude Code refuses ends the new terminal, with the old shell gone too.
   kill -9 "$(term "$back" 'd["pid"]')"
   need "its Claude Code is lost" wait_for 30 bare_shell "$back" || return
   cp "$log" "$SB/kept.jsonl" && : >"$log"
@@ -947,15 +995,29 @@ coord_hook() { # coord_hook <hook> <payload>: an hc-hive hook as the par coordin
 check "a new session with no drone in flight gets no board" test -z "$(coord_hook coord-creed '{"session_id":"s","source":"startup"}')"
 mkdir -p "$P/drones/pj" && printf '# Brief pj\nRules: sandbox\n## Task\nnothing yet\n' >"$P/drones/pj/brief.md"
 coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
-check "after a compaction the creed comes back, written for hc-hive" grep -q 'Never type into a drone' "$SB/creed.out"
-check "  with a board naming the drone in flight" grep -q '^  pj ' "$SB/creed.out"
-check "  and no herdr or hive command in it" test "$(grep -cE "herdr([^-]|$)|'hive |\`hive |(^|[^-])hive (inbox|status|task)" "$SB/creed.out")" = 0
+check "the creed is in the coordinator's system prompt" grep -q 'Never type into a drone' "$P/coord-prompt.md"
+check "after a compaction the board comes, naming the drone in flight" grep -q '^  pj ' "$SB/creed.out"
+check "  and not the creed again" test "$(grep -c 'Never type into a drone' "$SB/creed.out")" = 0
+mkdir -p "$H/text" && printf 'SITE-RULE\n' >"$H/text/coord.creed.md" && printf 'SITE-DOC\n' >"$H/text/skill.doc.md"
+printf 'HIVE_CREED_MODE=replace\n' >"$H/hive.conf"
+coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
+check "rules the session was not started with come along: a site's own, instead of hc-hive's" \
+  test "$(grep -c '^SITE-RULE$' "$SB/creed.out"):$(grep -c 'Never type into a drone' "$SB/creed.out")" = 1:0
+printf 'LONG-RULES %s\n' "$(seq -s ' ' 3000)" >"$H/text/coord.creed.md"
+coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
+check "rules too long for a hook are left in a file it names" \
+  test "$(grep -c "$P/coord-rules.md: read it in full now" "$SB/creed.out"):$(grep -c '^  pj ' "$SB/creed.out"):$(grep -c LONG-RULES "$P/coord-rules.md")" = 1:1:1
+sb hc-hive guide >"$SB/guide.out"
+check "the guide ends with the site's additions" test "$(tail -1 "$SB/guide.out")" = SITE-DOC
+check "  and neither it nor the prompt names a herdr or hive command" \
+  test "$(cat "$SB/guide.out" "$P/coord-prompt.md" | grep -cE "herdr([^-]|$)|'hive |\`hive |(^|[^-])hive (inbox|status|task)")" = 0
+rm "$H/text/coord.creed.md" "$H/text/skill.doc.md" "$H/hive.conf"
 coord_hook coord-creed '{"session_id":"s","source":"startup","hook_event_name":"SessionStart"}' >"$SB/board.out"
 check "a new session beside a drone in flight gets the board" grep -q '^  pj ' "$SB/board.out"
 check "  without the creed" test "$(grep -c 'Never type into a drone' "$SB/board.out")" = 0
 check "the PreCompact brief names the front and hc-hive" grep -q "front 'par' of hc-hive" <<<"$(coord_hook coord-compact '{"session_id":"s"}')"
 python3 -I -c 'import json; print(json.dumps({"type":"assistant","message":{"model":"m","usage":{"input_tokens":10,"cache_read_input_tokens":340000,"cache_creation_input_tokens":0}}}))' >"$SB/work/big.jsonl"
-guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/work/big.jsonl"'","hook_event_name":"Stop"}'; }
+guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/work/big.jsonl"'","hook_event_name":"Stop","stop_hook_active":true}'; } # as in a turn that mail started
 check "the context guard blocks a turn end past 330k" grep -q '"decision": *"block"' <<<"$(guard)"
 check "  once per epoch, its state in the front's directory" test -z "$(guard)" -a -s "$P/.context-guard"
 check "  and never in a drone" test -z "$(sb env HC_HIVE_ROLE=drone HIVE_DRONE=pj hc-hive hook coord-guard <<<'{}')"
@@ -1100,6 +1162,19 @@ check "task dx" sb hc-hive task dx "$SB/work/dx.md"
 check "dx's turn end is held: the model is asked for a handoff" wait_for 90 api_saw 'Context limit 0k'
 limit_letter() { [ "$(letter_in dx done 'context limit 0k')" = 1 ]; }
 check "the letter that follows names the limit" wait_for 60 limit_letter
+# dx_next [line]: dx's next task, with that line in its brief, is read and its turn is over.
+dx_next() {
+  local t
+  wait_for 60 mailbox_empty dx && wait_for 60 idle dx && t=$(turn dx) && sed "s/^Rules:.*/&\n${1:-}/" "$SB/work/dx.md" >"$SB/work/dx2.md" &&
+    sb hc-hive task dx "$SB/work/dx2.md" && wait_for 60 turn_above dx "$t" && wait_for 60 mailbox_empty dx
+}
+dx_guard() { json "$H/drones/dx/.ctx-guard" '(d["limit"], d.get("warned_at"))'; }
+check "dx's next task, with 'Context: large'" dx_next 'Context: large'
+check "  has no limit" test "$(dx_guard)" = "('off', None)"
+check "  and names none in its letter" limit_letter
+check "the task after it, without the line" dx_next
+limit_letters() { [ "$(letter_in dx done 'context limit 0k')" = 2 ]; }
+check "  is held at the default limit again: each task starts the guard afresh" wait_for 60 limit_letters
 : >"$H/hive.conf"
 
 echo "=== 14. mail a drone does not read reaches the coordinator as a reminder"

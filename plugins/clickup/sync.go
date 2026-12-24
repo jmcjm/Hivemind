@@ -173,6 +173,7 @@ func (s *syncRun) log(format string, a ...any) {
 
 // letter mails the coordinator of the report's front.
 func (s *syncRun) letter(front, subject, body string) bool {
+	body = commands(body)
 	if s.dry != nil {
 		s.letters++
 		fmt.Fprintf(s.dry, "letter to coord of front %s: %s\n", front, subject)

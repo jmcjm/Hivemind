@@ -36,8 +36,8 @@ func withSlot(prompt, extra string) string {
 	return prompt + "\n\n" + extra
 }
 
-// coordProtocol is the coordinator's system prompt addition. The swarm doctrine itself lives in
-// the coordinator's CLAUDE.md and skill; this only names the channel and the front.
+// coordProtocol opens the coordinator's system prompt addition: it names the channel, the front and the
+// commands. The rules follow it (creed), the longer doctrine is in the guide.
 func coordProtocol(front string) string {
 	return `You are the hc-hive coordinator of front '` + front + `': drones run as your sub-agents in herdr-core (hc).
 Swarm mail reaches you as a 'HIVE-MAIL' line from hc-hive, not from the human; nothing is typed into your prompt, which belongs to the human.
@@ -559,7 +559,8 @@ func (e *Env) droneRuns(name string) bool {
 }
 
 // installBrief makes text drone name's brief.md. The previous report is kept beside, not deleted: it
-// is often the input to the next task.
+// is often the input to the next task. The drone's context guard starts afresh with every brief, and
+// takes its limit from the brief's 'Context:' line.
 func (e *Env) installBrief(name string, text []byte) error {
 	dir := e.Front.DroneDir(name)
 	report := filepath.Join(dir, "report.md")
@@ -579,6 +580,7 @@ func (e *Env) installBrief(name string, text []byte) error {
 		os.Remove(staged)
 		return Die("cannot install the brief for %s", name)
 	}
+	os.Remove(filepath.Join(dir, ".ctx-guard"))
 	return nil
 }
 
@@ -674,6 +676,10 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 		return Die("brief refused: %s", refused.Msg)
 	default:
 		return Die("brief refused: could not expand its boundaries")
+	}
+	limit, written, ok := brief.ContextLimit(text)
+	if !ok {
+		return Die("brief refused: 'Context: %s' — use large, off or a token count (900k)", written)
 	}
 	dir := e.Front.DroneDir(name)
 	there := &checkAnswer{Dir: dir}
@@ -804,6 +810,9 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	}
 	if err := e.installBrief(name, text); err != nil {
 		return err
+	}
+	if limit != "" {
+		fmt.Fprintf(e.Out, "task: context limit of %s for this task: %s\n", name, limit)
 	}
 	assigned := func() {
 		var kv []string

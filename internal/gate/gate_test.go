@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/jmcjm/Hivemind/internal/paths"
 )
@@ -70,5 +72,54 @@ func TestUnreadableLogRefusesEntry(t *testing.T) {
 	}
 	if rc := g.Status(); rc != Refused {
 		t.Errorf("status on a log it could not read: rc %d: %s", rc, out.String())
+	}
+}
+
+// The gate's day, act by act: who gets in, what each act answers and with which exit code.
+func TestVerdictsAndExitCodes(t *testing.T) {
+	m := gateAt(t)
+	clock := time.Date(2026, 12, 24, 10, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, who, capacity string
+		act                 func(g *Gate) int
+		rc                  int
+		says                string // on either output
+	}{
+		{"empty", "coord", "", (*Gate).Status, OK, "gate: FREE — you can enter (0 of 2 windows open)"},
+		{"no description", "a", "", func(g *Gate) int { return g.Enter("   ") }, Usage, "ENTER WITHOUT A DESCRIPTION"},
+		{"the first window", "a", "", func(g *Gate) int { return g.Enter("--full suite, ~5 min") }, OK, "gate: a ENTER --full suite, ~5 min"},
+		{"the second", "b", "", func(g *Gate) int { return g.Enter("second") }, OK, "gate: entering as window 2 of 2 — already open:"},
+		{"full", "coord", "", (*Gate).Status, Refused, "gate: FULL (2 of 2 windows):"},
+		{"the third is refused", "c", "", func(g *Gate) int { return g.Enter("third") }, Refused, "gate: REFUSED — 2 open window(s) at capacity 2:"},
+		{"over a lowered capacity", "coord", "1", (*Gate).Status, Refused, "gate: COLLISION — 2 open windows over capacity 1:"},
+		{"the queue", "coord", "", func(g *Gate) int { return g.Queue([]string{"set", "c", "a"}) }, OK, " 2. a  <- IN THE WINDOW NOW (not waiting)"},
+		{"a releases", "a", "", func(g *Gate) int { return g.Release("done") }, OK, "gate: a RELEASE done"},
+		{"and has had its window", "coord", "", func(g *Gate) int { return g.Queue(nil) }, OK, " 2. a  (ALREADY HAD A WINDOW"},
+		{"another's window needs a reason", "coord", "", func(g *Gate) int { return g.ForceRelease("b", " ") }, Usage, "WITHOUT A REASON"},
+		{"with one it closes", "coord", "", func(g *Gate) int { return g.ForceRelease("b", "it is gone") }, OK, "gate: coord CLOSED the window of drone b — it is gone"},
+		{"free again", "coord", "", (*Gate).Status, OK, "gate: FREE — you can enter (0 of 2 windows open)"},
+		{"pop", "coord", "", func(g *Gate) int { return g.Queue([]string{"pop"}) }, OK, "popped: c"},
+	} {
+		clock = clock.Add(time.Minute)
+		os.Chtimes(m.GateQueue, clock.Add(-2*time.Minute), clock.Add(-2*time.Minute)) // set before the releases that follow
+		var out bytes.Buffer
+		g := &Gate{Machine: m, Who: c.who, Capacity: c.capacity, Out: &out, Err: &out, Now: func() time.Time { return clock.Local() }}
+		if rc := c.act(g); rc != c.rc || !strings.Contains(out.String(), c.says) {
+			t.Errorf("%s: rc %d, want %d with %q; it said:\n%s", c.name, rc, c.rc, c.says, out.String())
+		}
+	}
+}
+
+// A call that waited for the lock of a gate which moved meanwhile goes on in the new place.
+func TestAMovedGate(t *testing.T) {
+	old, now := gateAt(t), gateAt(t)
+	os.RemoveAll(old.Dir) // as hc-hive's takeover leaves it
+	var out bytes.Buffer
+	g := &Gate{Machine: old, Who: "a", Out: &out, Err: &out, Locate: func() paths.Machine { return now }}
+	if rc := g.Enter("build"); rc != OK {
+		t.Fatalf("rc %d: %s", rc, out.String())
+	}
+	if b, _ := os.ReadFile(now.GateLog); !strings.Contains(string(b), " a ENTER build") {
+		t.Errorf("the new log: %q", b)
 	}
 }

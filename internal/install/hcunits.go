@@ -171,7 +171,7 @@ func resolved(path string) string {
 // PATH nor its settings. A setting that has its default is left to the program.
 func (r *run) hcUnitEnv() string {
 	env := unitPATH + unitHiveDir(r.Home, r.HCDir)
-	if r.HiveDir != filepath.Join(r.Home, ".herdr-hive") {
+	if r.HiveDir != "" {
 		env += strings.Replace(unitHiveDir(r.Home, r.HiveDir), `"HIVE_DIR=`, `"HIVE_SHARED_DIR=`, 1)
 	}
 	for _, k := range []string{"HC_SESSION", "HC_SOCKET"} {

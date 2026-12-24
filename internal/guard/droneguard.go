@@ -1,7 +1,6 @@
-package hooks
+package guard
 
 import (
-	"context"
 	"fmt"
 	"math"
 	"os"
@@ -9,69 +8,48 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/pyjson"
 )
 
-// droneContextGuard is `hive hook drone-context-guard <drone-dir>` (bash drone-context-guard.sh):
-// the drone's soft context limit, run by drone-ping at every end of a drone's turn with the Stop
-// payload on stdin. See droneGuard.
-func droneContextGuard(_ context.Context, e *Env, args []string) int {
-	if len(args) == 0 || args[0] == "" {
-		fmt.Fprintln(e.Stderr, "usage: hive hook drone-context-guard <drone-dir>")
-		return 1
-	}
-	if v := droneGuard(e, args[0], readPayload(e.Stdin)); v != "" {
-		fmt.Fprintln(e.Stdout, v)
-	}
-	return 0
-}
-
-// droneGuard catches a coordinator that piles task after task onto one drone. Drones do not
-// compact, so a drone grows until the model's window is full. When a turn ends with the context
+// Drone is the soft context limit of the Claude Code drone in dir, run at every end of its turn. It
+// catches a coordinator that piles task after task onto one drone. Drones do not compact, so a drone grows until the model's window is full. When a turn ends with the context
 // over the limit for the first time, it returns a Stop "block" decision (JSON): the drone finishes
 // its step, writes report.md with STATUS: BLOCKED and a handoff, and ends its turn. A drone that
 // has already reported its task (report.md not older than brief.md) is not held: the warning is
 // only recorded, and its letter names the limit next to the report's status.
 //
-// The limit: meta.json "ctx_limit" ("off" or a token count), else HIVE_DRONE_WARN_TOKENS, else
-// 600000. One warning per limit: a raised limit arms again at its new value, and a context back
-// under the limit (a /clear) arms the same limit again.
+// The limit: meta.json "ctx_limit" ("off" or a token count), else the brief's 'Context:' line, else
+// HIVE_DRONE_WARN_TOKENS, else 600000. One warning per limit: a raised limit arms again at its
+// new value, and a context back under the limit (a /clear) arms the same limit again.
 //
 // State, <drone-dir>/.ctx-guard: tokens (the context at the last turn end), limit, warned_at (the
 // limit last warned about), pending (warned, the letter naming the limit not sent yet), held (the
 // turn end was held for a handoff).
-func droneGuard(e *Env, dir string, p payload) string {
-	if !p.object {
+func Drone(cfg *config.Config, dir, transcript string) string {
+	defer func() { recover() }()
+	if transcript == "" || !regular(transcript) {
 		return ""
 	}
-	path := p.or("transcript_path", "")
-	if path == "" || !regular(path) {
-		return ""
-	}
-	tokens, ok := lastContext(path)
+	tokens, ok := lastContext(transcript)
 	if !ok {
 		return ""
 	}
-	reason := guardTurn(e, dir, tokens, p.truthy("stop_hook_active"))
+	reason := Turn(cfg, dir, tokens)
 	if reason == "" {
 		return ""
 	}
-	v := pyjson.NewObject()
-	v.Set("decision", pyjson.NewString("block"))
-	v.Set("reason", pyjson.NewString(reason))
-	return string(pyjson.PythonLine(v, false))
+	return decision(reason)
 }
 
-// GuardTurn is guardTurn for hc-hive, whose codex drones report their context in the same way.
-func GuardTurn(e *Env, dir string, tokens int64, continued bool) string {
-	return guardTurn(e, dir, tokens, continued)
-}
-
-// guardTurn is the guard at one turn end of the drone in dir, its context tokens big: it records
-// the state and returns the instruction to hold the turn with, "" when the turn ends as it is.
-// continued is a turn end that follows a held one; it is never held again.
-func guardTurn(e *Env, dir string, tokens int64, continued bool) string {
-	def, _ := e.Cfg.Get("HIVE_DRONE_WARN_TOKENS")
+// Turn is the guard at one turn end of the drone in dir, its context tokens big: it records
+// the state and returns the instruction to hold the turn with, "" when the turn ends as it is. The
+// recorded warning alone keeps it from holding the same limit twice. Claude Code's stop_hook_active
+// does not tell a held turn: it is also set in a turn that swarm mail started.
+func Turn(cfg *config.Config, dir string, tokens int64) string {
+	defer func() { recover() }()
+	def, _ := cfg.Get("HIVE_DRONE_WARN_TOKENS")
 	if def == "" {
 		def = "600000"
 	}
@@ -82,6 +60,10 @@ func guardTurn(e *Env, dir string, tokens int64, continued bool) string {
 	src := def
 	if v, ok := meta.Get("ctx_limit"); ok && v.Truthy() {
 		src = v.PyStr()
+	} else if text, err := os.ReadFile(filepath.Join(dir, "brief.md")); err == nil {
+		if v, _, ok := brief.ContextLimit(text); ok && v != "" {
+			src = v
+		}
 	}
 	limit, off, ok := tokensOf(src)
 	if !ok {
@@ -108,7 +90,7 @@ func guardTurn(e *Env, dir string, tokens int64, continued bool) string {
 			if warnedHere { // back under it (a /clear): the same limit arms again
 				deleteMember(st, "warned_at")
 			}
-		case !warnedHere && !continued:
+		case !warnedHere:
 			st.Set("warned_at", number(limit))
 			st.Set("pending", &pyjson.Value{Kind: pyjson.True})
 			// A drone that reported this task ended its turn on purpose: done, or blocked on a
@@ -188,8 +170,8 @@ func numEquals(v *pyjson.Value, n int64) bool {
 	return false
 }
 
-// isInt is isinstance(v, int) for a parsed JSON value: an integer literal, or a boolean.
-func isInt(v *pyjson.Value) (int64, bool) {
+// IsInt is isinstance(v, int) for a parsed JSON value: an integer literal, or a boolean.
+func IsInt(v *pyjson.Value) (int64, bool) {
 	switch v.Kind {
 	case pyjson.Number:
 		if strings.ContainsAny(v.Num, ".eE") {
@@ -205,8 +187,15 @@ func isInt(v *pyjson.Value) (int64, bool) {
 	return 0, false
 }
 
-// pyIntOf is int(v or 0) for a stored token count.
-func pyIntOf(v *pyjson.Value, ok bool) int64 {
+func boolValue(b bool) *pyjson.Value {
+	if b {
+		return &pyjson.Value{Kind: pyjson.True}
+	}
+	return &pyjson.Value{Kind: pyjson.False}
+}
+
+// IntOf is int(v or 0) for a stored token count.
+func IntOf(v *pyjson.Value, ok bool) int64 {
 	if !ok || !v.Truthy() {
 		return 0
 	}
@@ -219,11 +208,4 @@ func pyIntOf(v *pyjson.Value, ok bool) int64 {
 		}
 	}
 	return pyInt(v)
-}
-
-func boolValue(b bool) *pyjson.Value {
-	if b {
-		return &pyjson.Value{Kind: pyjson.True}
-	}
-	return &pyjson.Value{Kind: pyjson.False}
 }

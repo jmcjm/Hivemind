@@ -31,6 +31,7 @@ below), removed as the start writes begin.
 | `drone.turn_ended` | the sync, then `ClickUp <outcome>` in the turn letter's subject. |
 | `drone.moved` | the task's front tag follows the drone, with a comment. |
 | job `sync` | `hive plugin run clickup sync`: reports to their tasks, the queued start writes replayed before them, and the full cache refresh when it is due. |
+| slot `coord.creed` | under `hc-hive`: how the coordinator works with tasks and decisions (the classic hive has it in its own rules) |
 | `hive ct …` | every subcommand of `skill/SKILL.md`, `decision` included. |
 
 The gate and the start writes run in two processes (`brief-check`, then `task.assigned` once hive
@@ -38,6 +39,8 @@ installed the brief): a check hive itself refuses afterwards (boundaries) must l
 ClickUp. The gate therefore writes its result to `clickup/gate/<front>.<drone>.json` (the task as
 it read it, the settled collisions and the end of the budget), and the event takes it. A record that
 does not match the drone's new `meta.json` or is older than 5 minutes is not used.
+
+Under `hc-hive` every command is `hc-hive ct …`, and the texts of the plugin say so.
 
 ## Configuration keys of the plugin
 

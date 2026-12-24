@@ -390,6 +390,6 @@ func PrintRows(w io.Writer, rows []Row) {
 // say writes a diagnostic line, prefixed as every one of the plugin's.
 func say(w io.Writer, format string, a ...any) {
 	if w != nil {
-		fmt.Fprintf(w, "clickup: "+format+"\n", a...)
+		fmt.Fprintf(w, "clickup: "+commands(format)+"\n", a...)
 	}
 }

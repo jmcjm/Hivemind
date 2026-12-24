@@ -11,17 +11,21 @@ hive reads from the environment only. An environment variable that is set, even
 to an empty string, wins. Within the file, the first line for a key wins. `HIVE_DIR`, `HIVE_FRONT`
 and `HIVE_DRONE` describe a process, not the machine, so the file cannot set them.
 
-`hc-hive` reads the settings it shares with hive (the gate, `HIVE_ACCOUNT` and the account
-measurements) from this file, and all others from a file of its own, `~/.hc-hive/hive.conf`
-(`hive.conf` in its `HIVE_DIR`): `HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_COORD_MODEL`,
-`HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_WORKING_WARN`, `HIVE_SWEEP_RENOTIFY`,
-`HIVE_SWEEP_BGWAIT`, `HIVE_CLEAN_*`, `HIVE_PLUGINS` and so on. Set those in both files when
-both hives should follow them.
+`hc-hive` has a file of its own, `~/.hc-hive/hive.conf` (`hive.conf` in its `HIVE_DIR`).
 
-The vocabulary of the boundary blocks (`HIVE_RULES_KEYWORDS`, `HIVE_RULES_FILE_PREFIXES`,
-`HIVE_RULES_COMMON`) goes with the blocks: while `hc-hive` reads them from `~/.herdr-hive/rules`, a
-key missing from its own file is taken from `~/.herdr-hive/hive.conf`. With `HIVE_RULES_DIR`
-pointing elsewhere, set the keys in its own file.
+What belongs to the machine rather than to one swarm is in `~/.hc-hive` whatever `HIVE_DIR` says: the gate,
+`accounts.conf` and the measurements, the rule blocks and the settings for them. On a machine that has the
+classic hive's `~/.herdr-hive`, `hc-hive` uses that directory too, until `hc-hive install`
+[takes it over](migrating.md):
+
+- the gate stays there, so that everybody waits in one queue;
+- a file `~/.hc-hive` does not have (`accounts.conf`, `rules/`, the coordinator's style files) is read there;
+- of the settings, it takes the machine's from there where its own file has no line for them: the gate, the
+  accounts and their measurement, and the vocabulary of the rule blocks (`HIVE_RULES_KEYWORDS`,
+  `HIVE_RULES_FILE_PREFIXES`, `HIVE_RULES_COMMON`). With `HIVE_RULES_DIR` elsewhere, set the vocabulary in its own
+  file. All other settings (`HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_PLUGINS` and so on) are its own.
+
+`HIVE_SHARED_DIR` names another directory for all of this.
 
 | Setting | Default | What it does |
 |---|---|---|
@@ -33,12 +37,15 @@ pointing elsewhere, set the keys in its own file.
 | `HIVE_DRONE_LAYOUT` | `tab` | `workspace` gives every drone a workspace of its own |
 | `HIVE_PLUGINS` | none | enabled plugins, separated by commas or spaces ([protocol](plugin-protocol.md)) |
 | `HIVE_RULES_DIR` | `~/.herdr-hive/rules` | boundary blocks |
+| `HIVE_REPORT_ARCHIVE` | unset | a path where a drone's report is copied to outlive its directory, with `{hive}`, `{front}` and `{drone}` filled in: `{hive}/reports/{front}/{drone}.md`. `hc-hive` copies it as the drone reports, hive as it kills the drone |
 | `HIVE_NO_RULES` | `0` | `1` lets a brief without boundaries through |
-| `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit |
+| `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit. A line `Context: large` (no limit) or `Context: 900k` in a brief sets it for that task |
 | `HIVE_COORD_DIR` | `~/.herdr-hive/coord` | the coordinator's home |
 | `HIVE_COORD_MODEL` | `opus` | the coordinator's model on Claude Code; one on codex takes `--model` or the account's own, one on opencode needs `--model` |
 | `HIVE_COORD_EFFORT` | unset | the coordinator's reasoning effort, as `HIVE_EFFORT` (`hive coord-start` and `hc-hive coord-start`); a coordinator on codex passes it to codex as it is, one on opencode ignores it |
 | `HIVE_COORD_GUARD_MSG` | built in | the context guard's text; `{k}` is the context in thousands. Name the place you keep coordinator state |
+| `HIVE_CREED_MODE` | unset | `replace`: the site's `text/coord.creed.md` replaces the built-in rules of the coordinator; what plugins add stays. Without that file the built-in ones hold |
+| `HIVE_MAIL_REMIND` | 600 s | before the coordinator is reminded of letters it was told of and has not read; `0` never |
 | `HIVE_COORD_GUARD_NOTIFY` | on | `0` keeps the guard off the desktop |
 | `HIVE_WATCH_ALL` | off | `1` makes quiet letters loud again |
 | `HIVE_WATCH_COALESCE`, `HIVE_WATCH_COALESCE_MAX` | 3 s, 15 s | how long a burst of letters is gathered into one line |
@@ -120,7 +127,7 @@ A drone can run on another Claude Code login: `hive spawn <name> --account alt` 
 `~/.claude-alt`. With `~/.herdr-hive/accounts.conf`, hive picks the account with room for every
 spawn. Copy `~/.claude/skills/hivemind/accounts.conf.example` to get started.
 `hive accounts --refresh` measures the accounts and `hive accounts --pick` says which one a spawn
-would take. How to set up an account directory, the selection rules and the traps are all in
+would take; `hc-hive accounts` is the same command for `hc-hive`. How to set up an account directory, the selection rules and the traps are all in
 [SKILL.md](../skill/SKILL.md#several-claude-code-accounts--spreading-the-swarm-over-subscriptions).
 
 ## Watching outside sources

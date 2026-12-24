@@ -85,6 +85,15 @@ func completions(root *cobra.Command) {
 			_ = c.MarkFlagDirname("cwd")
 		case "send":
 			c.ValidArgsFunction = positions((*hive.Env).SendTargets)
+		case "move":
+			c.ValidArgsFunction = positions((*hive.Env).DroneNames, (*hive.Env).FrontNames)
+		case "accounts":
+			c.ValidArgsFunction = func(c *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+				if !c.Flags().Changed("refresh") {
+					return nil, noFiles
+				}
+				return offer(c, (*hive.Env).AccountNames)
+			}
 		case "gate":
 			c.ValidArgsFunction = gateWords
 		case "hook":
@@ -96,7 +105,7 @@ func completions(root *cobra.Command) {
 		case "coord-start":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 			flag(c, "engine", words(hive.CoordEngines...))
-		case "inbox", "install", "version", "state", "plugin", "outpost":
+		case "inbox", "guide", "install", "version", "state", "plugin", "outpost":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 		}
 		for _, name := range []string{"model", "remote-control", "body", "kind"} {

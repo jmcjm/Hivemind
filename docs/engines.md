@@ -148,8 +148,8 @@ hive spawn review --engine codex --model <codex model slug>
 hc-hive task review brief.md --engine codex [--model <codex model slug>] [--account <name>]
 ```
 
-`HIVE_ENGINE`, `HIVE_CODEX_MODEL` and `HIVE_CODEX_ACCOUNT` set the defaults (the account in the shared
-`~/.herdr-hive/hive.conf`, the others in hc-hive's own `hive.conf`). `HIVE_CODEX_EFFORT`, `HIVE_CODEX_RULES`,
+`HIVE_ENGINE`, `HIVE_CODEX_MODEL` and `HIVE_CODEX_ACCOUNT` set the defaults (in
+`~/.hc-hive/hive.conf`). `HIVE_CODEX_EFFORT`, `HIVE_CODEX_RULES`,
 `HIVE_CODEX_DENY`, the version check and the accounts work as above. Without a model the drone runs on
 the account's own default.
 

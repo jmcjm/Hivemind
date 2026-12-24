@@ -22,6 +22,7 @@ type TableOptions struct {
 	Pinned string // HIVE_ACCOUNT
 	Home   string // where the accounts' configs live, for the e-mail column
 	Now    int64
+	Prog   string // the program its hints name
 }
 
 type cell struct {
@@ -29,7 +30,7 @@ type cell struct {
 	text  string
 }
 
-// Table writes the `hive accounts` table.
+// Table writes the table of the accounts command.
 func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 	paint := func(code, s string, width int) string {
 		out := s
@@ -154,13 +155,13 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 		rows = append(rows, row)
 	}
 	if len(measured) == 0 {
-		fmt.Fprintln(w, "usage: never measured — run: hive accounts --refresh")
+		fmt.Fprintf(w, "usage: never measured — run: %s accounts --refresh\n", o.Prog)
 	} else {
 		oldest := float64(now) - minOf(measured)
 		line := "usage from " + age(oldest) + " ago"
 		if oldest > float64(c.MaxAge*60) {
 			line += fmt.Sprintf(" — STALE (max_age %d min): a spawn re-measures before it picks; "+
-				"refresh now: hive accounts --refresh", c.MaxAge)
+				"refresh now: %s accounts --refresh", c.MaxAge, o.Prog)
 		}
 		fmt.Fprintln(w, line)
 	}

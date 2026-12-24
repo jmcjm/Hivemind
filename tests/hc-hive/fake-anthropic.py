@@ -127,7 +127,7 @@ def brief_tokens(path):
 
 # What a request holds, wherever in it: a coordinator's rules, its creed and board, and what a
 # compaction's summary must keep.
-PARTS = {"rules": "You are the hc-hive coordinator of front", "creed": "coordinator discipline restored",
+PARTS = {"rules": "You are the hc-hive coordinator of front", "creed": "Never type into a drone",
          "board": "--- Board (", "compact": "CONTEXT CHECKPOINT COMPACTION", "keep": "Every drone started"}
 
 # opencode's request for a summary, which must have the sections of its template.

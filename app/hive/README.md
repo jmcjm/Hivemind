@@ -5,16 +5,16 @@ TUI hive (`~/.herdr-hive`).
 
 - **Accounts**: every enabled account from `accounts.conf`, three lines each, from `usage-cache.json`:
   - the name, a `next` badge on the account a spawn would take, and the weekly usage. The pick is the
-    row `hive accounts` marks SELECTED, so it is the same ranking; `hive accounts` without flags reads
+    row `hc-hive accounts` marks SELECTED, so it is the same ranking; `hc-hive accounts` without flags reads
     the cache and never measures. When the pick is unknown there is no badge, and a failed
-    `hive accounts` shows its reason in the error row at the bottom;
+    `hc-hive accounts` shows its reason in the error row at the bottom;
   - a usage bar, with a tick at `week_threshold` when that is below 100%;
   - the weekly reset, `full until …`, `over its N% threshold` or `never measured`, then
     `refresh failed` when the last measurement failed; on the right the per-model weekly limits
     (`model_weeks`, e.g. `Fable 3%`).
 
   Red marks only a full account, one over its threshold, and a model at 100%. A limit whose reset has
-  passed since the measurement counts as 0%, as in `hive accounts`. The header shows the age of the
+  passed since the measurement counts as 0%, as in `hc-hive accounts`. The header shows the age of the
   measurements, or the `oldest` one when they differ; it turns yellow from 24 hours, or when an
   account's last measurement failed.
 - **Fronts**: for each front of both hives, the coordinator's unread letters (files in
@@ -29,6 +29,9 @@ TUI hive (`~/.herdr-hive`).
   - Finished drones stay listed for two hours; killed ones are counted on one line.
 - **Gate** (right under Accounts): open windows (a who whose last `gate.log` record is ENTER) against
   `HIVE_GATE_CAPACITY` from `hive.conf`, and the queue from `gate.queue`.
+
+Accounts, gate and settings are read from `~/.hc-hive`, or from `~/.herdr-hive` while
+[they are still there](../../docs/migrating.md).
 
 It reloads when a coordinator mailbox or an hc-hive drone folder changes, when a drone terminal
 starts or ends, and every 30 s while the window is visible. It writes nothing, sends no mail and

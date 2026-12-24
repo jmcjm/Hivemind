@@ -18,7 +18,21 @@ import (
 // usage cache and its lock, and the directory /usage is measured in. Limits belong to a Claude
 // account, not to a hive, so both hives read and refresh one cache.
 func (e *Env) accountsEngine() *accounts.Engine {
-	return accounts.New(e.SharedCfg, e.Shared, "", e.Err)
+	acc := accounts.New(e.SharedCfg, e.Shared, "", e.Err)
+	acc.Prog = "hc-hive"
+	return acc
+}
+
+// Accounts is the accounts command: the table, a measurement, or the pick.
+func (e *Env) Accounts(c accounts.Command) error {
+	err := e.accountsEngine().Run(e.Out, c)
+	if err == nil {
+		return nil
+	}
+	if _, print := accounts.ExitCode(err); print {
+		return Die("%v", err)
+	}
+	return &ExitError{Code: 1} // said already
 }
 
 // pickAccount resolves the account a new drone starts on and returns its label and config dir
@@ -211,12 +225,12 @@ func normalAccount(a string) string {
 // tuiDrone reports where today's hive has a drone of this name (its drone directory), so an
 // hc-hive drone never shares a name with one: the shared gate log tells windows apart by name only.
 func (e *Env) tuiDrone(name string) (string, bool) {
-	if filepath.Clean(e.Shared.Dir) == filepath.Clean(e.Machine.Dir) {
+	if filepath.Clean(e.Classic.Dir) == filepath.Clean(e.Machine.Dir) {
 		return "", false
 	}
-	f, ok := e.Shared.DroneFront(name)
+	f, ok := e.Classic.DroneFront(name)
 	if !ok {
 		return "", false
 	}
-	return filepath.Join(e.Shared.Front(f).Drones, name), true
+	return filepath.Join(e.Classic.Front(f).Drones, name), true
 }

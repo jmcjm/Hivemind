@@ -97,6 +97,9 @@ drone left the state and came back to it, got a new brief, or after `HIVE_SWEEP_
 brief, or has a letter it has not read, less than two minutes ago is left alone. One that was killed
 sends a `died` letter instead.
 
+The listener also reminds the coordinator of letters it was told of and has not read for
+`HIVE_MAIL_REMIND` (10 min).
+
 Nobody looks while no coordinator listens. What was told is kept beside the drone, so the next
 listener repeats nothing, and reports at its first look whoever is blocked or idle by then. Of a time
 without looks (no coordinator, a suspended machine) at most 15 minutes count as work or as a wait on
@@ -158,6 +161,10 @@ costs it something on every turn. Three things keep it small:
   turn end at 330k (`HIVE_COORD_WARN_TOKENS`) and asks the coordinator to save its state before
   the compaction summarises it away.
 - **Quiet mail and coalescing**, as above.
+
+In hc-hive the coordinator's rules are part of its system prompt, which no compaction touches. After one,
+a hook prints the state of the swarm read from disk. The longer doctrine (how to write a brief, what to
+do about each kind of letter) is `hc-hive guide`, which the coordinator reads when it needs it.
 
 A coordinator started without those settings, such as a bare `claude --resume` after a reboot,
 gets a warning at session start from the `coord-start-alarm` hook. The warning includes the exact
