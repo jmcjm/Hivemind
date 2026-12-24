@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,7 +72,8 @@ func (e *Env) bypassAccepted(label, dir, cwd string) error {
 	if accounts.BypassAccepted(e.Machine.Home, dir, cwd) {
 		return nil
 	}
-	return fmt.Errorf("nobody has accepted Claude Code's bypass permissions mode, in which drones run, on account %s: run %s --dangerously-skip-permissions once in a terminal on the drone's machine and accept it", label, claudeOn(dir))
+	settings := cmp.Or(dir, filepath.Join(e.Machine.Home, ".claude")) + "/settings.json"
+	return fmt.Errorf("nobody has accepted Claude Code's bypass permissions mode, in which drones run, on account %s: run %s --dangerously-skip-permissions once in a terminal on the drone's machine and accept it, or put \"skipDangerousModePermissionPrompt\": true into %s there", label, claudeOn(dir), settings)
 }
 
 // claudeOn is what a person types to run claude on the account with this config dir.

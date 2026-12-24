@@ -9,7 +9,10 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
+
+	"github.com/jmcjm/Hivemind/internal/lock"
 )
 
 // A drone runs on the default account (~/.claude with ~/.claude.json) or on a named one: its own
@@ -65,8 +68,8 @@ func AccountDir(home, name string) (string, error) {
 // onboarding. Without the flag Claude Code opens on its onboarding screens.
 func Onboarded(cfg string) bool { return isTrue(cfg, "hasCompletedOnboarding") }
 
-// managedSettings is where an administrator's settings for Claude Code are.
-const managedSettings = "/etc/claude-code/managed-settings.json"
+// managedDir is where an administrator's settings for Claude Code are.
+var managedDir = "/etc/claude-code"
 
 // BypassAccepted reports whether Claude Code starts in cwd on the account with this config dir ("",
 // the default account) with --dangerously-skip-permissions and without its question about that mode.
@@ -78,8 +81,11 @@ func BypassAccepted(home, configDir, cwd string) bool {
 		settings, cfg = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
 	}
 	const skip = "skipDangerousModePermissionPrompt"
-	return isTrue(cfg, "bypassPermissionsModeAccepted") || isTrue(filepath.Join(settings, "settings.json"), skip) ||
-		isTrue(filepath.Join(cwd, ".claude", "settings.local.json"), skip) || isTrue(managedSettings, skip)
+	files, _ := filepath.Glob(filepath.Join(managedDir, "managed-settings.d", "*.json"))
+	files = append(files, filepath.Join(managedDir, "managed-settings.json"),
+		filepath.Join(settings, "settings.json"), filepath.Join(cwd, ".claude", "settings.local.json"))
+	return isTrue(cfg, "bypassPermissionsModeAccepted") ||
+		slices.ContainsFunc(files, func(p string) bool { return isTrue(p, skip) })
 }
 
 // isTrue reports whether member name of the JSON object in the file at path is true.
@@ -127,9 +133,21 @@ func readJSON(path string) *value {
 // not created, one that cannot be parsed is left untouched, and a symlinked config is written at
 // its target, so it stays a link. Everything else in the file is kept, in its order.
 func EnsureTrusted(home, configDir, cwd string) {
-	cfg := filepath.Join(home, ".claude.json")
+	cfg, dir := filepath.Join(home, ".claude.json"), filepath.Join(home, ".claude")
 	if configDir != "" {
-		cfg = filepath.Join(configDir, ".claude.json")
+		cfg, dir = filepath.Join(configDir, ".claude.json"), configDir
+	}
+	// Claude Code looks a folder up by its real path.
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
+	cwd = filepath.Clean(cwd)
+	if trusts(readJSON(cfg), cwd) {
+		return
+	}
+	// One hive at a time: two that find Claude Code's lock abandoned would take it from each other.
+	if unlock, err := lock.Flock(filepath.Join(dir, ".hive-trust.lock"), lockWait); err == nil {
+		defer unlock()
 	}
 	defer lockConfig(cfg)()
 	if real, err := filepath.EvalSymlinks(cfg); err == nil {
@@ -138,23 +156,16 @@ func EnsureTrusted(home, configDir, cwd string) {
 		cfg = abs
 	}
 	root := readJSON(cfg)
-	if root == nil || root.kind != kObject {
+	if root == nil || root.kind != kObject || trusts(root, cwd) {
 		return
 	}
 	projects := root.setDefault("projects", &value{kind: kObject})
 	if projects.kind != kObject {
 		return
 	}
-	// Claude Code looks a folder up by its real path.
-	if real, err := filepath.EvalSymlinks(cwd); err == nil {
-		cwd = real
-	}
-	entry := projects.setDefault(filepath.Clean(cwd), &value{kind: kObject})
+	entry := projects.setDefault(cwd, &value{kind: kObject})
 	if entry.kind != kObject {
 		return
-	}
-	if v, ok := entry.get("hasTrustDialogAccepted"); ok && v.kind == kTrue {
-		return // already trusted, no write
 	}
 	entry.set("hasTrustDialogAccepted", &value{kind: kTrue})
 	var b bytes.Buffer
@@ -176,13 +187,27 @@ func EnsureTrusted(home, configDir, cwd string) {
 	}
 }
 
+// trusts reports whether the config root has folder as trusted.
+func trusts(root *value, folder string) bool {
+	for _, name := range []string{"projects", folder, "hasTrustDialogAccepted"} {
+		if root == nil || root.kind != kObject {
+			return false
+		}
+		root, _ = root.get(name)
+	}
+	return root != nil && root.kind == kTrue
+}
+
+// lockWait is how long a change to a config waits for a lock before it goes on without it.
+const lockWait = 15 * time.Second
+
 // lockConfig takes the lock under which Claude Code reads and rewrites its config file cfg: the
 // directory <cfg>.lock, beside the link when cfg is one, abandoned once it is 10 s old. Without it a
-// session that saves at the same moment puts back the file it read before our change. After 15 s it
-// goes on without the lock, as Claude Code does.
+// session that saves at the same moment puts back the file it read before our change. After
+// lockWait it goes on without the lock, as Claude Code does.
 func lockConfig(cfg string) (unlock func()) {
 	dir := cfg + ".lock"
-	for until := time.Now().Add(15 * time.Second); time.Now().Before(until); time.Sleep(2 * time.Millisecond) {
+	for until := time.Now().Add(lockWait); time.Now().Before(until); time.Sleep(2 * time.Millisecond) {
 		err := os.Mkdir(dir, 0o777)
 		if err == nil {
 			return func() { os.Remove(dir) }

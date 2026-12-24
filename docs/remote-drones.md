@@ -31,6 +31,10 @@ The machine needs:
   its config there;
 - the repository and every file the brief names. `hc-hive` copies neither, and no credentials.
 
+An acceptance that `task` does not find, such as one given with `-- --settings` or in the
+`settings.local.json` of a repository whose subdirectory or worktree the drone gets, is refused too: put
+`"skipDangerousModePermissionPrompt": true` into the account's `settings.json`.
+
 `task` checks these and refuses before it changes a brief or a report. Only a login of opencode's is not
 checked: a model it cannot use is reported by letter. `task` warns when the machine has no global
 `CLAUDE.md`, and when its programs end at logout. It brings its own binary along (about 3 MB)

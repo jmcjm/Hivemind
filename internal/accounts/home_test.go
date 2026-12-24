@@ -41,3 +41,39 @@ func TestEnsureTrustedBesideClaudeCode(t *testing.T) {
 		t.Error("the lock is still there")
 	}
 }
+
+// A folder trusted already waits for nobody's lock.
+func TestEnsureTrustedAlready(t *testing.T) {
+	dir := t.TempDir()
+	cfg := filepath.Join(dir, ".claude.json")
+	if err := os.WriteFile(cfg, []byte(`{"projects": {"/work": {"hasTrustDialogAccepted": true}}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(cfg+".lock", 0o777); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	EnsureTrusted("", dir, "/work")
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("it took %v", d)
+	}
+}
+
+func TestBypassAcceptedByAdministrator(t *testing.T) {
+	defer func(was string) { managedDir = was }(managedDir)
+	managedDir = t.TempDir()
+	home := t.TempDir()
+	if BypassAccepted(home, "", home) {
+		t.Fatal("accepted without any settings")
+	}
+	d := filepath.Join(managedDir, "managed-settings.d")
+	if err := os.Mkdir(d, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(d, "10-drones.json"), []byte(`{"skipDangerousModePermissionPrompt": true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if !BypassAccepted(home, "", home) {
+		t.Error("an acceptance in managed-settings.d is not seen")
+	}
+}
