@@ -118,7 +118,7 @@ func Refs(sw *hiveplugin.Swarm, ids []string) []Ref {
 			}
 			sort.Strings(keys)
 			for _, id := range keys {
-				out = append(out, Ref{id, d.Name, alive(sw, d) && metaStr(d.Meta, "pane_id") != "", changed, reported})
+				out = append(out, Ref{id, d.Name, alive(sw, d), changed, reported})
 			}
 		}
 	}
