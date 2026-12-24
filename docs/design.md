@@ -125,8 +125,8 @@ Never touched:
   has a task or revive under way; the output says which, except for those that live;
 - unread letters, and a drone that has some is not moved to the archive;
 - a directory that a live terminal, or a drone that is not finished, was started in or below;
-- git work, unless it is proven to be elsewhere. That takes a clean tree (untracked files count, ignored ones
-  do not) and every commit of `HEAD`, branches, tags and stash on a remote-tracking branch. It holds for
+- git work, unless it is proven to be elsewhere. That takes a clean tree (untracked files count; ignored ones,
+  and changes hidden with `skip-worktree` or `assume-unchanged`, do not), no rebase or merge under way, and every commit of `HEAD`, branches, tags and stash on a remote-tracking branch. It holds for
   every repository, bare one, submodule and worktree in the files that would go;
 - a repository with a worktree outside those files, a worktree that is locked or has submodules, a drone's directory
   that is a repository itself, and anything with a mount or an unreadable directory in it;
