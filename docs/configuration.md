@@ -39,6 +39,8 @@ pointing elsewhere, set the keys in its own file.
 | `HIVE_COORD_MODEL` | `opus` | the coordinator's model on Claude Code; one on codex takes `--model` or the account's own, one on opencode needs `--model` |
 | `HIVE_COORD_EFFORT` | unset | the coordinator's reasoning effort, as `HIVE_EFFORT` (`hive coord-start` and `hc-hive coord-start`); a coordinator on codex passes it to codex as it is, one on opencode ignores it |
 | `HIVE_COORD_GUARD_MSG` | built in | the context guard's text; `{k}` is the context in thousands. Name the place you keep coordinator state |
+| `HIVE_CREED_MODE` | unset | `replace`: the site's `text/coord.creed.md` replaces the built-in rules of the coordinator; what plugins add stays. Without that file the built-in ones hold |
+| `HIVE_MAIL_REMIND` | 600 s | before the coordinator is reminded of letters it was told of and has not read; `0` never |
 | `HIVE_COORD_GUARD_NOTIFY` | on | `0` keeps the guard off the desktop |
 | `HIVE_WATCH_ALL` | off | `1` makes quiet letters loud again |
 | `HIVE_WATCH_COALESCE`, `HIVE_WATCH_COALESCE_MAX` | 3 s, 15 s | how long a burst of letters is gathered into one line |

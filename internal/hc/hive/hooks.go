@@ -115,7 +115,7 @@ func (e *Env) Hook(name string, args []string, stdin io.Reader, stdout, stderr i
 // Code wakes the session with that line, idle or mid-turn, and the prompt is never touched. One
 // ear listens per mailbox (flock): the events that arm it find it armed and leave. It ends with
 // owner, the agent it listens for. forget (a new or resumed process) drops the list of letters
-// already told. The coordinator's ear also watches the front's drones (watchDrones) and their
+// already told. The coordinator's ear repeats itself about letters that stay unread (unreadLine), and watches the front's drones (watchDrones) and their
 // unread mail (strandedMail), and exchanges mail with those on other machines (watchMachines), while
 // it listens.
 func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) int {
@@ -150,6 +150,17 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		go e.watchDrones(ctx, &busy)
 		go e.watchMachines(ctx, &busy)
 	}
+	say := func(line string) int {
+		if coord {
+			if r := e.siteLine("mail-reminder.txt"); r != "" {
+				line += " — " + r
+			}
+		}
+		busy.Lock()
+		leaves = true
+		fmt.Fprintln(stderr, line)
+		return 2
+	}
 	for {
 		if coord && time.Since(lastStranded) >= 5*time.Second {
 			lastStranded = time.Now()
@@ -183,22 +194,42 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 			if len(fresh) == 0 { // read meanwhile: nothing to tell
 				continue
 			}
-			line := earLine(fresh)
-			if coord {
-				if r := e.siteLine("mail-reminder.txt"); r != "" {
-					line += " — " + r
-				}
+			return say(earLine(fresh))
+		}
+		if coord {
+			if line := e.unreadLine(box); line != "" {
+				return say(line)
 			}
-			busy.Lock()
-			leaves = true
-			fmt.Fprintln(stderr, line)
-			return 2
 		}
 		if syscall.Kill(owner, 0) != nil {
 			return 0
 		}
 		time.Sleep(tick)
 	}
+}
+
+// unreadLine reminds the coordinator of loud letters it was told of and has not read for
+// HIVE_MAIL_REMIND (600 s), "" when there is nothing to say. The period runs from the last line about
+// its mail, a reminder included. 0 switches it off: Claude Code stops a session that wakes itself.
+func (e *Env) unreadLine(box string) string {
+	every, now := time.Duration(e.Cfg.Secs("HIVE_MAIL_REMIND", 600))*time.Second, time.Now()
+	fi, err := os.Stat(toldPath(box))
+	if every <= 0 || err != nil || now.Sub(fi.ModTime()) < every {
+		return ""
+	}
+	n, oldest := 0, now
+	for _, en := range mail.Classify(mail.List(box), false) {
+		if fi, err := os.Stat(en.Path); en.Loud && err == nil {
+			n++
+			if fi.ModTime().Before(oldest) {
+				oldest = fi.ModTime()
+			}
+		}
+	}
+	if n == 0 || now.Sub(oldest) < every || os.Chtimes(toldPath(box), now, now) != nil {
+		return ""
+	}
+	return fmt.Sprintf("HIVE-MAIL reminder: %d unread, oldest %d min — run: hc-hive inbox", n, int(now.Sub(oldest).Minutes()))
 }
 
 // toldPath is the list of the letters in box its ear has told of, by file name.

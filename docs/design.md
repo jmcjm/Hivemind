@@ -97,6 +97,9 @@ drone left the state and came back to it, got a new brief, or after `HIVE_SWEEP_
 brief, or has a letter it has not read, less than two minutes ago is left alone. One that was killed
 sends a `died` letter instead.
 
+The listener also reminds the coordinator of letters it was told of and has not read for
+`HIVE_MAIL_REMIND` (10 min).
+
 Nobody looks while no coordinator listens. What was told is kept beside the drone, so the next
 listener repeats nothing, and reports at its first look whoever is blocked or idle by then. Of a time
 without looks (no coordinator, a suspended machine) at most 15 minutes count as work or as a wait on
