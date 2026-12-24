@@ -483,7 +483,7 @@ echo "=== 5. plugins: today's ClickUp plugin, unchanged, against hc-hive"
 CU=$H/clickup FAKE_CU=$SB/cu
 mkdir -p "$H/plugins/bin" "$CU" "$FAKE_CU/tasks" "$FAKE_CU/comments"
 cp "$BUILD/hive-clickup" "$H/plugins/bin/"
-printf 'HIVE_PLUGINS=clickup\n' >"$H/hive.conf"
+printf 'HIVE_PLUGINS=clickup\nHIVE_REPORT_ARCHIVE={hive}/kept/{front}-{drone}.md\n' >"$H/hive.conf"
 printf 'pk_fake_SECRET_TOKEN\n' >"$SB/cu-token"  # the token fakecu accepts
 cat >"$CU/config" <<EOF
 workspace = 1234567
@@ -541,9 +541,11 @@ check "p1 writes its report" wait_for 90 has_file "$W/drones/p1/report.md"
 turn_note() { grep -qs 'turn ended (report: DONE, ClickUp' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json; }
 check "the turn letter carries the plugin's note (drone.turn_ended)" wait_for 150 turn_note
 grep -hs '"subject"' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json | sed 's/^/      /'
+check "p1's report is copied to where HIVE_REPORT_ARCHIVE says" cmp -s "$W/drones/p1/report.md" "$H/kept/web-p1.md"
 check "the plugin's sync job runs against hc-hive" cu hc-hive plugin run clickup sync
 check "it applied p1's report: status" test "$(task_status tpl0001)" = "in review"
 check "and comment" grep -q 'written by an hc-hive drone' <<<"$(comments tpl0001)"
+check "which names the copy" grep -q "report: $H/kept/web-p1.md" <<<"$(comments tpl0001)"
 state_p1() { cu hc-hive state --json | json - '[(f["name"], x["name"], x["status"] in ("idle", "done"), x["meta"]["clickup_task"], x["report"]["status"], x["report"]["written"]) for f in d["fronts"] for x in f["drones"] if x["name"] == "p1"]'; }
 check "hc-hive state --json: p1 in front web, alive, its meta and report" test "$(state_p1)" = "[('web', 'p1', True, 'tpl0001', 'DONE', True)]"
 check "and a drone whose terminal ended reads dead" test "$(sb hc kill d3 >/dev/null; cu hc-hive state --json | json - '[x["status"] for f in d["fronts"] for x in f["drones"] if x["name"] == "d3"][0]')" = dead

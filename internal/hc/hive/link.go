@@ -292,7 +292,7 @@ func (e *Env) receiveTurn(from, name string, l mail.Letter) error {
 	lines := strings.Split(l.Body, "\n")
 	for i, s := range lines {
 		if strings.HasPrefix(s, "report: ") {
-			lines[i] = "report: " + filepath.Join(e.Front.DroneDir(from), "report.md")
+			lines[i] = "report: " + filepath.Join(e.Front.DroneDir(from), "report.md") + e.keepReport(from)
 		}
 	}
 	l.Body = strings.Join(lines, "\n")

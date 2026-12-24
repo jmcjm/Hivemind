@@ -33,6 +33,7 @@ pointing elsewhere, set the keys in its own file.
 | `HIVE_DRONE_LAYOUT` | `tab` | `workspace` gives every drone a workspace of its own |
 | `HIVE_PLUGINS` | none | enabled plugins, separated by commas or spaces ([protocol](plugin-protocol.md)) |
 | `HIVE_RULES_DIR` | `~/.herdr-hive/rules` | boundary blocks |
+| `HIVE_REPORT_ARCHIVE` | unset | a path where a drone's report is copied to outlive its directory, with `{hive}`, `{front}` and `{drone}` filled in: `{hive}/reports/{front}/{drone}.md`. `hc-hive` copies it as the drone reports, hive as it kills the drone |
 | `HIVE_NO_RULES` | `0` | `1` lets a brief without boundaries through |
 | `HIVE_DRONE_WARN_TOKENS` | `600000` | a drone's soft context limit. A line `Context: large` (no limit) or `Context: 900k` in a brief sets it for that task |
 | `HIVE_COORD_DIR` | `~/.herdr-hive/coord` | the coordinator's home |

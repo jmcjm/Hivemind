@@ -362,7 +362,7 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 			if word == "" {
 				word = "no STATUS line"
 			}
-			subject, body = "turn ended (report: "+word+")", "report: "+report
+			subject, body = "turn ended (report: "+word+")", "report: "+report+e.keepReport(name)
 			tmpfile.Write(mark, ".reported.", []byte(stamp+"\n"), 0o644)
 		}
 	}
@@ -381,6 +381,28 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 	if e.tellCoord(name, "done", subject, body) && !quietTurn(subject) {
 		e.unheard(name, subject)
 	}
+}
+
+// keepReport copies drone name's report to the place HIVE_REPORT_ARCHIVE names ({hive}, {front} and
+// {drone} in it are filled in), where it outlives the drone's directory, and returns what the letter
+// about the report has to add: nothing, or why there is no copy.
+func (e *Env) keepReport(name string) string {
+	t := e.Cfg.String("HIVE_REPORT_ARCHIVE", "")
+	if t == "" || e.inOutpost() { // from an outpost the coordinator's side gets the report, and keeps it
+		return ""
+	}
+	dst := strings.NewReplacer("{hive}", e.Machine.Dir, "{front}", e.Front.Label(), "{drone}", name).Replace(t)
+	data, err := os.ReadFile(filepath.Join(e.Front.DroneDir(name), "report.md"))
+	if err == nil {
+		err = os.MkdirAll(filepath.Dir(dst), 0o777)
+	}
+	if err == nil {
+		err = tmpfile.Write(dst, ".report.", data, 0o644)
+	}
+	if err != nil {
+		return fmt.Sprintf("\nnot copied to HIVE_REPORT_ARCHIVE: %v", err)
+	}
+	return ""
 }
 
 func quietTurn(subject string) bool { return strings.Contains(subject, "(report: no report") }
