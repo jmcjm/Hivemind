@@ -225,12 +225,12 @@ func normalAccount(a string) string {
 // tuiDrone reports where today's hive has a drone of this name (its drone directory), so an
 // hc-hive drone never shares a name with one: the shared gate log tells windows apart by name only.
 func (e *Env) tuiDrone(name string) (string, bool) {
-	if filepath.Clean(e.Shared.Dir) == filepath.Clean(e.Machine.Dir) {
+	if filepath.Clean(e.Classic.Dir) == filepath.Clean(e.Machine.Dir) {
 		return "", false
 	}
-	f, ok := e.Shared.DroneFront(name)
+	f, ok := e.Classic.DroneFront(name)
 	if !ok {
 		return "", false
 	}
-	return filepath.Join(e.Shared.Front(f).Drones, name), true
+	return filepath.Join(e.Classic.Front(f).Drones, name), true
 }

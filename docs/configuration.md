@@ -11,17 +11,21 @@ hive reads from the environment only. An environment variable that is set, even
 to an empty string, wins. Within the file, the first line for a key wins. `HIVE_DIR`, `HIVE_FRONT`
 and `HIVE_DRONE` describe a process, not the machine, so the file cannot set them.
 
-`hc-hive` reads the settings it shares with hive (the gate, `HIVE_ACCOUNT` and the account
-measurements) from this file, and all others from a file of its own, `~/.hc-hive/hive.conf`
-(`hive.conf` in its `HIVE_DIR`): `HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_COORD_MODEL`,
-`HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_WORKING_WARN`, `HIVE_SWEEP_RENOTIFY`,
-`HIVE_SWEEP_BGWAIT`, `HIVE_CLEAN_*`, `HIVE_PLUGINS` and so on. Set those in both files when
-both hives should follow them.
+`hc-hive` has a file of its own, `~/.hc-hive/hive.conf` (`hive.conf` in its `HIVE_DIR`).
 
-The vocabulary of the boundary blocks (`HIVE_RULES_KEYWORDS`, `HIVE_RULES_FILE_PREFIXES`,
-`HIVE_RULES_COMMON`) goes with the blocks: while `hc-hive` reads them from `~/.herdr-hive/rules`, a
-key missing from its own file is taken from `~/.herdr-hive/hive.conf`. With `HIVE_RULES_DIR`
-pointing elsewhere, set the keys in its own file.
+What belongs to the machine rather than to one swarm is in `~/.hc-hive` whatever `HIVE_DIR` says: the gate,
+`accounts.conf` and the measurements, the rule blocks and the settings for them. On a machine that has the
+classic hive's `~/.herdr-hive`, `hc-hive` uses that directory too, until `hc-hive install`
+[takes it over](migrating.md):
+
+- the gate stays there, so that everybody waits in one queue;
+- a file `~/.hc-hive` does not have (`accounts.conf`, `rules/`, the coordinator's style files) is read there;
+- of the settings, it takes the machine's from there where its own file has no line for them: the gate, the
+  accounts and their measurement, and the vocabulary of the rule blocks (`HIVE_RULES_KEYWORDS`,
+  `HIVE_RULES_FILE_PREFIXES`, `HIVE_RULES_COMMON`). With `HIVE_RULES_DIR` elsewhere, set the vocabulary in its own
+  file. All other settings (`HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_PLUGINS` and so on) are its own.
+
+`HIVE_SHARED_DIR` names another directory for all of this.
 
 | Setting | Default | What it does |
 |---|---|---|

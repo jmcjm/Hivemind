@@ -62,7 +62,7 @@ function selected(table) {
 
 function capacity(conf) {
   const m = /^\s*HIVE_GATE_CAPACITY\s*=\s*"?(\d+)/m.exec(conf ?? "");
-  return m ? Number(m[1]) : 2;
+  return m ? Number(m[1]) : null;
 }
 
 // gate.log: "<stamp> <who> ENTER|RELEASE <desc>"; a window is open while its who's last record is ENTER.
@@ -168,16 +168,23 @@ export default class Hive extends View {
 
   async load() {
     const H = home();
+    // What belongs to the machine is in ~/.hc-hive, or, until hc-hive install took it over, in the
+    // classic hive's directory: the gate while there is one, a file while ~/.hc-hive has none.
+    const own = `${H}/.hc-hive`;
     const tui = `${H}/.herdr-hive`;
-    const [hcState, table, cache, conf, hiveConf, log, queue, frontList] = await Promise.all([
+    const gateDir = (await readTextFile(`${tui}/gate.log`)) != null ? tui : own;
+    const accountsDir = (await readTextFile(`${own}/accounts.conf`)) != null ? own : tui;
+    const [hcState, table, cache, conf, ownConf, tuiConf, log, queue, frontList, tuiDir] = await Promise.all([
       swarm("hc-hive", "state", "--json"),
       swarm("hc-hive", "accounts"),
-      readTextFile(`${tui}/usage-cache.json`),
-      readTextFile(`${tui}/accounts.conf`),
+      readTextFile(`${accountsDir}/usage-cache.json`),
+      readTextFile(`${accountsDir}/accounts.conf`),
+      readTextFile(`${own}/hive.conf`),
       readTextFile(`${tui}/hive.conf`),
-      readTextFile(`${tui}/gate.log`),
-      readTextFile(`${tui}/gate.queue`),
+      readTextFile(`${gateDir}/gate.log`),
+      readTextFile(`${gateDir}/gate.queue`),
       sh("find", [`${tui}/fronts`, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-printf", "%f\n"]),
+      sh("test", ["-d", `${tui}/drones`]),
     ]);
     const errors = [];
 
@@ -188,13 +195,13 @@ export default class Hive extends View {
       errors.push(`hc-hive state: ${(hcState.stderr || "no output").trim().split("\n")[0]}`);
     }
     const hcFronts = (hc?.fronts ?? []).map((f) => ({ kind: "hc", name: f.name, dir: f.dir, coord: f.coord_pane, drones: f.drones ?? [] }));
-    const tuiFronts = [{ kind: "tui", name: "default", dir: tui }].concat(
+    const tuiFronts = tuiDir.code !== 0 ? [] : [{ kind: "tui", name: "default", dir: tui }].concat(
       frontList.stdout.split("\n").filter(Boolean).sort().map((n) => ({ kind: "tui", name: n, dir: `${tui}/fronts/${n}` })));
 
     const mailDirs = [...hcFronts, ...tuiFronts].map((f) => `${f.dir}/mail/coord`);
     const [mail, files] = await Promise.all([
       sh("find", [...mailDirs, "-mindepth", "1", "-maxdepth", "1", "-type", "f", "!", "-name", ".*", "-printf", "%h\n"]),
-      sh("find", [...tuiFronts.map((f) => `${f.dir}/drones`), "-mindepth", "2", "-maxdepth", "2",
+      !tuiFronts.length ? { stdout: "" } : sh("find", [...tuiFronts.map((f) => `${f.dir}/drones`), "-mindepth", "2", "-maxdepth", "2",
         "(", "-name", ".killed", "-o", "-name", "report.md", "-o", "-name", "brief.md", ")", "-printf", "%h\t%f\t%T@\n"]),
     ]);
     const unread = new Map();
@@ -249,7 +256,7 @@ export default class Hive extends View {
 
     return {
       hcDir: hc?.dir ?? null, mailDirs, unread, hcFronts, tuiFronts, accounts,
-      gate: gateState(log, queue), capacity: capacity(hiveConf), errors, at: t,
+      gate: gateState(log, queue), capacity: capacity(ownConf) ?? capacity(tuiConf) ?? 2, errors, at: t,
     };
   }
 

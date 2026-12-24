@@ -46,9 +46,12 @@ type Options struct {
 	Managed bool
 
 	Home    string // $HOME
-	HiveDir string // the swarm's directory (HIVE_DIR, default ~/.herdr-hive); for RunHC the shared one
+	HiveDir string // the swarm's directory (HIVE_DIR, default ~/.herdr-hive); for RunHC what HIVE_SHARED_DIR names
 	HCDir   string // RunHC: hc-hive's own directory (HIVE_DIR, default ~/.hc-hive)
 	Exe     string // the hive binary to install: normally the running one
+
+	// AfterBinary, when set, is called by RunHC once the binary is in place, and sets what the rest needs.
+	AfterBinary func(*Options) error
 
 	// Plugins are the machine's plugins: their jobs get units, their skill.doc text SKILL.local.md.
 	// nil: none.

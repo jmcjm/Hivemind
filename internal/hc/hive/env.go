@@ -7,12 +7,8 @@
 // every later message is a letter in a mailbox that the recipient's own asyncRewake hook hears
 // and turns into a wake-up. The hooks ride in --settings files, never in ~/.claude/settings.json.
 //
-// Data lives in HIVE_DIR (default ~/.hc-hive), with the layout of today's hive where the two
-// overlap (drones/<name>/, mail/<who>/, fronts/<name>/). What belongs to the machine is shared
-// with today's hive by path, in HIVE_SHARED_DIR (default ~/.herdr-hive): the boundary blocks (or
-// HIVE_RULES_DIR), the gate, accounts.conf and the usage cache, and the settings for them in its
-// hive.conf. The blocks' vocabulary (HIVE_RULES_KEYWORDS, HIVE_RULES_FILE_PREFIXES,
-// HIVE_RULES_COMMON) is read from there only while the blocks are, and hc-hive's own hive.conf wins.
+// Data lives in HIVE_DIR (default ~/.hc-hive): drones/<name>/, mail/<who>/, fronts/<name>/. What belongs
+// to the machine, and where it is, says shared.go.
 package hive
 
 import (
@@ -53,13 +49,15 @@ const (
 type Env struct {
 	Cfg     *config.Config
 	Machine paths.Machine
-	// Shared are today's hive's machine paths and settings (HIVE_SHARED_DIR): gate, accounts and
-	// its drones, whose names hc-hive drones must not take.
+	// Shared are the machine's paths and settings: gate, accounts, boundary blocks.
 	Shared    paths.Machine
 	SharedCfg *config.Config
-	Front     paths.Front
-	Core      *core.Client
-	Getenv    func(string) string
+	// Classic is the classic hive's directory: its drones, whose names hc-hive drones must not take while
+	// both use one gate, and the owner's style files not moved yet.
+	Classic paths.Machine
+	Front   paths.Front
+	Core    *core.Client
+	Getenv  func(string) string
 	// Exe is the absolute path of hc-hive, written into the hooks of the settings files.
 	Exe string
 	Out io.Writer
@@ -73,8 +71,8 @@ type Env struct {
 	plugins *plugin.Registry
 }
 
-// Load builds the environment from the process: HIVE_DIR defaults to ~/.hc-hive, not to today's
-// ~/.herdr-hive, and the boundary blocks come from the shared directory.
+// Load builds the environment from the process: HIVE_DIR defaults to ~/.hc-hive, and the boundary blocks
+// are the machine's.
 func Load(getenv func(string) string, out, errw io.Writer) (*Env, error) {
 	e, err := LoadReadOnly(getenv, out, errw)
 	if err != nil {
@@ -99,45 +97,59 @@ func LoadReadOnly(getenv func(string) string, out, errw io.Writer) (*Env, error)
 	}
 	cfg.Warn = errw
 	m := paths.NewMachine(cfg)
-	shared := getenv("HIVE_SHARED_DIR")
-	if shared == "" {
-		shared = filepath.Join(cfg.Home, ".herdr-hive")
-	}
-	sharedRules := filepath.Join(shared, "rules")
-	m.Rules = cfg.String("HIVE_RULES_DIR", sharedRules)
-	sharedCfg, err := config.LoadEnv(func(k string) (string, bool) {
-		if k == "HIVE_DIR" {
-			return shared, true
+	own, old := machineDirs(getenv)
+	at := func(dir string) (*config.Config, error) {
+		c, err := config.LoadEnv(func(k string) (string, bool) {
+			if k == "HIVE_DIR" {
+				return dir, true
+			}
+			return lookup(k)
+		})
+		if err == nil {
+			c.Warn = errw
 		}
-		return lookup(k)
-	})
+		return c, err
+	}
+	sharedCfg, err := at(own)
 	if err != nil {
 		return nil, err
 	}
-	sharedCfg.Warn = errw
+	classicCfg, err := at(old)
+	if err != nil {
+		return nil, err
+	}
+	sharedCfg.Inherit(classicCfg)
+	shared := sharedPaths(sharedCfg, old)
+	m.Rules = cfg.String("HIVE_RULES_DIR", shared.Rules)
 	// The vocabulary describes the files next to it: blocks kept elsewhere do not get it.
-	if filepath.Clean(m.Rules) == filepath.Clean(sharedRules) {
+	if r := filepath.Clean(m.Rules); cfg.String("HIVE_RULES_DIR", "") == "" || r == filepath.Join(own, "rules") || r == filepath.Join(old, "rules") {
 		cfg.Inherit(sharedCfg, "HIVE_RULES_KEYWORDS", "HIVE_RULES_FILE_PREFIXES", "HIVE_RULES_COMMON")
 	}
+	return &Env{
+		Cfg:       cfg,
+		Machine:   m,
+		Shared:    shared,
+		SharedCfg: sharedCfg,
+		Classic:   paths.NewMachine(classicCfg),
+		Front:     m.Front(""),
+		Core:      &core.Client{Socket: core.Locate(getenv)},
+		Getenv:    getenv,
+		Exe:       SelfPath(),
+		Out:       out,
+		Err:       errw,
+		Now:       time.Now,
+	}, nil
+}
+
+// SelfPath is the absolute path of this program, links resolved.
+func SelfPath() string {
 	exe, err := os.Executable()
 	if err == nil {
 		if real, err := filepath.EvalSymlinks(exe); err == nil {
 			exe = real
 		}
 	}
-	return &Env{
-		Cfg:       cfg,
-		Machine:   m,
-		Shared:    paths.NewMachine(sharedCfg),
-		SharedCfg: sharedCfg,
-		Front:     m.Front(""),
-		Core:      &core.Client{Socket: core.Locate(getenv)},
-		Getenv:    getenv,
-		Exe:       exe,
-		Out:       out,
-		Err:       errw,
-		Now:       time.Now,
-	}, nil
+	return exe
 }
 
 // ExitError ends a command with a message and an exit code.

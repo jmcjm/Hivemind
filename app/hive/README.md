@@ -30,6 +30,9 @@ TUI hive (`~/.herdr-hive`).
 - **Gate** (right under Accounts): open windows (a who whose last `gate.log` record is ENTER) against
   `HIVE_GATE_CAPACITY` from `hive.conf`, and the queue from `gate.queue`.
 
+Accounts, gate and settings are read from `~/.hc-hive`, or from `~/.herdr-hive` while
+[they are still there](../../docs/migrating.md).
+
 It reloads when a coordinator mailbox or an hc-hive drone folder changes, when a drone terminal
 starts or ends, and every 30 s while the window is visible. It writes nothing, sends no mail and
 starts or kills nothing.

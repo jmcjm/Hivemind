@@ -137,7 +137,7 @@ func (e *Env) codexAccount(cmd, account string, force bool) (label, dir string, 
 // and the accounts are the shared directory's.
 func (e *Env) codexHome(label string) (string, error) {
 	was, had := os.LookupEnv("HIVE_DIR")
-	os.Setenv("HIVE_DIR", e.Shared.Dir)
+	os.Setenv("HIVE_DIR", filepath.Dir(e.Shared.AccountsConf))
 	defer func() {
 		if had {
 			os.Setenv("HIVE_DIR", was)

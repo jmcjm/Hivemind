@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -117,8 +119,12 @@ func (c *Config) File(key string) (string, bool) {
 	return v, ok
 }
 
-// Inherit takes the named settings from other's hive.conf where c's own has no line for them.
+// Inherit takes the named settings, all without names, from other's hive.conf where c's own has no line
+// for them.
 func (c *Config) Inherit(other *Config, keys ...string) {
+	if len(keys) == 0 {
+		keys = slices.Collect(maps.Keys(other.file))
+	}
 	for _, k := range keys {
 		if _, own := c.file[k]; own {
 			continue

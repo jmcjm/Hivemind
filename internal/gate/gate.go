@@ -16,6 +16,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -68,6 +69,16 @@ func Who(drone, front string) string {
 		return front + ":coord"
 	}
 	return "coord"
+}
+
+// In reports whether dir holds a gate.
+func In(dir string) bool {
+	for _, n := range []string{"gate.log", ".gate-lock"} {
+		if _, err := os.Stat(filepath.Join(dir, n)); err == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func (g *Gate) now() time.Time {

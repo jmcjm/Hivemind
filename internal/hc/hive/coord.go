@@ -82,7 +82,7 @@ func (e *Env) coordPrompt() (string, error) {
 func (e *Env) siteDirs() []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, d := range []string{e.coordHome(), filepath.Join(e.Shared.CoordHome, e.Front.Name), e.Machine.CoordHome, e.Shared.CoordHome} {
+	for _, d := range []string{e.coordHome(), filepath.Join(e.Classic.CoordHome, e.Front.Name), e.Machine.CoordHome, e.Classic.CoordHome} {
 		if d != "" && !seen[d] {
 			seen[d] = true
 			out = append(out, d)
@@ -341,7 +341,7 @@ func (e *Env) markDir() {
 	if err != nil || !fi.IsDir() {
 		return
 	}
-	if si, err := os.Stat(e.Shared.Dir); err == nil && os.SameFile(fi, si) {
+	if si, err := os.Stat(e.Classic.Dir); err == nil && os.SameFile(fi, si) {
 		return
 	}
 	if p := filepath.Join(e.Machine.Dir, paths.HCHiveMarker); !regularFile(p) && !e.Machine.HasPanes() {

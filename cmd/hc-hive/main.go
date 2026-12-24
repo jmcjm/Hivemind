@@ -19,6 +19,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/gate"
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
+	"github.com/jmcjm/Hivemind/internal/install"
 	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
@@ -128,6 +129,7 @@ func newRoot() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			install.WarnClassicDir(install.Options{Home: e.Machine.Home, Out: e.Out, Err: e.Err})
 			return e.CoordStart(co)
 		},
 	}

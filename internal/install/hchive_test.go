@@ -34,7 +34,7 @@ func TestHCInstall(t *testing.T) {
 	install := func(exe string) error {
 		b.out.Reset()
 		b.err.Reset()
-		return RunHC(t.Context(), Options{Home: b.home, HiveDir: b.hiveDir(), Exe: exe, Zsh: zsh, Out: &b.out, Err: &b.err,
+		return RunHC(t.Context(), Options{Home: b.home, Exe: exe, Zsh: zsh, Out: &b.out, Err: &b.err,
 			Completion: map[string][]byte{"bash": []byte(bashHead + version), "zsh": []byte(zshHead + version)}})
 	}
 	run := func(exe string) {
@@ -60,8 +60,8 @@ func TestHCInstall(t *testing.T) {
 	if !strings.Contains(b.err.String(), "hc 0.1.9 is older than") {
 		t.Errorf("no word about the old hc:\n%s", b.err.String())
 	}
-	if !isDir(b.hiveDir()) {
-		t.Error("no shared directory: the gate cannot take its lock")
+	if !isDir(filepath.Join(b.home, ".hc-hive")) || isDir(b.hiveDir()) {
+		t.Error("the machine's files belong in ~/.hc-hive, and nowhere else")
 	}
 	first := b.snapshot()
 	run(b.hive)

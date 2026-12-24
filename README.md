@@ -107,7 +107,7 @@ From source: `go build -o bin/hc-hive ./cmd/hc-hive && ./bin/hc-hive install`.
 `hc-hive install` puts the binary in `~/.local/bin/hc-hive` and keeps the one it replaces as
 `hc-hive.prev`; `hc-hive.prev install` goes back to it. It writes bash and zsh completion and, where
 the Herdr app has been started once, the [hive panel](app/hive/README.md); panel files you edited
-stay as they are. It creates `~/.herdr-hive`, which holds what both hives share, if there is none. It
+stay as they are. It
 touches no Claude Code settings and no `CLAUDE.md`, so a dotfile manager can
 run it as it is. Running it again is safe.
 
@@ -201,6 +201,7 @@ files hive runs with its defaults.
   messages between coordinators on different computers
 - [docs/engines.md](docs/engines.md): opencode and codex drones, and a coordinator on either
 - [docs/troubleshooting.md](docs/troubleshooting.md): symptoms, causes and fixes
+- [docs/migrating.md](docs/migrating.md): from the classic `hive` to `hc-hive`
 - Plugins: [ClickUp](docs/clickup-plugin.md), [Slack](docs/slack-plugin.md),
   [peers](docs/peers.md), [plugin protocol](docs/plugin-protocol.md)
 
