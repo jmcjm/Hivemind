@@ -15,7 +15,7 @@ and `HIVE_DRONE` describe a process, not the machine, so the file cannot set the
 measurements) from this file, and all others from a file of its own, `~/.hc-hive/hive.conf`
 (`hive.conf` in its `HIVE_DIR`): `HIVE_MODEL`, `HIVE_EFFORT`, `HIVE_COORD_MODEL`,
 `HIVE_COORD_EFFORT`, `HIVE_REVIVE_AGAIN`, `HIVE_WORKING_WARN`, `HIVE_SWEEP_RENOTIFY`,
-`HIVE_SWEEP_BGWAIT`, `HIVE_PLUGINS` and so on. Set those in both files when
+`HIVE_SWEEP_BGWAIT`, `HIVE_CLEAN_*`, `HIVE_PLUGINS` and so on. Set those in both files when
 both hives should follow them.
 
 The vocabulary of the boundary blocks (`HIVE_RULES_KEYWORDS`, `HIVE_RULES_FILE_PREFIXES`,
@@ -51,6 +51,17 @@ pointing elsewhere, set the keys in its own file.
 The alert thresholds are in [design.md](design.md#how-alerts-reach-you). Retention (`HIVE_CLEAN_*`,
 `HIVE_DISK_*`) is in [SKILL.md](../skill/SKILL.md#retention-hive-clean). `hive-clean.timer` stays
 off until `hive.conf` exists. `HIVE_CLEAN_TIMER=dry-run` makes it only list what it would delete.
+
+`hc-hive clean` reads these from `~/.hc-hive/hive.conf` ([what goes when](design.md#retention-in-hc-hive)):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `HIVE_CLEAN_TIMER` | `on` | what the daily timer does: `on` removes, `dry-run` lists in the journal, `off` does nothing |
+| `HIVE_CLEAN_TMP_DAYS` | 7 | days after a finished drone's end before its work and temporary files go; `0` is at once |
+| `HIVE_CLEAN_REPORT_DAYS` | 30 | days after its end before its reports, brief and record move to `archive/`; read letters older than this are removed |
+| `HIVE_CLEAN_WORKTREES` | unset | a directory whose git worktrees named `<drone>` or `<drone>-*` go with the drone's work files. Unset: none are looked at |
+
+`hc-hive` has no disk alarm: `HIVE_DISK_*` is hive's alone.
 
 The coordinator's compaction window and guard threshold live in the `env` block of
 `coord-settings.json`, not in `hive.conf` (see [design.md](design.md#the-coordinators-context)).

@@ -19,15 +19,25 @@ const (
 	hcJobMark    = "# hc-hive plugin job " // + "<plugin> <job>"
 )
 
-// hcUnits writes and enables the timers hc-hive needs: the jobs of the enabled plugins. It removes
+// hcCleanUnits is the daily retention (hc-hive clean). HIVE_CLEAN_TIMER in hive.conf switches it.
+func hcCleanUnits(exe, env string) []plugin.Unit {
+	const name = hcUnitPrefix + "clean"
+	head := hcUnitMark + name + "\n[Unit]\nDescription=hc-hive retention: what finished drones left behind\n\n"
+	return []plugin.Unit{
+		{Name: name + ".service", Content: head + "[Service]\nType=oneshot\nNice=19\nIOSchedulingClass=idle\n" + env + "ExecStart=" + exe + " clean --timer\n"},
+		{Name: name + ".timer", Content: head + "[Timer]\nOnCalendar=*-*-* 04:20\nRandomizedDelaySec=15min\nPersistent=true\n\n[Install]\nWantedBy=timers.target\n"},
+	}
+}
+
+// hcUnits writes and enables the timers hc-hive needs: its own and the jobs of the enabled plugins. It removes
 // units it wrote earlier that are no longer wanted. A file of one of these names that install did
 // not write, or that is a symlink, is left as it is.
 //
 // It acts only where the user's systemd manager reads the directory the units go to: not without a
 // session, and not for an install into another HOME, whose units would switch the real ones.
 func (r *run) hcUnits() error {
-	units := r.Plugins.JobUnits(plugin.UnitStyle{Prefix: hcUnitPrefix, Mark: hcJobMark,
-		Exe: unitPath(r.Home, filepath.Join(r.BinDir(), "hc-hive")), Env: r.hcUnitEnv()})
+	exe, env := unitPath(r.Home, filepath.Join(r.BinDir(), "hc-hive")), r.hcUnitEnv()
+	units := append(hcCleanUnits(exe, env), r.Plugins.JobUnits(plugin.UnitStyle{Prefix: hcUnitPrefix, Mark: hcJobMark, Exe: exe, Env: env})...)
 	broken := map[string]bool{}
 	for _, p := range r.Plugins.Problems() {
 		broken[p.Name] = true

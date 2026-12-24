@@ -235,6 +235,9 @@ A job is a periodic task of a plugin: a watcher that mails the coordinator, a sy
   `# hive plugin job <plugin> <job>`; a later install removes the units of a job that is gone (its
   plugin disabled, the job dropped from its manifest), but keeps those of a plugin that merely
   failed to load.
+- `hc-hive install` does the same for the plugins in hc-hive's own `hive.conf`, with units named
+  `hc-hive-<plugin>-<job>` that run `%h/.local/bin/hc-hive plugin run <plugin> <job>` and start with
+  `# hc-hive plugin job <plugin> <job>`. A plugin enabled for both hives runs its jobs twice.
 - `HIVE_JOB_<PLUGIN>_<JOB>_CALENDAR` (upper case, `-` as `_`) overrides a job's calendar on a
   machine; several expressions are separated by `;`.
 - `hive plugin run <plugin> <job>`:

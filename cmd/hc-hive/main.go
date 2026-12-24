@@ -350,7 +350,32 @@ func newRoot() *cobra.Command {
 	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
-	root.AddCommand(coordStart, task, send, inbox, revive, gateCmd, hook, outpost, droneRun, installCmd(), ver, state, pluginCmd)
+	var clean hive.CleanOptions
+	cleanCmd := &cobra.Command{
+		Use:   "clean [--apply]",
+		Short: "list what finished drones left behind and may go; --apply removes it",
+		Long: "List what finished drones left behind and may go, in every front; --apply removes it, and so does a\n" +
+			"daily timer (hc-hive install).\n\n" +
+			"A drone is finished when its terminal has ended and its report answers its brief. After\n" +
+			"HIVE_CLEAN_TMP_DAYS (7) its work and temporary files go; reports, brief and record stay. After\n" +
+			"HIVE_CLEAN_REPORT_DAYS (30) these move to archive/, where they are kept, and its mailbox and old\n" +
+			"read letters go. Worktrees of finished drones go only under HIVE_CLEAN_WORKTREES (unset: none).\n" +
+			"Left alone: a drone that lives, has no report or is on another machine, and what it works in; unread\n" +
+			"letters; git work that is not committed, or on no remote; anything with a mount in it.",
+		Args: cobra.NoArgs,
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Clean(clean)
+		},
+	}
+	cleanCmd.Flags().BoolVar(&clean.Apply, "apply", false, "remove what is listed")
+	cleanCmd.Flags().BoolVar(&clean.Timer, "timer", false, "what the daily timer does, as HIVE_CLEAN_TIMER says: on (default), dry-run or off")
+	cleanCmd.MarkFlagsMutuallyExclusive("apply", "timer")
+
+	root.AddCommand(coordStart, task, send, inbox, revive, cleanCmd, gateCmd, hook, outpost, droneRun, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

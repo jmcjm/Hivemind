@@ -102,6 +102,48 @@ listener repeats nothing, and reports at its first look whoever is blocked or id
 without looks (no coordinator, a suspended machine) at most 15 minutes count as work or as a wait on
 background shells.
 
+### Retention in hc-hive
+
+`hc-hive clean` covers every front. The timer `hc-hive-clean` runs it once a day; by hand it only lists,
+unless you add `--apply`. A drone is finished when its terminal has ended and `report.md` answers its
+current brief. Its end is the latest of that, the report and the last change of its record.
+
+| What | When it goes |
+|---|---|
+| everything in a finished drone's directory but the files below | `HIVE_CLEAN_TMP_DAYS` (7) after its end |
+| its temporary files, `~/.hc-hive/tmp/<drone>/` | the same |
+| its git worktrees under `HIVE_CLEAN_WORKTREES` | the same |
+| `*.md` at the top of its directory (`report.md`, earlier reports, the brief) and `meta.json` | never; `HIVE_CLEAN_REPORT_DAYS` (30) after its end they move to `archive/<drone>-<date>/` |
+| its mailbox | with that move |
+| read letters (`mail/.archive/`) | `HIVE_CLEAN_REPORT_DAYS` after they were written |
+
+Until the move, `hc-hive revive` still brings the drone back, without its work files.
+
+Never touched:
+
+- a drone that lives, has no report for its brief, runs on another machine, was started on another core, or
+  has a task or revive under way; the output says which, except for those that live;
+- unread letters, and a drone that has some is not moved to the archive;
+- a directory that a live terminal, or a drone that is not finished, was started in or below;
+- git work, unless it is proven to be elsewhere. That takes a clean tree (untracked files count, ignored ones
+  do not) and every commit of `HEAD`, branches, tags and stash on a remote-tracking branch. It holds for
+  every repository, bare one, submodule and worktree in the files that would go;
+- a repository with a worktree outside those files, a worktree that is locked or has submodules, a drone's directory
+  that is a repository itself, and anything with a mount or an unreadable directory in it;
+- everything, while the core does not answer: then nobody can tell who lives. With a setting that is no number
+  of days clean only lists.
+
+The rule is the same for work files, temporary files and worktrees. What it keeps stays with everything beside it in
+the same entry of the drone's directory, and that drone is not moved to the archive. The coordinator gets a letter that names what git, a
+mount or an unreadable directory kept, again only when the list changes. A worktree whose name fits two drones
+(`a-b-x` for `a` and `a-b`) stays until one of them is in the archive.
+
+A drone's `TMPDIR` and `CLAUDE_CODE_TMPDIR` are `~/.hc-hive/tmp/<drone>/`. `hc kill` ends the terminal and
+removes no files; they wait there for clean, so a revived drone finds them. Drones started by an older
+hc-hive, and those on [another machine](remote-drones.md), use that machine's `/tmp`. The path is longer than
+`/tmp`, and a unix socket's may have 107 bytes: a tool that makes sockets deep below `TMPDIR` can run out of them in
+a drone with a long name. Give such a tool a short `TMPDIR` in the brief.
+
 ## The coordinator's context
 
 The coordinator's context runs out first. Every notification, every report and every `CLAUDE.md`
@@ -148,5 +190,12 @@ report and stops. `hive ctx <drone> allow [N|off]` lets it go on. A brief with `
 | `~/.herdr-hive/engines/opencode/hive-drone` | the opencode drone plugin |
 | `~/.herdr-hive/hive.conf`, `accounts.conf` | optional, written by you |
 | `~/.herdr-hive/archive/` | tarballs of pruned drones |
+
+What `hc-hive install` writes is in the [README](../README.md#hc-hive). Its units are
+`~/.config/systemd/user/hc-hive-clean.*` and `hc-hive-<plugin>-<job>.*`, each with a first line that marks it as
+hc-hive's: install removes only units with that line, and leaves a file of yours under one of these names
+as it is. They run beside the `hive-*` units of a hive on the same machine. An install rewrites its units; change
+one with `systemctl --user edit`. The data is in `~/.hc-hive/`, laid out as above, with `tmp/<drone>/` and
+`archive/<drone>-<date>/`.
 
 `HIVE_DIR` moves `~/.herdr-hive` as a whole. Set it the same way for every invocation.

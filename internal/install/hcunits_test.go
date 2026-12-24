@@ -121,6 +121,9 @@ esac`)
 			t.Errorf("%s, not hc-hive's, is now %q", n, got)
 		}
 	}
+	if !exists("hc-hive-clean.timer") || !strings.HasSuffix(b.read(units+"hc-hive-clean.service"), "ExecStart=%h/.local/bin/hc-hive clean --timer\n") {
+		t.Errorf("no clean timer:\n%s", b.log())
+	}
 	if strings.Contains(b.log(), "able --now hive-") || strings.Contains(b.log(), "able --now hc-hive-own") {
 		t.Errorf("a foreign timer was switched:\n%s", b.log())
 	}

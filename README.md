@@ -111,6 +111,16 @@ stay as they are. It creates `~/.herdr-hive`, which holds what both hives share,
 touches no Claude Code settings and no `CLAUDE.md`, so a dotfile manager can
 run it as it is. Running it again is safe.
 
+It also writes and enables systemd user timers, all named `hc-hive-*`: a daily `hc-hive clean`, and the
+jobs of the [plugins](docs/plugin-protocol.md) that `HIVE_PLUGINS` in `~/.hc-hive/hive.conf` names. Run it
+again after a change there. Without a systemd user session it prints the commands for you to schedule.
+
+`hc-hive clean` lists what finished drones left behind and may go; `hc-hive clean --apply` removes it. The
+daily run removes too: a drone's work and temporary files a week after its end. Reports are kept for good.
+`HIVE_CLEAN_TIMER=dry-run` or `off` in `~/.hc-hive/hive.conf` stops that for good; a timer switched off with
+`systemctl --user disable` is on again after the next install
+([what goes when](docs/design.md#retention-in-hc-hive)).
+
 While the coordinator runs, a drone that ends without a report, or runs and gets nowhere, sends it a
 letter that wakes it ([when](docs/design.md#stuck-drones-in-hc-hive)).
 

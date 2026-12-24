@@ -80,6 +80,9 @@
 #      which engine a coord-start picks.
 #  21. a coordinator on opencode (coord-opencode.sh): the same points, and mail after Esc, /new and /undo,
 #      a drone on another machine, and an opencode the coordinator runs itself.
+#  22. retention (clean.sh): finished drones shrink to their reports and move to the archive; live ones,
+#      those without a report, on another machine or of another core, unread letters and git work that is
+#      nowhere else stay.
 #
 # usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
 #                                     every part. A part has a sandbox of its own and needs nothing
@@ -92,7 +95,7 @@ HERE=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 CACHE=${HC_HIVE_CACHE:-${XDG_CACHE_HOME:-$HOME/.cache}/hc-hive-tests}
 
-PARTS=15
+PARTS=16
 if [ $# = 0 ]; then
   source "$ROOT/tests/lib/parallel.sh"
   "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
@@ -1138,6 +1141,7 @@ if part 9; then source "$HERE/stuck.sh"; fi
 if part 10 || part 11; then source "$HERE/remote.sh"; fi
 if part 12 || part 13; then source "$HERE/coord-codex.sh"; fi
 if part 14 || part 15; then source "$HERE/coord-opencode.sh"; fi
+if part 16; then source "$HERE/clean.sh"; fi
 
 echo
 [ "$fails" = 0 ] && { echo "hc-hive suite: all passed"; exit 0; }
