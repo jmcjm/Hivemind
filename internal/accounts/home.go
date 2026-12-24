@@ -3,10 +3,13 @@ package accounts
 import (
 	"bytes"
 	"encoding/json/jsontext"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 )
 
 // A drone runs on the default account (~/.claude with ~/.claude.json) or on a named one: its own
@@ -108,6 +111,7 @@ func EnsureTrusted(home, configDir, cwd string) {
 	if configDir != "" {
 		cfg = filepath.Join(configDir, ".claude.json")
 	}
+	defer lockConfig(cfg)()
 	if real, err := filepath.EvalSymlinks(cfg); err == nil {
 		cfg = real
 	} else if abs, err := filepath.Abs(cfg); err == nil {
@@ -121,7 +125,11 @@ func EnsureTrusted(home, configDir, cwd string) {
 	if projects.kind != kObject {
 		return
 	}
-	entry := projects.setDefault(cwd, &value{kind: kObject})
+	// Claude Code looks a folder up by its real path.
+	if real, err := filepath.EvalSymlinks(cwd); err == nil {
+		cwd = real
+	}
+	entry := projects.setDefault(filepath.Clean(cwd), &value{kind: kObject})
 	if entry.kind != kObject {
 		return
 	}
@@ -143,12 +151,30 @@ func EnsureTrusted(home, configDir, cwd string) {
 	}
 	_, werr := f.Write(bytes.TrimSuffix(b.Bytes(), []byte("\n")))
 	cerr := f.Close()
-	// Atomic swap, but read-modify-write without Claude Code's own lock: whatever a running session
-	// writes between the read above and this rename is lost. A window of milliseconds, entered once
-	// per account and directory: the flag is set once and found set from then on.
 	if werr != nil || cerr != nil || os.Rename(f.Name(), cfg) != nil {
 		os.Remove(f.Name())
 	}
+}
+
+// lockConfig takes the lock under which Claude Code reads and rewrites its config file cfg: the
+// directory <cfg>.lock, beside the link when cfg is one, abandoned once it is 10 s old. Without it a
+// session that saves at the same moment puts back the file it read before our change. After 15 s it
+// goes on without the lock, as Claude Code does.
+func lockConfig(cfg string) (unlock func()) {
+	dir := cfg + ".lock"
+	for until := time.Now().Add(15 * time.Second); time.Now().Before(until); time.Sleep(2 * time.Millisecond) {
+		err := os.Mkdir(dir, 0o777)
+		if err == nil {
+			return func() { os.Remove(dir) }
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			break
+		}
+		if fi, err := os.Stat(dir); err == nil && time.Since(fi.ModTime()) > 10*time.Second {
+			os.Remove(dir)
+		}
+	}
+	return func() {}
 }
 
 func (v *value) setDefault(name string, def *value) *value {
