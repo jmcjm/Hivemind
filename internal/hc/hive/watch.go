@@ -116,7 +116,16 @@ func (e *Env) reconcile(ctx context.Context) {
 	e.eachDrone(ctx, false, func(name string, d *Session, t core.Terminal) {
 		switch {
 		case !t.Live():
-			e.terminalEnded(name, d, t)
+			// A command that ends a drone to start it anew holds this lock, and may have carried it off to
+			// another front since the look above: then there is no such directory.
+			unlock, ok, err := lock.TryFlock(filepath.Join(e.Front.DroneDir(name), ".task.lock"))
+			if err != nil || !ok {
+				return
+			}
+			defer unlock()
+			if now, _ := e.drone(name); now != nil && now.Terminal == d.Terminal && e.ended(name) != d.Terminal {
+				e.terminalEnded(name, d, t)
+			}
 		case bareShell(t):
 			e.diedAlone(name, d, t)
 		default:

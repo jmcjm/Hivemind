@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
@@ -158,6 +159,7 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 	case hiveplugin.EventDroneMoved:
 		from, _ := ev.Data["from"].(string)
 		to, _ := ev.Data["to"].(string)
+		p.reportMoved(p.droneDir(from, ev.Drone.Name), p.droneDir(to, ev.Drone.Name), &warn)
 		if task == "" {
 			return out, nil
 		}
@@ -166,6 +168,40 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 		}
 	}
 	return out, nil
+}
+
+// droneDir is where a drone's files are, spelled as the sync's glob spells it.
+func (p *Plugin) droneDir(front, name string) string {
+	if front == "" || front == "default" {
+		return filepath.Join(p.HiveDir, "drones", name)
+	}
+	return filepath.Join(p.HiveDir, "fronts", front, "drones", name)
+}
+
+// reportMoved tells the sync's records that the drone directory old is now at dir. They go by the report's
+// path: a report they do not know is applied again, and takes the task back to the status it proposed.
+func (p *Plugin) reportMoved(old, dir string, warn io.Writer) {
+	cfg, err := LoadConfig(p.HiveDir)
+	if err != nil || !exists(filepath.Join(cfg.Dir, "sync.state")) {
+		return // no sync runs, or none has yet
+	}
+	unlock, err := lock.Flock(filepath.Join(cfg.Dir, "sync.lock"), time.Minute)
+	if err != nil {
+		say(warn, "clickup-sync is busy, so it may apply the report of %s once more", filepath.Base(dir))
+		return
+	}
+	defer unlock()
+	was, is := filepath.Join(old, "report.md")+" ", filepath.Join(dir, "report.md")+" "
+	for _, n := range []string{"sync.state", "sync.failed", "sync.retry"} {
+		path := filepath.Join(cfg.Dir, n)
+		b, _ := os.ReadFile(path)
+		for _, l := range strings.Split(string(b), "\n") {
+			if stamp, ok := strings.CutPrefix(l, was); ok {
+				addLine(path, is+stamp)
+				dropLine(path, l)
+			}
+		}
+	}
 }
 
 // settledOffline are the collisions a brief's 'Collision checked' lines settle, counted on the task
@@ -221,7 +257,7 @@ func (p *Plugin) moveTask(task, drone, from, to string) error {
 	if err != nil {
 		return err
 	}
-	return c.SetFront(t, tag, fmt.Sprintf("hive move %s (front %s -> %s)", drone, from, to))
+	return c.SetFront(t, tag, fmt.Sprintf(commands("hive move %s (front %s -> %s)"), drone, from, to))
 }
 
 // turnSync runs the sync once a drone ended a turn and returns the outcome it recorded for the

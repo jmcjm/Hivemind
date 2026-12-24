@@ -25,7 +25,8 @@
 #      <front>:coord.
 #   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
 #      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
-#      sync job reading hc-hive's state, and its ct command. The Slack plugin's watch.
+#      sync job reading hc-hive's state, and its ct command. The Slack plugin's watch. move takes a drone
+#      to another front and back, in its conversation, with its ClickUp task (drone.moved).
 #   6. restarts: after hc server stop/start, a SIGKILL of the core, and a SIGKILL of the core, its
 #      holders and every Claude Code, both fronts' coordinators and their drones come back in their
 #      own terminals and conversations (OSC 7577 resume), with Remote Control, working ears on their
@@ -560,6 +561,32 @@ python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["Ext
 check "revive p1" cu hc-hive --front web revive p1
 check "the plugin's keys survive hc-hive's rewrite of p1's meta.json, a stray Extra does not" test "$(json "$W/drones/p1/meta.json" 'd.get("clickup_task"), d.get("modules"), "Extra" in d')" = "('tpl0001', 'docs', False)"
 wait_for 90 idle p1
+check "a move to a front that does not exist is refused" refused_with "unknown front 'nosuch'" hc-hive move p1 nosuch
+psid=$(json "$W/drones/p1/meta.json" 'd["session_id"]'); wait_for 60 mailbox_empty_in "$W" p1
+given=$(stat -c %Y "$W/drones/p1/brief.md")
+check "move p1 to the default front" cu hc-hive move p1 default
+check "p1's directory went along" test -s "$H/drones/p1/report.md" -a ! -e "$W/drones/p1"
+check "its brief is as old as it was, so its report still answers it" test "$(stat -c %Y "$H/drones/p1/brief.md")" = "$given"
+check "it goes on in its conversation, under the default coordinator, with the label of its front" \
+  test "$(term p1 'd["parent"]+" "+d["labels"]["hive.front"]') $(json "$H/drones/p1/meta.json" 'd["session_id"]')" = "$COORD default $psid"
+check "nothing it runs with or is told names the old place" test -z "$(grep -l "$W/drones/p1" "$H/drones/p1/"{meta.json,brief.md,prompt.md})"
+told_paths() { grep -qs "the report goes to $H/drones/p1/report.md" "$H/mail/.archive/"*-coord.json; }
+p1_turn() { grep -qs 'turn ended' "$H/mail/coord/"*-p1.json "$H/mail/.archive/"*-p1.json; }
+check "its ear hears the letter with the new paths" wait_for 60 told_paths
+told_coord() { grep -qs "drone p1 is yours now, moved from front 'web'" "$H/mail/.archive/"*-hc-hive.json; }
+check "the default coordinator is woken by a letter about it" wait_for 60 told_coord
+check "its turn letter goes to the default coordinator" wait_for 60 p1_turn
+check "the web coordinator hears of no death" test -z "$(grep -ls 'died' "$W/mail/coord/"*-p1.json "$W/mail/.archive/"*-p1.json 2>/dev/null)"
+check "its ClickUp task follows (drone.moved)" test "$(json "$FAKE_CU/tasks/tpl0001.json" '",".join(sorted(t["name"] for t in d["tags"] if t["name"].startswith("front-")))')" = front-default
+check "with a comment" grep -q 'hc-hive move p1 (front web -> default)' <<<"$(comments tpl0001)"
+wait_for 90 idle p1
+check "somebody sets the task's status by hand" cu hc-hive ct set tpl0001 --status "in progress"
+check "the next sync" cu hc-hive plugin run clickup sync
+check "  does not apply p1's report again from its new place" test "$(task_status tpl0001)" = "in progress"
+check "and back" cu hc-hive move p1 web
+check "a drone that does not run is only moved" grep -q 'd3 does not run' <<<"$(cu hc-hive move d3 web)"
+check "with its files" test -s "$W/drones/d3/report.md" -a ! -e "$H/drones/d3"
+for t in p1 hive-coord hive-coord-web; do wait_for 90 idle "$t"; done
 # The Slack plugin's job, with the reader's answer from a file: one new message in a conversation of front web.
 cp "$BUILD/hive-slack" "$H/plugins/bin/"
 printf 'HIVE_PLUGINS=clickup,slack\n' >"$H/hive.conf"

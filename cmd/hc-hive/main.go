@@ -225,6 +225,21 @@ func newRoot() *cobra.Command {
 	revive.Flags().StringVar(&ro.Account, "account", "", "the Claude account to go on on (it must see the session: a shared projects/)")
 	revive.Flags().BoolVar(&ro.Force, "force", false, "revive on a named account that has no room")
 
+	var force bool
+	move := &cobra.Command{
+		Use:   "move <drone> <front> [--force]",
+		Short: "hand a drone to another front: its files and mail go along, a running one goes on under that front's coordinator",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Move(args[0], args[1], force)
+		},
+	}
+	move.Flags().BoolVar(&force, "force", false, "also when that loses the turn it is in, a dialog or background work")
+
 	hook := &cobra.Command{
 		Use:    "hook <coord-ear|coord-session|drone-ear|drone-stop|drone-event|drone-deny|resume>",
 		Short:  "a hook of the settings files and plugins hc-hive writes",
@@ -418,7 +433,7 @@ func newRoot() *cobra.Command {
 	cleanCmd.Flags().BoolVar(&clean.Timer, "timer", false, "what the daily timer does, as HIVE_CLEAN_TIMER says: on (default), dry-run or off")
 	cleanCmd.MarkFlagsMutuallyExclusive("apply", "timer")
 
-	root.AddCommand(coordStart, task, send, inbox, revive, accountsCmd, guide, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, move, accountsCmd, guide, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

@@ -85,6 +85,8 @@ func completions(root *cobra.Command) {
 			_ = c.MarkFlagDirname("cwd")
 		case "send":
 			c.ValidArgsFunction = positions((*hive.Env).SendTargets)
+		case "move":
+			c.ValidArgsFunction = positions((*hive.Env).DroneNames, (*hive.Env).FrontNames)
 		case "accounts":
 			c.ValidArgsFunction = func(c *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
 				if !c.Flags().Changed("refresh") {

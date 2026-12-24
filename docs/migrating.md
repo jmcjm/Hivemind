@@ -96,7 +96,14 @@ Look with `gate status`, and close it with `gate force-release <drone> '<reason>
 | `prune`, `clean` | `clean` |
 | `ctx allow` | a letter telling the drone to go on; for a task planned big, `Context: 900k` in its brief |
 | `coord --remote` | `task --on <machine>` |
-| `front add` | `coord-start --front <name>` |
+| `move` | `move`, for a drone on this machine. It refuses one that is in a turn, at a dialog or waiting for background work (`--force`). For one on another machine: a new drone in the other front, from its report |
+| `adopt` | start a new drone with `task`; for a session you talk to yourself, `hc run claude` |
+| `rename` | let the drone report, then start one with the new name from that report |
+| `mute` | nothing: a turn without a report wakes nobody |
+| `schedule` | a systemd timer of your own that runs a script calling `hc-hive send coord` |
+| `front add` | `hc-hive --front <name> coord-start` makes the front |
+| `front describe` | write the one line into `~/.hc-hive/fronts/<name>/description` |
+| `front rm` | `hc kill` its drones and coordinator, then delete `~/.hc-hive/fronts/<name>` |
 | `ct`, `slack`, `gate`, `inbox`, `revive`, `accounts`, `coord-start` | the same |
 
 Settings with the same name and meaning: the rule blocks (`HIVE_RULES_*`), `HIVE_DRONE_DISALLOWED_TOOLS`, `HIVE_GATE_CAPACITY`,

@@ -7,7 +7,7 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-var commandRE = regexp.MustCompile(`(^|[^\w-])hive (ct|send|--front)\b`)
+var commandRE = regexp.MustCompile(`(^|[^\w-])hive (ct|send|move|--front)\b`)
 
 // commands is text with the program that runs the plugin in the commands it names: hc-hive ct … under
 // hc-hive.
