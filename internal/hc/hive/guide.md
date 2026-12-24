@@ -42,6 +42,9 @@ that `task` appends by itself. A brief says:
 `Context: large` turns the drone's context limit off for this task, `Context: 900k` sets it. Use it for one big task,
 not to pile tasks onto one drone.
 
+A Claude Code the human started in a terminal of its own (`hc ls`) becomes a drone with its conversation:
+`hc-hive adopt <name> <terminal>`. Only when the human asks: it runs without permission prompts from then on.
+
 ## Letters, and what to do
 
 | Letter | What to do |

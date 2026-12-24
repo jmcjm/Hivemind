@@ -1,5 +1,5 @@
 # tests/hc-hive/rename.sh — section 23 of test-hc-hive.sh (sourced): a drone gets another name (hc-hive
-# rename).
+# rename), and a Claude Code that somebody started becomes a drone (hc-hive adopt).
 echo "=== 23. rename: a live drone gets another name, whole or not at all"
 D=$H/drones GATE=$SB/herdr-hive
 cx_home "$SB/home/.codex"
@@ -75,3 +75,41 @@ check "a drone that does not run gets a name, too" sb hc-hive rename rb rc
 printf 'HIVE_CLEAN_TMP_DAYS=0\nHIVE_CLEAN_WORKTREES=%s\n' "$SB/trees" >"$H/hive.conf"
 check "clean finds what it left under its names" eval 'test -d "$H/tmp/ra" && sb hc-hive clean --apply >"$SB/clean.txt" && test ! -e "$SB/trees/ra-fix" -a ! -e "$H/tmp/ra" -a ! -e "$H/tmp/rb"'
 : >"$H/hive.conf"
+
+echo "=== 23b. adopt: somebody's Claude Code becomes a drone"
+mkdir "$SB/work/long"; cp "$SB/work/rwork.md" "$SB/work/long/brief.md"
+sb_account alt; sb_trust "$SB/work" "$SB/home/.claude-alt/.claude.json"
+check "a person starts Claude Code in a terminal" sb hc run --bg --name mine --cwd "$SB/work" --no-parent -- claude --model opus 'first words of the person'
+check "another types it into a shell, on another account" sb hc run --bg --name shell --cwd "$SB/work" --no-parent -- bash --norc
+sb hc send shell "CLAUDE_CONFIG_DIR=$SB/home/.claude-alt claude 'words in the shell'" >/dev/null
+check "a third gives it a long turn" sb hc run --bg --name long --cwd "$SB/work" --no-parent -- claude --dangerously-skip-permissions "Read $SB/work/long/brief.md and carry out the task it describes."
+check "a fourth gives it settings of its own" sb hc run --bg --name own --cwd "$SB/work" --no-parent -- claude --settings '{}' 'words with settings'
+spoke() { grep -q "$1" "$SB_API_LOG"; }
+check "they have talked" eval 'wait_for 60 spoke "first words" && wait_for 60 spoke "words in the shell" && wait_for 60 spoke "with settings" && for t in mine shell own; do wait_for 60 idle $t; done'
+MINE=$(term mine 'd["address"]') SHELL_T=$(term shell 'd["address"]')
+check "a drone cannot be adopted" refused "is a drone of front default already" hc-hive adopt x1 rbg
+check "nor a terminal without Claude Code" refused "runs no Claude Code" hc-hive adopt x1 "$(sb hc run --bg --no-parent --json -- sleep 500 | json - 'd["address"]')"
+check "nor a session in its turn" eval 'wait_for 60 working long && refused "in the middle of a turn" hc-hive adopt x1 long'
+check "nor one started with flags a drone cannot keep" refused "started with --settings" hc-hive adopt x1 own
+check "none of that left anything" test ! -e "$D/x1" -a "$(term long 'd["state"]')$(term own 'd["state"]')" = livelive
+check "adopt am mine" sb hc-hive adopt am mine
+check "it is a drone under the coordinator" test "$(place am)" = "am $COORD am live"
+check "  the old terminal is gone" test "$(term "$MINE" 'd["state"]')" = finished
+wait_for 60 back am
+check "  it has a drone's settings and permissions, and its own model" grep -q -- "--dangerously-skip-permissions .*--model opus .*--settings $H/drone-settings.json .*--resume $(sid am)" <<<"$(fg_argv am)"
+check "it is told, and reads it" wait_for 60 got coord 'you are drone am now'
+check "  in the conversation it had" wait_for 60 history 'you are drone am now' 'first words of the person'
+check "its turn letter reaches the coordinator" wait_for 60 turns am
+wait_for 60 idle am
+check "it takes a task" rtask am "FAKE-RUN: printf 'STATUS: DONE\\n' > $D/am/report.md"
+check "  and reports" wait_for 90 acked am
+check "  the first brief it gets" eval 'wait_for 60 idle am && wait_for 60 mailbox_empty am'
+check "hc kill am" sb hc kill am
+check "it can be revived like any drone" sb hc-hive revive am
+check "  in its conversation" wait_for 60 back am
+check "adopt as, from the shell" sb hc-hive adopt as shell
+check "  on the account it had" test "$(json "$D/as/meta.json" 'd["account"]') $(envof as CLAUDE_CONFIG_DIR)" = "alt $SB/home/.claude-alt"
+shell_front() { [ "$(term "$SHELL_T" 'd["state"]+" "+(d["foreground"] or {}).get("name", "")')" = "live bash" ]; }
+check "  and the shell stays" wait_for 20 shell_front || term "$SHELL_T" 'd["state"], d["foreground"], d["argv"]'
+check "  it hears the letter" eval 'wait_for 60 idle as && wait_for 60 mailbox_empty as'
+check "adopt --force takes the one with settings, and says what is gone" grep -q 'without --settings' <<<"$(sb hc-hive adopt ao own --force)"

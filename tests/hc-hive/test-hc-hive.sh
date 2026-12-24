@@ -84,8 +84,9 @@
 #  22. retention (clean.sh): finished drones shrink to their reports and move to the archive; live ones,
 #      those without a report, on another machine or of another core, unread letters and git work that is
 #      nowhere else stay.
-#  23. rename (rename.sh): a live drone gets another name with its mail, gate window and worktrees, or stays as
-#      it was when a step fails; one in a turn or with background work is refused.
+#  23. rename and adopt (rename.sh): a live drone gets another name with its mail, gate window and worktrees,
+#      or stays as it was when a step fails; a Claude Code somebody started, in a terminal or typed into a
+#      shell, goes on as a drone; both refuse to end a turn or background work.
 #
 # usage: test-hc-hive.sh [N/TOTAL]    only part N of the TOTAL the sections are split into; without it,
 #                                     every part. A part has a sandbox of its own and needs nothing
