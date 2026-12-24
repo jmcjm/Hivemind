@@ -219,6 +219,8 @@ func TestCompletion(t *testing.T) {
 		directive string // default ":4"
 	}{
 		{name: "commands", line: []string{"c"}, want: "clean completion coord-start"},
+		{name: "accounts --refresh takes accounts", line: []string{"accounts", "--refresh", ""}, want: "alt default work"},
+		{name: "accounts takes none without it", line: []string{"accounts", ""}, want: ""},
 		{name: "task: a drone of the default front", line: []string{"task", ""}, want: "kafka kestrel"},
 		{name: "task: then the brief file", line: []string{"task", "kafka", ""}, want: "", directive: ":0"},
 		{name: "--front before the command", line: []string{"--front", "ops", "task", ""}, want: "owl"},

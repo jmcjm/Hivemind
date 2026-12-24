@@ -1,5 +1,5 @@
 // The hive at a glance: accounts, every front's mail and drones, the machine gate.
-// Read-only: it runs `hc-hive state --json` and `hive accounts` (both read stored files only)
+// Read-only: it runs `hc-hive state --json` and `hc-hive accounts` (both read stored files only)
 // and reads the swarm files; it never writes, mails, starts or kills anything.
 
 import { View, div } from "gpui-kit";
@@ -30,14 +30,14 @@ async function sh(cmd, args) {
   }
 }
 
-// `hive` and `hc-hive` for the default front. An app started from the desktop may have neither
-// ~/.local/bin (they and the `hc` they call) nor Homebrew's folder (`herdr`, which `hive` needs) in PATH.
+// `hc-hive` for the default front. An app started from the desktop may not have ~/.local/bin (`hc-hive`
+// and the `hc` it calls) or Homebrew's folder in PATH.
 const swarm = (...cmd) => sh("sh", ["-c",
   'export PATH="$PATH:$HOME/.local/bin:/home/linuxbrew/.linuxbrew/bin"; exec env -u HIVE_DIR -u HIVE_FRONT -u HIVE_DRONE "$@"', "sh", ...cmd]);
 
 const reportStatus = (text) => /^STATUS:\s*([A-Z]+)/m.exec(text ?? "")?.[1] ?? "";
 
-// accounts.conf: the thresholds the panel shows; the ranking itself comes from `hive accounts`.
+// accounts.conf: the thresholds the panel shows; the ranking itself comes from `hc-hive accounts`.
 function parseConf(text) {
   const accounts = {};
   for (const raw of (text ?? "").split("\n")) {
@@ -54,7 +54,7 @@ function parseConf(text) {
   return accounts;
 }
 
-// The account a spawn would take: the row `hive accounts` marks SELECTED.
+// The account a spawn would take: the row `hc-hive accounts` marks SELECTED.
 function selected(table) {
   for (const line of (table ?? "").split("\n")) if (line.includes("SELECTED")) return line.trim().split(/\s+/)[0];
   return null;
@@ -83,7 +83,7 @@ function tidyReset(text) {
 }
 
 // A weekly limit as it stands now: one whose reset has passed since the measurement is at 0%, as
-// `hive accounts` counts it.
+// `hc-hive accounts` counts it.
 function limit(pct, reset, resetText) {
   if (pct != null && reset && reset <= now()) return { pct: 0, reset: "" };
   return { pct, reset: tidyReset(resetText) };
@@ -171,7 +171,7 @@ export default class Hive extends View {
     const tui = `${H}/.herdr-hive`;
     const [hcState, table, cache, conf, hiveConf, log, queue, frontList] = await Promise.all([
       swarm("hc-hive", "state", "--json"),
-      swarm("hive", "accounts"),
+      swarm("hc-hive", "accounts"),
       readTextFile(`${tui}/usage-cache.json`),
       readTextFile(`${tui}/accounts.conf`),
       readTextFile(`${tui}/hive.conf`),
@@ -238,7 +238,7 @@ export default class Hive extends View {
     }
     const c = parseConf(conf);
     const pick = selected(table.stdout);
-    if (!pick && table.code !== 0) errors.push(`hive accounts: ${(table.stderr || "failed").trim().split("\n")[0]}`);
+    if (!pick && table.code !== 0) errors.push(`hc-hive accounts: ${(table.stderr || "failed").trim().split("\n")[0]}`);
     const names = [...new Set([...Object.keys(c), ...Object.keys(usage)])];
     const accounts = names.filter((n) => !c[n]?.disabled).map((n) => {
       const u = usage[n] ?? {};

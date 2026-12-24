@@ -120,7 +120,7 @@ A drone can run on another Claude Code login: `hive spawn <name> --account alt` 
 `~/.claude-alt`. With `~/.herdr-hive/accounts.conf`, hive picks the account with room for every
 spawn. Copy `~/.claude/skills/hivemind/accounts.conf.example` to get started.
 `hive accounts --refresh` measures the accounts and `hive accounts --pick` says which one a spawn
-would take. How to set up an account directory, the selection rules and the traps are all in
+would take; `hc-hive accounts` is the same command for `hc-hive`. How to set up an account directory, the selection rules and the traps are all in
 [SKILL.md](../skill/SKILL.md#several-claude-code-accounts--spreading-the-swarm-over-subscriptions).
 
 ## Watching outside sources

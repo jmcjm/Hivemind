@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# tests/accounts/test-accounts.sh [path-to-hive]
-# Tests of 'hive accounts' and of the account a spawn or revive lands on.
+# tests/accounts/test-accounts.sh [path-to-hive-or-hc-hive]
+# Tests of the accounts command, the same for hive and hc-hive, and of the account a spawn or revive of
+# hive lands on (hc-hive's starts are in tests/hc-hive, against a real core). The panel parser alone is
+# tested through hive's hidden command; for hc-hive its table is internal/accounts/panel_test.go.
 # Nothing real runs: tmux is the stand-in in fake-bin/, herdr the one in ../fake-herdr/, HOME and
 # HIVE_DIR are throwaway directories, and the /usage panels are fixtures — captured with the machine's
 # own lines replaced (fixtures/panel-*.txt): two from Claude Code 2.1.294, which still had a session
@@ -25,7 +27,9 @@ fi
 PART=$2; shift 2
 part() { [ "$1" -le "$PARTS" ] || { echo "part $1 of $PARTS never runs" >&2; exit 2; }; [ "$PART" = "$1" ]; }
 . "$ROOT/tests/lib/env.sh"
-if [ -n "${1:-}" ]; then HIVE="$(readlink -f "$1")"; hive_skill_dir "$ROOT" "$(dirname "$HIVE")" >/dev/null || exit 2
+HC=""
+if [ -n "${1:-}" ] && [ "$(basename "$1")" = hc-hive ]; then HIVE="$(readlink -f "$1")"; HC=1
+elif [ -n "${1:-}" ]; then HIVE="$(readlink -f "$1")"; hive_skill_dir "$ROOT" "$(dirname "$HIVE")" >/dev/null || exit 2
 else HIVE="$(hive_skill_dir "$ROOT")/hive" || exit 2; fi
 [ -x "$HIVE" ] || { echo "not executable: $HIVE" >&2; exit 2; }
 echo "testing: $HIVE"
@@ -38,6 +42,8 @@ export TZ=Europe/Berlin
 export HOME="$T/home" HIVE_DIR="$T/hive" FAKE_TMUX_DIR="$T/tmux" FAKE_PANELS="$T/panels" FAKE_HERDR_LOG="$T/herdr.log"
 export PATH="$HERE/fake-bin:$ROOT/tests/fake-herdr:$PATH"
 unset HIVE_ACCOUNT CLAUDE_CONFIG_DIR HIVE_DRONE HIVE_FRONT HERDR_PANE_ID HERDR_HIVE_ROLE HIVE_COORD_PANE NO_COLOR
+PROG="$(basename "$HIVE")"
+[ -z "$HC" ] || export HIVE_SHARED_DIR="$HIVE_DIR"   # where hc-hive keeps accounts.conf and the cache
 export HIVE_USAGE_TIMEOUT=5     # seconds per measurement step; the hang tests lower it
 
 # --- assertions -------------------------------------------------------------
@@ -133,6 +139,7 @@ EOF
 }
 if part 1; then
 # =============================================================================
+if [ -z "$HC" ]; then # hive only
 section "parser — the /usage panel"
 world
 parse() { run "$HIVE" _usage-parse "$1" "$2"; }
@@ -221,6 +228,7 @@ printf '   Current session\n\n   Current week (all models)\n   █   34%% used\n
 parse "$T/p.txt" "$(at '2026-10-08 10:00')"
 eq "a section whose percentage has not loaded is refused" 1 "$RC"
 has "the section without a percentage is named"  'no percentage under "Current session"' "$ERR"
+fi
 
 # =============================================================================
 section "accounts.conf"
@@ -230,8 +238,10 @@ eq "no accounts.conf: hive accounts fails"       1 "$RC"
 has "no accounts.conf: says so"                  "no config at $HIVE_DIR/accounts.conf" "$ERR"
 has "no accounts.conf: prints the format"        "account alt      prio=1  week_threshold=80" "$ERR"
 has "no accounts.conf: says the threshold is weekly" "The threshold is on the weekly limit" "$ERR"
+if [ -z "$HC" ]; then # hive only
 has "no accounts.conf: gives the command that copies the shipped example" \
     "cp $(dirname "$HIVE")/accounts.conf.example $HIVE_DIR/accounts.conf" "$ERR"
+fi
 
 conf <<'EOF'
 max_age = 10
@@ -268,9 +278,9 @@ eq "an accounts.conf that is not text: fails"    1 "$RC"
 has "an accounts.conf that is not text: says so" "$HIVE_DIR/accounts.conf cannot be read" "$ERR"
 hasnt "an accounts.conf that is not text: no Python traceback" "Traceback" "$ERR"
 
-# the example shipped next to hive must stay a config hive accepts
+# the shipped example must stay a config hive accepts
 account_home alt alt@example.com
-cp "$(dirname "$HIVE")/accounts.conf.example" "$HIVE_DIR/accounts.conf"
+cp "$ROOT/skill/accounts.conf.example" "$HIVE_DIR/accounts.conf"
 run "$HIVE" accounts
 eq "the shipped accounts.conf.example is accepted" 0 "$RC"
 like "the example: its first account, to 80% of its week" '^alt +claude +1 +week 80% +alt@' "$(row alt)"
@@ -290,7 +300,7 @@ eq "defaults: accepted"                          0 "$RC"
 like "no prio: first line is prio 1, threshold week 90%" '^beta +claude +1 +week 90% +beta@' "$(row beta)"
 like "no prio: second line is prio 2; week 85% hard" '^alpha +claude +2 +week 85% hard +alpha@' "$(row alpha)"
 like "a session threshold is shown next to the weekly one" '^gamma +claude +3 +week 70%, session 95% +gamma@' "$(row gamma)"
-has "never measured: says so"                    "usage: never measured — run: hive accounts --refresh" "$OUT"
+has "never measured: says so"                    "usage: never measured — run: $PROG accounts --refresh" "$OUT"
 like "never measured: no data, and the best blind guess is marked" 'no data <- SELECTED$' "$(row beta)"
 
 # =============================================================================
@@ -553,14 +563,16 @@ run "$HIVE" accounts --pick
 like "pick after refresh: the only account with room" '^default — prio 3' "$OUT"
 eq "pick on a fresh cache measures nothing"      3 "$(sessions)"
 
-# 'hive usage' is folded into 'hive accounts': gone like any unknown command, with the way there.
 n=$(sessions)
+if [ -z "$HC" ]; then # hive only
+# 'hive usage' is folded into 'hive accounts': gone like any unknown command, with the way there.
 run "$HIVE" usage --account alpha --timeout 5
 eq "hive usage is gone: exit 1"                1 "$RC"
 eq "hive usage is gone: nothing on stdout"     "" "$OUT"
 eq "hive usage is gone: one line"              1 "$(printf '%s\n' "$ERR" | wc -l)"
 has "hive usage is gone: points to hive accounts" "hive accounts --refresh <account>" "$ERR"
 eq "hive usage is gone: nothing is measured"   "$n" "$(sessions)"
+fi
 # Its job: one account measured on demand, in hive's own directory, the others left alone.
 run "$HIVE" accounts --refresh alpha
 eq "refresh one account: exit 0"               0 "$RC"
@@ -803,7 +815,7 @@ eq "a hive killed mid-measurement leaves no session behind" 3 "$(kills)"
 eq "a hive killed mid-measurement leaves no temp files"  0 "$(find "$T/tmp" -mindepth 1 | wc -l)"
 
 fi # part 3
-if part 4; then
+if part 4 && [ -z "$HC" ]; then
 # =============================================================================
 section "spawn and revive (stand-in herdr)"
 world
@@ -986,6 +998,7 @@ if part 1; then
 # =============================================================================
 section "week only — a /usage panel without a session limit"
 world
+if [ -z "$HC" ]; then # hive only
 # Claude Code dropped the 5-hour session limit: the panel has "Current week (all models)" and no
 # "Current session". That is no session limit, not a failed measurement.
 parse "$HERE/fixtures/panel-week-only.txt" "$(at '2026-11-04 15:40')"
@@ -1009,6 +1022,7 @@ eq "rate limited per model: no per-model week" none "$(jmodels <<<"$OUT")"
 printf '   Current session\n   Rate limited until 4:48pm\n\n   Current week (all models)\n   █   34%% used\n' > "$T/p.txt"
 parse "$T/p.txt" "$(at '2026-11-04 15:40')"
 eq "a session section that is there must still carry its percentage" 1 "$RC"
+fi
 
 # The rule: the first account runs to 100% of its week; then the second, to 80% of its week, hard.
 weekly() { conf <<'EOF'
@@ -1071,12 +1085,14 @@ hasnt "week-only refresh: nothing failed"        "not understood" "$ERR$OUT"
 like "week-only refresh: the per-model column"  '^ACCOUNT .* WEEK RESET +WEEK \(Fable\) +STATUS$' "$(sed -n 2p <<<"$OUT")"
 like "week-only refresh: alpha read"           "^alpha .* 60% +$WEEK_IN_3D_SHOWN +77%, resets Nov 01 01:00 +available <- SELECTED\$" "$(row alpha)"
 like "week-only refresh: default over its hard 80%" '^default .* 85% .* over threshold: week \(hard\)$' "$(row default)"
+if [ -z "$HC" ]; then # hive only
 spawned() { grep -cE '^(workspace|tab) create' "$FAKE_HERDR_LOG" || true; }
 run "$HIVE" spawn w1
 eq "week-only: spawn lands on the first account" alpha "$(meta_account w1)"
 run "$HIVE" spawn w2 --account default
 eq "week-only: a named account over its hard 80% is refused" 1 "$RC"
 has "week-only: and says why"                    "spawn: account default has no room (over threshold: week (hard))" "$ERR"
+fi
 
 # =============================================================================
 section "per-model weekly limits — the model_weeks of the cache"

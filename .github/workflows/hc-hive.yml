@@ -43,6 +43,9 @@ on:
       - "internal/tmpfile/**"
       - "internal/usage/**"
       - "tests/hc-hive/**"
+      - "tests/accounts/**"
+      - "tests/fakes/codex/**"
+      - "tests/lib/**"
       - "tests/plugins/hive-echo"
       - "tests/completion/tab.zsh"
       - ".github/workflows/hc-hive.yml"
@@ -82,6 +85,9 @@ on:
       - "internal/tmpfile/**"
       - "internal/usage/**"
       - "tests/hc-hive/**"
+      - "tests/accounts/**"
+      - "tests/fakes/codex/**"
+      - "tests/lib/**"
       - "tests/plugins/hive-echo"
       - "tests/completion/tab.zsh"
       - ".github/workflows/hc-hive.yml"
@@ -118,6 +124,10 @@ jobs:
         run: |
           go build -trimpath -ldflags "-s -w" -o hc-hive_linux_amd64 ./cmd/hc-hive
           grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
+      - name: accounts suite (measurement through a stand-in tmux, the table, the pick)
+        run: |
+          mkdir bin && cp hc-hive_linux_amd64 bin/hc-hive
+          tests/accounts/test-accounts.sh bin/hc-hive
 
   sandbox:
     runs-on: ubuntu-24.04

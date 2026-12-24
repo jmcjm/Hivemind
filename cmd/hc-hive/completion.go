@@ -85,6 +85,13 @@ func completions(root *cobra.Command) {
 			_ = c.MarkFlagDirname("cwd")
 		case "send":
 			c.ValidArgsFunction = positions((*hive.Env).SendTargets)
+		case "accounts":
+			c.ValidArgsFunction = func(c *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
+				if !c.Flags().Changed("refresh") {
+					return nil, noFiles
+				}
+				return offer(c, (*hive.Env).AccountNames)
+			}
 		case "gate":
 			c.ValidArgsFunction = gateWords
 		case "hook":

@@ -16,6 +16,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/gate"
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
 	"github.com/jmcjm/Hivemind/internal/plugin"
@@ -307,6 +308,32 @@ func newRoot() *cobra.Command {
 	// A description is free text: nothing after the subcommand is read as a flag.
 	gateCmd.Flags().SetInterspersed(false)
 
+	var ac accounts.Command
+	accountsCmd := &cobra.Command{
+		Use:   "accounts [--refresh [account...]] [--pick]",
+		Short: "the accounts of accounts.conf: limits, resets, and the one a new drone takes",
+		Long: "The accounts of accounts.conf with their weekly limits as last measured, when these reset, and the one a\n" +
+			"new drone without --account starts on (SELECTED). --refresh measures every enabled account now, or only\n" +
+			"the accounts named after it, also one accounts.conf does not list. --pick prints what a new drone would\n" +
+			"take and why; it measures first when the last measurement is older than max_age.",
+		Args: func(_ *cobra.Command, args []string) error {
+			ac.Names = args
+			if why := ac.CheckArgs(); why != "" {
+				return &hive.ExitError{Code: 2, Msg: why}
+			}
+			return nil
+		},
+		RunE: func(c *cobra.Command, _ []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Accounts(ac)
+		},
+	}
+	accountsCmd.Flags().BoolVar(&ac.Refresh, "refresh", false, "measure every enabled account now, or only the accounts named after it")
+	accountsCmd.Flags().BoolVar(&ac.Pick, "pick", false, "the account a new drone would take, and why")
+
 	ver := &cobra.Command{
 		Use:   "version",
 		Short: "print the version",
@@ -375,7 +402,7 @@ func newRoot() *cobra.Command {
 	cleanCmd.Flags().BoolVar(&clean.Timer, "timer", false, "what the daily timer does, as HIVE_CLEAN_TIMER says: on (default), dry-run or off")
 	cleanCmd.MarkFlagsMutuallyExclusive("apply", "timer")
 
-	root.AddCommand(coordStart, task, send, inbox, revive, cleanCmd, gateCmd, hook, outpost, droneRun, installCmd(), ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, accountsCmd, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

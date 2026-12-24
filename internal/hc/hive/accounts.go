@@ -18,7 +18,21 @@ import (
 // usage cache and its lock, and the directory /usage is measured in. Limits belong to a Claude
 // account, not to a hive, so both hives read and refresh one cache.
 func (e *Env) accountsEngine() *accounts.Engine {
-	return accounts.New(e.SharedCfg, e.Shared, "", e.Err)
+	acc := accounts.New(e.SharedCfg, e.Shared, "", e.Err)
+	acc.Prog = "hc-hive"
+	return acc
+}
+
+// Accounts is the accounts command: the table, a measurement, or the pick.
+func (e *Env) Accounts(c accounts.Command) error {
+	err := e.accountsEngine().Run(e.Out, c)
+	if err == nil {
+		return nil
+	}
+	if _, print := accounts.ExitCode(err); print {
+		return Die("%v", err)
+	}
+	return &ExitError{Code: 1} // said already
 }
 
 // pickAccount resolves the account a new drone starts on and returns its label and config dir

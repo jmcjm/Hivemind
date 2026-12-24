@@ -3,10 +3,8 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -77,67 +75,28 @@ func badArgs(c *cobra.Command, prefix string) {
 }
 
 func accountsCmd(app *App) *cobra.Command {
-	var refresh, pick bool
+	var o accounts.Command
 	c := &cobra.Command{
 		Use:   "accounts [--refresh [account...]] [--pick]",
 		Short: "accounts table and the one a spawn takes",
 		RunE: func(cmd *cobra.Command, names []string) error {
-			e := app.Accounts()
-			if len(names) > 0 {
-				return refreshNamed(app, e, cmd, names)
-			}
-			conf, err := e.Check()
-			if err != nil {
-				return engineExit(err, 1)
-			}
-			if refresh || pick {
-				stop := e.Sessions.OnSignal(nil)
-				defer stop()
-			}
-			if refresh {
-				if err := e.Refresh(true); err != nil {
-					return engineExit(err, 1)
-				}
-			}
-			out := cmd.OutOrStdout()
-			if pick {
-				// The spawn's own answer, measurement included, not the table's reading of an old cache.
-				if pinned := app.Config.String("HIVE_ACCOUNT", ""); pinned != "" {
-					fmt.Fprintf(out, "%s — HIVE_ACCOUNT pins it; the automatic selection is off\n", accounts.Label(pinned))
-					return nil
-				}
-				name, reason, err := e.Pick("", "")
-				if err != nil {
-					return engineExit(err, 1)
-				}
-				fmt.Fprintf(out, "%s — %s\n", name, reason)
-				return nil
-			}
-			if refresh { // the table reads the config again after a measurement, as bash did
-				if conf, err = e.Check(); err != nil {
-					return engineExit(err, 1)
-				}
-			}
-			printTable(app, out, conf, e.LoadCache())
-			return nil
+			o.Names = names
+			return engineExit(app.Accounts().Run(cmd.OutOrStdout(), o), 1)
 		},
 		ValidArgsFunction: func(cmd *cobra.Command, _ []string, _ string) ([]cobra.Completion, cobra.ShellCompDirective) {
-			if !refresh {
+			if !o.Refresh {
 				return nil, noFiles
 			}
 			return accountCandidates(app, cmd)
 		},
 	}
-	c.Flags().BoolVar(&refresh, "refresh", false, "measure every enabled account now, or only the accounts named after it")
-	c.Flags().BoolVar(&pick, "pick", false, "the account a spawn would take, and why")
+	c.Flags().BoolVar(&o.Refresh, "refresh", false, "measure every enabled account now, or only the accounts named after it")
+	c.Flags().BoolVar(&o.Pick, "pick", false, "the account a spawn would take, and why")
 	badArgs(c, "accounts")
-	// Account names are taken after --refresh only; anything else is refused as before.
 	c.Args = func(_ *cobra.Command, args []string) error {
-		switch {
-		case len(args) > 0 && !refresh:
-			return &ExitError{Code: 2, Msg: "accounts: unknown argument " + args[0]}
-		case len(args) > 0 && pick:
-			return &ExitError{Code: 2, Msg: "accounts: unknown argument " + args[0] + " (account names go with --refresh, not with --pick)"}
+		o.Names = args
+		if why := o.CheckArgs(); why != "" {
+			return &ExitError{Code: 2, Msg: why}
 		}
 		return nil
 	}
@@ -157,72 +116,6 @@ func removedUsageCmd() *cobra.Command {
 	}
 	markSkipSetup(c)
 	return c
-}
-
-// normalAccount maps "default" to "", the default account's name in accounts.conf.
-// printTable writes the accounts table to out.
-func printTable(app *App, out io.Writer, conf *accounts.Conf, cache *accounts.Cache) {
-	_, noColor := os.LookupEnv("NO_COLOR")
-	noColor = noColor && os.Getenv("NO_COLOR") != ""
-	accounts.Table(out, conf, cache, accounts.TableOptions{
-		Color:  out == os.Stdout && isTerminal(os.Stdout) && !noColor,
-		Pinned: app.Config.String("HIVE_ACCOUNT", ""),
-		Home:   app.Config.Home,
-		Now:    time.Now().Unix(),
-	})
-}
-
-// refreshNamed is `hive accounts --refresh <account>...`: the named accounts measured now, the
-// table when accounts.conf exists, and a line for each named account the table does not show
-// (not in accounts.conf, or disabled there): what `hive usage --account` used to answer. Such an
-// account is measured without accounts.conf, and its numbers never make it pickable.
-func refreshNamed(app *App, e *accounts.Engine, cmd *cobra.Command, names []string) error {
-	only := make([]string, 0, len(names))
-	for _, n := range names {
-		if !accounts.ValidName(n) {
-			return &ExitError{Code: 1, Msg: "accounts: '" + n + "' is not an account name: [a-z0-9][a-z0-9_-]{0,31}"}
-		}
-		if n = accounts.Label(normalAccount(n)); !slices.Contains(only, n) {
-			only = append(only, n)
-		}
-	}
-	stop := e.Sessions.OnSignal(nil)
-	defer stop()
-	if err := e.RefreshAccounts(only); err != nil {
-		return engineExit(err, 1)
-	}
-	out := cmd.OutOrStdout()
-	conf := &accounts.Conf{}
-	if e.Exists() {
-		c, err := e.Check()
-		if err != nil {
-			return engineExit(err, 1)
-		}
-		conf = c
-	}
-	cache := e.LoadCache()
-	if len(conf.Accounts) > 0 {
-		printTable(app, out, conf, cache)
-	}
-	now := time.Now().Unix()
-	for _, n := range only {
-		where := " (not in accounts.conf)"
-		if a, ok := conf.Find(n); ok {
-			if !a.Disabled {
-				continue
-			}
-			where = " (disabled in accounts.conf)"
-		}
-		fmt.Fprintf(out, "%s%s: %s\n", n, where, accounts.Describe(cache.Get(n), now))
-	}
-	return nil
-}
-
-func normalAccount(a string) string {
-	if a == "default" {
-		return ""
-	}
-	return a
 }
 
 // usageParseCmd is `hive _usage-parse <file> [epoch]`: the panel parser on its own, for the tests.
