@@ -32,13 +32,17 @@ chmod 500 "$D/cdone/work/cache"
 echo old >"$D/cdone/report.20260101-000000.md"; echo more >"$D/cdone/findings.md"; echo jar >"$D/cdone/out.jar"
 
 # What must stay: each kind in an entry of its own in crepo's directory.
-KEEP="nowhere untracked detached tagged stashed bare submodule linked unreadable holder"
-for k in untracked detached tagged stashed holder pushed; do g clone "$O" "$R/$k"; done
+KEEP="nowhere untracked detached tagged stashed bare submodule linked unreadable holder rebasing"
+for k in untracked detached tagged stashed holder rebasing pushed; do g clone "$O" "$R/$k"; done
 g init "$R/nowhere"; one "$R/nowhere"
 echo x >"$R/untracked/new"
 g -C "$R/detached" checkout --detach; one "$R/detached"; g -C "$R/detached" checkout -b x origin/main; g -C "$R/detached" checkout --detach HEAD@{1}
 one "$R/tagged"; g -C "$R/tagged" tag t; g -C "$R/tagged" reset --hard origin/main
 echo x >"$R/stashed/f"; g -C "$R/stashed" add f; g -C "$R/stashed" stash
+# Paused on a pushed commit, with the only copy of a change set aside by --autostash.
+echo 1 >"$SB/repo/f"; g -C "$SB/repo" add f; g -C "$SB/repo" commit -m two; g -C "$SB/repo" push; g -C "$R/rebasing" pull
+echo 2 >"$R/rebasing/f"; GIT_SEQUENCE_EDITOR='sed -i 1ibreak' g -C "$R/rebasing" rebase -i --autostash HEAD~1
+check "a rebase is paused, and nothing shows" test -s "$R/rebasing/.git/rebase-merge/autostash" -a -z "$(git -C "$R/rebasing" status --porcelain)"
 g clone --bare "$O" "$R/bare"
 g clone "$O" "$SB/super"; g -C "$SB/super" submodule add "$O" sub; g -C "$SB/super" commit -m sub; g -C "$SB/super" push origin HEAD:super
 g clone -b super --recurse-submodules "$O" "$R/submodule"

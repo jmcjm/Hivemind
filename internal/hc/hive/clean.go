@@ -547,7 +547,14 @@ func saved(p string) (linked []string, err error) {
 			return fmt.Errorf("%s: %v", w, err)
 		}
 		// A linked worktree answers for what it has checked out, a repository or a submodule for all it has.
-		if own, common, _ := strings.Cut(out, "\n"); own != common {
+		own, common, _ := strings.Cut(out, "\n")
+		// A paused rebase or merge may hold changes set aside with --autostash, which no ref names.
+		for _, n := range []string{"rebase-merge", "rebase-apply", "MERGE_AUTOSTASH"} {
+			if exists(filepath.Join(own, n)) {
+				return fmt.Errorf("%s: a rebase or merge is under way", w)
+			}
+		}
+		if own != common {
 			linked = append(linked, w)
 			return pushed(w, "HEAD")
 		}
@@ -604,10 +611,12 @@ func mounted(p string) error {
 	if err != nil {
 		return err
 	}
+	p = realPath(p)
 	plain := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
 	for _, l := range strings.Split(string(b), "\n") {
 		if f := strings.Fields(l); len(f) > 4 {
-			if at := plain.Replace(f[4]); within(at, p) {
+			// Compared as text: the kernel gives real paths, and asking for one of a dead mount hangs.
+			if at := plain.Replace(f[4]); at == p || strings.HasPrefix(at, p+"/") {
 				return fmt.Errorf("something is mounted at %s", at)
 			}
 		}
@@ -637,11 +646,16 @@ func removeWorktree(p string) error {
 	return err
 }
 
+// gitLimit is how long one git command may take.
+var gitLimit = 5 * time.Minute
+
+// git runs git in dir, without the repository's hooks and without writing its index for a mere look.
 func git(dir string, args ...string) (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), gitLimit)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.fsmonitor=false"}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
 	cmd.Dir = dir
+	cmd.WaitDelay = time.Second // a child of git's that hangs still holds the pipe
 	// A GIT_DIR of the caller would answer for another repository.
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool { return strings.HasPrefix(kv, "GIT_") })
 	out, err := cmd.Output()
