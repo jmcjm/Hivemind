@@ -112,7 +112,7 @@ check "it goes again" sb hc machine rm box2
 down_file() { ls "$H"/.link-*.down >/dev/null; }
 check "the ear notices" wait_for 60 down_file
 echo $(($(date +%s) - 200)) >"$(ls "$H"/.link-*.down)" # as if two minutes had passed
-check "the coordinator is told" wait_for 60 read_letter hc-hive link 'machine box does not answer: far1, far2; 1 letter(s) wait here'
+check "the coordinator is told" wait_for 60 read_letter hc-hive link 'machine box does not answer: far1, far2; 1 letter(s) to them not known to be read'
 check "far2 finishes on its own" wait_for 60 has_file "$OUT/drones/far2/report.md"
 join_line
 check "the line comes back" wait_for 60 connected
@@ -361,6 +361,8 @@ check "no claude there" refused 'no claude in PATH there' hc-hive task far5 "$SB
 printf '#!/bin/sh\nexec env -u ANTHROPIC_API_KEY %s "$@"\n' "$real" >"$SB/box/bin/claude"; chmod +x "$SB/box/bin/claude"
 check "no login there" refused 'is not logged in there' hc-hive task far5 "$SB/work/far1.md"
 ln -sf "$real" "$SB/box/bin/claude"
+sb_ask_bypass "$SB/box/home/.claude-alone"
+check "nobody accepted the bypass mode there" refused "on account alone: run CLAUDE_CONFIG_DIR=$SB/box/home/.claude-alone claude" hc-hive task far5 "$SB/work/far1.md" --account alone
 cut_line; wait_for 30 disconnected
 check "a machine that does not answer" refused 'does not answer' hc-hive task far5 "$SB/work/far1.md"
 check "nor a revive" refused 'does not answer' hc-hive revive far5

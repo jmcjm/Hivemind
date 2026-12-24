@@ -1,6 +1,7 @@
 package hive
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -59,7 +60,28 @@ func (e *Env) pickAccount(name string, o TaskOptions) (label, dir string, err er
 	if err != nil {
 		return "", "", Die("task: %v — nothing started", err)
 	}
+	if err := e.bypassAccepted(label, dir, cwdOr(o.Cwd)); err != nil {
+		return "", "", Die("task: %v — nothing started", err)
+	}
 	return label, dir, nil
+}
+
+// bypassAccepted refuses an account on which Claude Code would stop at its question about the bypass
+// permissions mode before a drone's first turn. The answer is a person's: hc-hive never gives it.
+func (e *Env) bypassAccepted(label, dir, cwd string) error {
+	if accounts.BypassAccepted(e.Machine.Home, dir, cwd) {
+		return nil
+	}
+	settings := cmp.Or(dir, filepath.Join(e.Machine.Home, ".claude")) + "/settings.json"
+	return fmt.Errorf("nobody has accepted Claude Code's bypass permissions mode, in which drones run, on account %s: run %s --dangerously-skip-permissions once in a terminal on the drone's machine and accept it, or put \"skipDangerousModePermissionPrompt\": true into %s there", label, claudeOn(dir), settings)
+}
+
+// claudeOn is what a person types to run claude on the account with this config dir.
+func claudeOn(dir string) string {
+	if dir == "" {
+		return "claude"
+	}
+	return "CLAUDE_CONFIG_DIR=" + dir + " claude"
 }
 
 // onAccount is the command line of a Claude Code on the account with this config dir. On the

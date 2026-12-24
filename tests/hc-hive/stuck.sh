@@ -25,14 +25,20 @@ stask() { # stask <drone> <brief line> [task options]
   sb hc-hive task "$n" "$SB/work/$n.md" "$@"
 }
 stuck() { letter_in "$1" stuck "${2:-}"; } # stuck <drone> [<text>]: how many such letters came from it
-# An account on which nobody has accepted the bypass mode: Claude Code asks before it does anything.
+# An account on which nobody has approved the API key: Claude Code asks before it does anything.
 sb_account raw
-printf '{"autoUpdates":false}\n' >"$SB/home/.claude-raw/settings.json"
-sed -i 's/"bypassPermissionsModeAccepted":true,//' "$SB/home/.claude-raw/.claude.json"
+sed -i 's/"customApiKeyResponses":{[^}]*},//' "$SB/home/.claude-raw/.claude.json"
+sb_account asks
+sb_ask_bypass "$SB/home/.claude-asks"
+# Claude Code looks a folder's trust up by its real path.
+mkdir "$SB/real"; ln -s real "$SB/link"
 check "a coordinator comes up" coord_up
+check "a task on an account that would ask about the bypass mode is refused" \
+  eval '! stask sno "FAKE-RUN: true" --account asks --force 2>"$SB/refusal.txt" && grep -q "on account asks: run CLAUDE_CONFIG_DIR=$SB/home/.claude-asks claude --dangerously-skip-permissions" "$SB/refusal.txt"'
+check "  before anything of it is there" test ! -e "$H/drones/sno"
 check "task sraw, which stops at a dialog before its first turn" stask sraw 'FAKE-RUN: true' --account raw --force
 check "task sask, which asks the person a question" stask sask 'FAKE-ASK: which way to go'
-check "task sidle, whose turn ends without a report" stask sidle 'FAKE-RUN: true'
+check "task sidle, in a directory behind a link, whose turn ends without a report" stask sidle 'FAKE-RUN: true' --cwd "$SB/link/"
 check "task soc, the same on opencode" stask soc 'FAKE-RUN: true' --engine opencode --model standin/fake-1
 check "task sxbg, on codex, whose turn ends beside a background shell" stask sxbg 'FAKE-BG: sleep 500' --engine codex
 check "task sxwork, one long turn on codex" stask sxwork 'FAKE-THINK: 280' --engine codex

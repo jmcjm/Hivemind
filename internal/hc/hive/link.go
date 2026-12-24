@@ -492,7 +492,7 @@ func (e *Env) lineState(l *link, active []string, failure error) {
 	name, who := l.name(drones), strings.Join(active, ", ")
 	if failure == nil {
 		if told {
-			e.tellCoord("hc-hive", KindLink, name+" answers again: "+who, fmt.Sprintf("It did not since %s. Letters go both ways again; none was lost.", since.Format(mail.TSLayout)))
+			e.tellCoord("hc-hive", KindLink, name+" answers again: "+who, fmt.Sprintf("It did not since %s. Letters go both ways again; none was lost.", since.Format(mail.TimeLayout)))
 		}
 		if err == nil {
 			os.Remove(path)
@@ -504,8 +504,8 @@ func (e *Env) lineState(l *link, active []string, failure error) {
 		if gone {
 			what = "is gone from hc"
 		}
-		told = e.tellCoord("hc-hive", KindLink, fmt.Sprintf("machine %s %s: %s; %d letter(s) wait here", name, what, who, len(l.pending(active))),
-			fmt.Sprintf("Exchanges of mail fail since %s: %v. The drones there may well go on working; their letters wait there, yours here, and all go when it answers. Its line: hc machine ls", since.Format(mail.TSLayout), failure))
+		told = e.tellCoord("hc-hive", KindLink, fmt.Sprintf("machine %s %s: %s; %d letter(s) to them not known to be read", name, what, who, len(l.pending(active))),
+			fmt.Sprintf("Exchanges of mail fail since %s: %v. The drones there may well go on working; their letters wait there, those it has not got wait here, and all go when it answers. Its line: hc machine ls", since.Format(mail.TimeLayout), failure))
 	}
 	state := strconv.FormatInt(since.Unix(), 10)
 	if told {

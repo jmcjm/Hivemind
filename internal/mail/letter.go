@@ -26,7 +26,7 @@ import (
 
 // Letter is one letter as it is written.
 type Letter struct {
-	TS      string // local time, "2006-01-02 15:04:05"
+	TS      string // TSLayout; without the offset in a letter from before it
 	From    string
 	To      string
 	Kind    string // msg, done, decision, sweep, …
@@ -37,8 +37,12 @@ type Letter struct {
 	Extra []pyjson.Member
 }
 
-// TSLayout is the layout of a letter's ts.
-const TSLayout = "2006-01-02 15:04:05"
+// TSLayout is the layout of a letter's ts: the writer's time and its offset, for a reader on a machine
+// in another zone. TimeLayout is a time as people read it, in their own zone.
+const (
+	TSLayout   = TimeLayout + "-07:00"
+	TimeLayout = "2006-01-02 15:04:05"
+)
 
 // Encode returns the letter's file content: json.dump(indent=1, ensure_ascii=False), no
 // trailing newline.
