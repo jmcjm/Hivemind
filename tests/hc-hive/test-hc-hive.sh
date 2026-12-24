@@ -49,8 +49,8 @@
 #      start the core refuses leaves no drone directory; a caller's or a core's CLAUDE_CONFIG_DIR
 #      never reaches a default-account drone.
 #   8. the coordinator: its settings (auto-compaction, window, idle floor, context guard, PreCompact
-#      brief, creed and board after a compaction, the board alone for a new session beside drones
-#      in flight), the owner's style card and reminder lines;
+#      brief), the creed in its system prompt, the board after a compaction and for a new session beside
+#      drones in flight, rules changed since the start, the guide, the owner's style card and reminder lines;
 #      today's global coord-start-alarm stays silent in hc-hive sessions, and today's hive run in
 #      the coordinator's environment refuses hc-hive's HIVE_DIR.
 #  10. guards: a drone killed mid-turn sends the coordinator a 'died' letter and reads as killed in
@@ -758,6 +758,8 @@ two_restarts() {
   check "coord-start names it, and ends nothing" test "$rc" != 0 -a -n "$(grep "'sleep 301', suspended or in the background" <<<"$out")" -a "$(term "$FRESH" 'd["state"]')" = live
   kill "$(background)"
   need "it is gone" wait_for 15 no_background || return
+  # Rules that change while it is lost: a resumed Claude Code keeps the prompt it began with.
+  mkdir -p "$H/text" && printf 'NEW-SITE-RULE\n' >"$H/text/coord.creed.md"
   out=$(sb hc-hive coord-start 2>&1)
   check "the rc's helper does not stop coord-start, which says that it resumed the conversation" grep -q 'RESUMED its previous conversation' <<<"$out"
   back=$(json "$H/coord.json" 'd["terminal"]')
@@ -769,8 +771,10 @@ two_restarts() {
   sb hc send "$back" 'said after the two restarts' >/dev/null
   check "it answers" wait_for 60 turn_above "$back" "$turns"
   check "its next request carries the earlier conversation" history 'said after the two restarts' 'said before the two restarts'
-  # A resume that Claude Code refuses ends the new terminal, with the old shell gone too.
   log=$(find "$SB/claude/projects" -name "$sid_kept.jsonl")
+  check "it is told the rules as they are now" grep -q 'NEW-SITE-RULE' "$log"
+  rm "$H/text/coord.creed.md"
+  # A resume that Claude Code refuses ends the new terminal, with the old shell gone too.
   kill -9 "$(term "$back" 'd["pid"]')"
   need "its Claude Code is lost" wait_for 30 bare_shell "$back" || return
   cp "$log" "$SB/kept.jsonl" && : >"$log"
@@ -947,9 +951,23 @@ coord_hook() { # coord_hook <hook> <payload>: an hc-hive hook as the par coordin
 check "a new session with no drone in flight gets no board" test -z "$(coord_hook coord-creed '{"session_id":"s","source":"startup"}')"
 mkdir -p "$P/drones/pj" && printf '# Brief pj\nRules: sandbox\n## Task\nnothing yet\n' >"$P/drones/pj/brief.md"
 coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
-check "after a compaction the creed comes back, written for hc-hive" grep -q 'Never type into a drone' "$SB/creed.out"
-check "  with a board naming the drone in flight" grep -q '^  pj ' "$SB/creed.out"
-check "  and no herdr or hive command in it" test "$(grep -cE "herdr([^-]|$)|'hive |\`hive |(^|[^-])hive (inbox|status|task)" "$SB/creed.out")" = 0
+check "the creed is in the coordinator's system prompt" grep -q 'Never type into a drone' "$P/coord-prompt.md"
+check "after a compaction the board comes, naming the drone in flight" grep -q '^  pj ' "$SB/creed.out"
+check "  and not the creed again" test "$(grep -c 'Never type into a drone' "$SB/creed.out")" = 0
+mkdir -p "$H/text" && printf 'SITE-RULE\n' >"$H/text/coord.creed.md" && printf 'SITE-DOC\n' >"$H/text/skill.doc.md"
+printf 'HIVE_CREED_MODE=replace\n' >"$H/hive.conf"
+coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
+check "rules the session was not started with come along: a site's own, instead of hc-hive's" \
+  test "$(grep -c '^SITE-RULE$' "$SB/creed.out"):$(grep -c 'Never type into a drone' "$SB/creed.out")" = 1:0
+printf 'LONG-RULES %s\n' "$(seq -s ' ' 3000)" >"$H/text/coord.creed.md"
+coord_hook coord-creed '{"session_id":"s","source":"compact","hook_event_name":"SessionStart"}' >"$SB/creed.out"
+check "rules too long for a hook are left in a file it names" \
+  test "$(grep -c "$P/coord-rules.md: read it in full now" "$SB/creed.out"):$(grep -c '^  pj ' "$SB/creed.out"):$(grep -c LONG-RULES "$P/coord-rules.md")" = 1:1:1
+sb hc-hive guide >"$SB/guide.out"
+check "the guide ends with the site's additions" test "$(tail -1 "$SB/guide.out")" = SITE-DOC
+check "  and neither it nor the prompt names a herdr or hive command" \
+  test "$(cat "$SB/guide.out" "$P/coord-prompt.md" | grep -cE "herdr([^-]|$)|'hive |\`hive |(^|[^-])hive (inbox|status|task)")" = 0
+rm "$H/text/coord.creed.md" "$H/text/skill.doc.md" "$H/hive.conf"
 coord_hook coord-creed '{"session_id":"s","source":"startup","hook_event_name":"SessionStart"}' >"$SB/board.out"
 check "a new session beside a drone in flight gets the board" grep -q '^  pj ' "$SB/board.out"
 check "  without the creed" test "$(grep -c 'Never type into a drone' "$SB/board.out")" = 0
@@ -1100,16 +1118,6 @@ check "task dx" sb hc-hive task dx "$SB/work/dx.md"
 check "dx's turn end is held: the model is asked for a handoff" wait_for 90 api_saw 'Context limit 0k'
 limit_letter() { [ "$(letter_in dx done 'context limit 0k')" = 1 ]; }
 check "the letter that follows names the limit" wait_for 60 limit_letter
-: >"$H/hive.conf"
-
-echo "=== 14. mail a drone does not read reaches the coordinator as a reminder"
-printf 'HIVE_MAIL_OVERDUE=3\n' >"$H/hive.conf"
-check "a letter makes the coordinator's ear start again, with the setting" sb env HIVE_DRONE=d1 hc-hive send coord 'nudge' --body x
-check "the coordinator is told that dw has not read d1's letter" wait_for 60 read_letter hc-hive stranded 'dw has not read 1 letter'
-check "told once" test "$(letter_in hc-hive stranded 'dw has not read')" = 1
-: >"$H/hive.conf"
-
-echo "=== 15. a letter for a coordinator that does not run raises a desktop notice"
 # dx_next [line]: dx's next task, with that line in its brief, is read and its turn is over.
 dx_next() {
   local t
@@ -1123,6 +1131,16 @@ check "  and names none in its letter" limit_letter
 check "the task after it, without the line" dx_next
 limit_letters() { [ "$(letter_in dx done 'context limit 0k')" = 2 ]; }
 check "  is held at the default limit again: each task starts the guard afresh" wait_for 60 limit_letters
+: >"$H/hive.conf"
+
+echo "=== 14. mail a drone does not read reaches the coordinator as a reminder"
+printf 'HIVE_MAIL_OVERDUE=3\n' >"$H/hive.conf"
+check "a letter makes the coordinator's ear start again, with the setting" sb env HIVE_DRONE=d1 hc-hive send coord 'nudge' --body x
+check "the coordinator is told that dw has not read d1's letter" wait_for 60 read_letter hc-hive stranded 'dw has not read 1 letter'
+check "told once" test "$(letter_in hc-hive stranded 'dw has not read')" = 1
+: >"$H/hive.conf"
+
+echo "=== 15. a letter for a coordinator that does not run raises a desktop notice"
 printf '#!/bin/sh\necho "$*" >>%s/notify.log\n' "$SB" >"$SB/bin/notify-send" && chmod +x "$SB/bin/notify-send"
 check "with the coordinator running, a letter to it" sb env HIVE_DRONE=d1 HIVE_UNHEARD_RENOTIFY=0 hc-hive send coord 'heard' --body x
 check "raises no notice" test ! -e "$SB/notify.log"

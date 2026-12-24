@@ -162,6 +162,10 @@ costs it something on every turn. Three things keep it small:
   the compaction summarises it away.
 - **Quiet mail and coalescing**, as above.
 
+In hc-hive the coordinator's rules are part of its system prompt, which no compaction touches. After one,
+a hook prints the state of the swarm read from disk. The longer doctrine (how to write a brief, what to
+do about each kind of letter) is `hc-hive guide`, which the coordinator reads when it needs it.
+
 A coordinator started without those settings, such as a bare `claude --resume` after a reboot,
 gets a warning at session start from the `coord-start-alarm` hook. The warning includes the exact
 `hive --front <front> coord-start -- --resume <id>` that fixes it.

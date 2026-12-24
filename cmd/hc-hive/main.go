@@ -308,6 +308,20 @@ func newRoot() *cobra.Command {
 	// A description is free text: nothing after the subcommand is read as a flag.
 	gateCmd.Flags().SetInterspersed(false)
 
+	guide := &cobra.Command{
+		Use:   "guide",
+		Short: "how to run a swarm: briefs, letters, what to do when something is stuck (for the coordinator)",
+		Args:  cobra.NoArgs,
+		RunE: func(c *cobra.Command, _ []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			e.Guide()
+			return nil
+		},
+	}
+
 	var ac accounts.Command
 	accountsCmd := &cobra.Command{
 		Use:   "accounts [--refresh [account...]] [--pick]",
@@ -402,7 +416,7 @@ func newRoot() *cobra.Command {
 	cleanCmd.Flags().BoolVar(&clean.Timer, "timer", false, "what the daily timer does, as HIVE_CLEAN_TIMER says: on (default), dry-run or off")
 	cleanCmd.MarkFlagsMutuallyExclusive("apply", "timer")
 
-	root.AddCommand(coordStart, task, send, inbox, revive, accountsCmd, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, accountsCmd, guide, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

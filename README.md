@@ -121,6 +121,9 @@ daily run removes too: a drone's work and temporary files a week after its end. 
 `systemctl --user disable` is on again after the next install
 ([what goes when](docs/design.md#retention-in-hc-hive)).
 
+`hc-hive guide` prints how to run a swarm: writing briefs, reading the letters, what to do when something is
+stuck. The coordinator is told to read it before its first brief.
+
 While the coordinator runs, a drone that ends without a report, or runs and gets nowhere, sends it a
 letter that wakes it ([when](docs/design.md#stuck-drones-in-hc-hive)).
 

@@ -103,7 +103,7 @@ func completions(root *cobra.Command) {
 		case "coord-start":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 			flag(c, "engine", words(hive.CoordEngines...))
-		case "inbox", "install", "version", "state", "plugin", "outpost":
+		case "inbox", "guide", "install", "version", "state", "plugin", "outpost":
 			c.ValidArgsFunction = cobra.NoFileCompletions
 		}
 		for _, name := range []string{"model", "remote-control", "body", "kind"} {

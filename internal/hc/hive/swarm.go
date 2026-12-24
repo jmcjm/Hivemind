@@ -36,8 +36,8 @@ func withSlot(prompt, extra string) string {
 	return prompt + "\n\n" + extra
 }
 
-// coordProtocol is the coordinator's system prompt addition. The swarm doctrine itself lives in
-// the coordinator's CLAUDE.md and skill; this only names the channel and the front.
+// coordProtocol opens the coordinator's system prompt addition: it names the channel, the front and the
+// commands. The rules follow it (creed), the longer doctrine is in the guide.
 func coordProtocol(front string) string {
 	return `You are the hc-hive coordinator of front '` + front + `': drones run as your sub-agents in herdr-core (hc).
 Swarm mail reaches you as a 'HIVE-MAIL' line from hc-hive, not from the human; nothing is typed into your prompt, which belongs to the human.

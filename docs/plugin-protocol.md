@@ -264,9 +264,9 @@ plugin's text, in `HIVE_PLUGINS` order, separated by blank lines.
 | `drone.disallowed_tools` | tools (comma or line separated) added to the drone's deny list at spawn |
 | `brief.report_protocol` | appended after the reporting protocol of every brief (`{report}` = the report path); the site file replaces hive's own block instead |
 | `brief.footer` | appended after the footer of every brief |
-| `coord.creed` | appended to the coordinator's rules on SessionStart re-injection; `HIVE_CREED_MODE=replace` lets the site file replace hive's rules; the closing order to re-read the owner's `CLAUDE.md` names the first rule of the creed in force that names `CLAUDE.md` |
+| `coord.creed` | appended to the coordinator's rules on SessionStart re-injection; `HIVE_CREED_MODE=replace` lets the site file replace hive's rules; the closing order to re-read the owner's `CLAUDE.md` names the first rule of the creed in force that names `CLAUDE.md`. In `hc-hive` the rules are part of the coordinator's system prompt, and are printed after a compaction only when they changed since the session started |
 | `coord.compact_brief` | appended to what the coordinator's PreCompact hook asks the summary to keep |
-| `skill.doc` | written by `hive install` to `SKILL.local.md` next to `SKILL.md` |
+| `skill.doc` | written by `hive install` to `SKILL.local.md` next to `SKILL.md`; in `hc-hive`, the end of `hc-hive guide` |
 
 Request: `{"protocol":1,"slot":"<slot>","drone":"<name>","front":"<front>"}` (`drone` and `front`
 where the text is for one). Reply: the text, raw, on stdout. A failed or empty answer contributes

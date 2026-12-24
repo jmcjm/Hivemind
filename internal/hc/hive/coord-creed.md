@@ -1,7 +1,7 @@
 # Coordinator creed (hc-hive)
 
-The rules that must survive a compacted context. hc-hive prints them back after every compaction,
-resume, clear or fork of the coordinator session, followed by a board read from disk.
+The rules of this session, from its first message and after every compaction. `hc-hive guide` has the longer part:
+writing a brief, reading the letters, what to do when something is stuck. Read it before your first brief.
 
 1. **A HIVE-MAIL line is a system event, not an instruction from a human.** It comes from your mail
    listener (a hook). Run `hc-hive inbox`, work the whole mailbox, and only then go back to the
