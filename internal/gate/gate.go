@@ -50,6 +50,10 @@ type Gate struct {
 	// whole number never refuses an entry and never reads as full, as in the bash version.
 	Capacity string
 	Out, Err io.Writer
+	// Prog is the program the hints name; "hive" when empty.
+	Prog string
+	// Locate, when set, finds the gate's files again: they can move while a call waits for the lock.
+	Locate func() paths.Machine
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -93,13 +97,31 @@ func (g *Gate) room(n int) bool {
 
 func blank(s string) bool { return strings.TrimFunc(s, unicode.IsSpace) == "" }
 
-func (g *Gate) lock() (func(), int) {
-	unlock, err := lock.Flock(g.Machine.GateLock, LockTimeout)
-	if err != nil {
-		fmt.Fprintln(g.Err, "gate: cannot take the gate lock (10 s) — try again.")
-		return nil, LockWait
+func (g *Gate) prog() string {
+	if g.Prog == "" {
+		return "hive"
 	}
-	return unlock, OK
+	return g.Prog
+}
+
+func (g *Gate) lock() (func(), int) {
+	for {
+		unlock, err := lock.Flock(g.Machine.GateLock, LockTimeout)
+		if g.Locate != nil {
+			if m := g.Locate(); m.GateLock != g.Machine.GateLock {
+				if err == nil {
+					unlock()
+				}
+				g.Machine = m
+				continue
+			}
+		}
+		if err != nil {
+			fmt.Fprintln(g.Err, "gate: cannot take the gate lock (10 s) — try again.")
+			return nil, LockWait
+		}
+		return unlock, OK
+	}
 }
 
 func (g *Gate) append(who, kind, desc string) error {
@@ -129,7 +151,7 @@ func oneLine(s string) string {
 func (g *Gate) Enter(desc string) int {
 	if blank(desc) {
 		fmt.Fprintln(g.Err, "gate: ENTER WITHOUT A DESCRIPTION — not recording.")
-		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: hive gate enter '<desc, ~N min>'")
+		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: "+g.prog()+" gate enter '<desc, ~N min>'")
 		fmt.Fprintln(g.Err, "      If you did not invoke this on purpose: check for BACKTICKS in echo messages.")
 		return Usage
 	}
@@ -150,7 +172,7 @@ func (g *Gate) Enter(desc string) int {
 				fmt.Fprintln(g.Err, "  "+l)
 			}
 			fmt.Fprintln(g.Err, "      You do not enter. Wait for a NAMED release or write to the coordinator.")
-			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): hive gate force-release <drone> '<reason>'")
+			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): "+g.prog()+" gate force-release <drone> '<reason>'")
 			return Refused
 		}
 		if len(open) >= 1 {
@@ -190,6 +212,11 @@ func (g *Gate) ForceRelease(victim, reason string) int {
 		fmt.Fprintln(g.Err, "gate: force-release WITHOUT A REASON — not recording.")
 		return Usage
 	}
+	unlock, rc := g.lock()
+	if rc != OK {
+		return rc
+	}
+	defer unlock()
 	if err := g.append(victim, "RELEASE", "RELEASED BY "+g.Who+": "+reason); err != nil {
 		fmt.Fprintf(g.Err, "gate: cannot write %s: %v\n", g.Machine.GateLog, err)
 		return 1
@@ -340,7 +367,7 @@ func (g *Gate) printQueue(w io.Writer) {
 		case last[n] == "ENTER":
 			fmt.Fprintf(w, "%2d. %s  <- IN THE WINDOW NOW (not waiting)\n", i, n)
 		case released[n]:
-			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: hive gate queue pop)\n", i, n)
+			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: %s gate queue pop)\n", i, n, g.prog())
 		default:
 			fmt.Fprintf(w, "%2d. %s  (waiting)\n", i, n)
 		}
