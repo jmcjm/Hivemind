@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path/filepath"
 	"strings"
 )
 
@@ -55,7 +56,7 @@ func (e *ctEnv) frontTag() (string, error) {
 // Command runs `hive ct …`: args are hive-clickup's arguments, "ct" first.
 func (p *Plugin) Command(ctx context.Context, args []string) int {
 	if len(args) == 0 || args[0] != "ct" {
-		fmt.Fprintln(p.Stderr, "usage: hive ct <command> … (hive ct help)")
+		fmt.Fprintln(p.Stderr, commands("usage: hive ct <command> … (hive ct help)"))
 		return 2
 	}
 	args = args[1:]
@@ -96,7 +97,7 @@ func (p *Plugin) Command(ctx context.Context, args []string) int {
 	} else {
 		tpl = "## " + strings.ReplaceAll(tpl, "|", " / ## ")
 	}
-	fmt.Fprintf(p.Stdout, ctHelp, tpl)
+	fmt.Fprintf(p.Stdout, commands(ctHelp), filepath.Join(p.HiveDir, "clickup"), tpl)
 	if sub == "" || sub == "help" || sub == "-h" || sub == "--help" {
 		return 0
 	}
@@ -106,7 +107,7 @@ func (p *Plugin) Command(ctx context.Context, args []string) int {
 // ctCommands are the ct subcommands; each gets its arguments after the subcommand's name.
 var ctCommands = map[string]func(e *ctEnv, args []string) error{}
 
-const ctHelp = `hive ct — the swarm's ClickUp tasks (configured in ~/.herdr-hive/clickup/config and taxonomy.tsv).
+const ctHelp = `hive ct — the swarm's ClickUp tasks (configured in config and taxonomy.tsv in %s).
 Every task has one front, one area and at least one module.
   hive ct find <words> [--module M] [--area A] [--front F] [--closed]   candidates by name
   hive ct new --area A --module M[,M] --name "..." --desc FILE|--desc-text TEXT [--type T] [--parent ID]

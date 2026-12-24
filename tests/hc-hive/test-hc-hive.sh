@@ -25,7 +25,7 @@
 #      <front>:coord.
 #   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
 #      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
-#      sync job reading hc-hive's state, and its ct command.
+#      sync job reading hc-hive's state, and its ct command. The Slack plugin's watch.
 #   6. restarts: after hc server stop/start, a SIGKILL of the core, and a SIGKILL of the core, its
 #      holders and every Claude Code, both fronts' coordinators and their drones come back in their
 #      own terminals and conversations (OSC 7577 resume), with Remote Control, working ears on their
@@ -129,9 +129,9 @@ wait_for() {
 
 "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
 BUILD=$(mktemp -d)
-(cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup &&
+(cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup && CGO_ENABLED=0 go build -o "$BUILD/hive-slack" ./cmd/hive-slack &&
   CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu && CGO_ENABLED=0 go build -o "$BUILD/hive" ./cmd/hive) ||
-  { echo "cannot build hc-hive, hive-clickup, fakecu or hive" >&2; exit 2; }
+  { echo "cannot build hc-hive, hive-clickup, hive-slack, fakecu or hive" >&2; exit 2; }
 unshare -rn true 2>/dev/null || { echo "unprivileged user and network namespaces are unavailable" >&2; exit 2; }
 
 source "$HERE/sandbox.sh"
@@ -527,11 +527,14 @@ Rules: sandbox
 ## Task
 FAKE-RUN: printf 'STATUS: DONE\\n## Result\\np1 done\\n## ClickUp\\ntask: tpl0001\\nstatus: in review\\ncomment: written by an hc-hive drone\\n' > $W/drones/p1/report.md
 EOF
-check "the plugin's gate refuses a brief without a ClickUp line" refused_with "no 'ClickUp: <task id>' line" env HIVE_CLICKUP_API="$API" hc-hive --front web task p0 "$SB/work/p0.md"
+check "the plugin's gate refuses a brief without a ClickUp line" refused_with "(hc-hive ct find / hc-hive ct new)" env HIVE_CLICKUP_API="$API" hc-hive --front web task p0 "$SB/work/p0.md"
 check "the refused drone was never started" test -z "$(sb hc ls --json --label hive.drone=p0 | json - '",".join(t["name"] for t in d["terminals"])')"
 check "task p1 passes the gate" cu hc-hive --front web task p1 "$SB/work/p1.md"
 check "the gate's meta keys are in p1's meta.json, beside hc-hive's" test "$(json "$W/drones/p1/meta.json" 'd["clickup_task"]+" "+d["modules"]+" "+d["role"]')" = "tpl0001 docs drone"
 check "the brief carries the plugin's report section" grep -q '## ClickUp' "$W/drones/p1/brief.md"
+check "  which names hc-hive's commands" test "$(grep -c "'hc-hive ct show" "$W/drones/p1/brief.md"):$(grep -cE "'hive (ct|send)" "$W/drones/p1/brief.md")" = 2:0
+check "the coordinator's rules have the plugin's" grep -q 'Everything about tasks goes through `hc-hive ct`' \
+  <<<"$(sb env HC_HIVE_ROLE=coordinator HIVE_FRONT=web hc-hive hook coord-creed <<<'{"session_id":"s","source":"compact"}')"
 check "the start writes reached ClickUp (task.assigned): status" test "$(task_status tpl0001)" = "in progress"
 check "and the start comment names the drone and its front" grep -q 'drone p1 (front web) start' <<<"$(comments tpl0001)"
 check "p1 writes its report" wait_for 90 has_file "$W/drones/p1/report.md"
@@ -555,6 +558,18 @@ python3 -I -c 'import json, sys; p = sys.argv[1]; d = json.load(open(p)); d["Ext
 check "revive p1" cu hc-hive --front web revive p1
 check "the plugin's keys survive hc-hive's rewrite of p1's meta.json, a stray Extra does not" test "$(json "$W/drones/p1/meta.json" 'd.get("clickup_task"), d.get("modules"), "Extra" in d')" = "('tpl0001', 'docs', False)"
 wait_for 90 idle p1
+# The Slack plugin's job, with the reader's answer from a file: one new message in a conversation of front web.
+cp "$BUILD/hive-slack" "$H/plugins/bin/"
+printf 'HIVE_PLUGINS=clickup,slack\n' >"$H/hive.conf"
+printf 'dm Bob D1 web\nself UOWNER\n' >"$H/slack-watch.conf"
+now=$(date +%s)
+printf 'D1 %s.000100\n' $((now - 3600)) >"$H/slack-watch-last.txt"
+printf '{"results":[{"key":"D1","ok":true,"messages":[{"user":"U2","user_name":"Bob","ts":"%s.000100","text":"is the release out"}]}]}' $((now - 60)) >"$SB/slack.json"
+check "the Slack watch runs as a job of hc-hive" sb env HIVE_SLACK_REPLAY="$SB/slack.json" hc-hive plugin run slack watch
+check "its letter reaches the coordinator of the conversation's front" \
+  wait_for 30 grep -qs 'SLACK: Bob is the release out' "$W/mail/coord/"*-slack-watch.json "$W/mail/.archive/"*-slack-watch.json
+check "its marker moved" grep -qx "D1 $((now - 60)).000100" "$H/slack-watch-last.txt"
+check "its notes on the letters are in the guide" grep -q '^## Slack letters' <<<"$(sb hc-hive guide)"
 rm -f "$H/hive.conf"
 
 echo "=== 6. restarts: the coordinator and the drones come back in their conversations"

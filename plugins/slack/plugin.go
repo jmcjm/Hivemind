@@ -94,7 +94,7 @@ func (p *Plugin) RunJob(ctx context.Context, job string) error {
 	return p.Watch(ctx, false)
 }
 
-const usage = `usage: hive slack watch [--dry-run]
+const usage = `usage: %s slack watch [--dry-run]
   watch            read Slack now and mail what is new, as the job does
   watch --dry-run  print the letters instead; no marker or counter moves
 `
@@ -124,10 +124,10 @@ func (p *Plugin) Command(ctx context.Context, args []string) int {
 		}
 		return 0
 	case len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help"):
-		fmt.Fprint(p.Stdout, usage)
+		fmt.Fprintf(p.Stdout, usage, hiveplugin.Program())
 		return 0
 	}
-	fmt.Fprint(p.Stderr, usage)
+	fmt.Fprintf(p.Stderr, usage, hiveplugin.Program())
 	return 2
 }
 

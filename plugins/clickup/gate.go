@@ -88,7 +88,7 @@ func untracked() hiveplugin.BriefVerdict {
 // HIVE_NO_CLICKUP=1 lets a brief through on purpose (a helper with nothing to track).
 func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hiveplugin.BriefVerdict, error) {
 	refuse := func(format string, a ...any) (hiveplugin.BriefVerdict, error) {
-		return hiveplugin.BriefVerdict{Verdict: hiveplugin.VerdictRefuse, Message: fmt.Sprintf(format, a...)}, nil
+		return hiveplugin.BriefVerdict{Verdict: hiveplugin.VerdictRefuse, Message: fmt.Sprintf(commands(format), a...)}, nil
 	}
 	if !Enabled(p.HiveDir) || p.Getenv("HIVE_NO_CLICKUP") == "1" {
 		return untracked(), nil
@@ -243,7 +243,7 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 // reportProtocol is what the brief's reporting protocol gains with ClickUp: the sections hive
 // applies to the task the moment the report is written.
 func reportProtocol(cfg *Config, id string) string {
-	return fmt.Sprintf(`With ClickUp tracking the report carries two more sections:
+	return fmt.Sprintf(commands(`With ClickUp tracking the report carries two more sections:
 
     ## ClickUp
     task: %[1]s
@@ -264,5 +264,5 @@ If you find you must change a module outside the brief's 'Modules:' line, first 
 'hive ct check --module <module> --task %[1]s'. On a collision stop and tell the coordinator
 ('hive send coord') before you commit anything in that module.
 A small step that turns up along the way is not a new task: name it under '## Issues' in the report,
-and the coordinator adds it to the checklist of the task's epic ('hive ct todo').`, id, cfg.First("status_done"))
+and the coordinator adds it to the checklist of the task's epic ('hive ct todo').`), id, cfg.First("status_done"))
 }

@@ -62,10 +62,11 @@ func Manifest() hiveplugin.Manifest {
 		Protocol:     hiveplugin.Protocol,
 		Name:         "clickup",
 		Version:      Version,
-		Capabilities: []string{hiveplugin.CapCommand, hiveplugin.CapGate, hiveplugin.CapEvent, hiveplugin.CapJob},
+		Capabilities: []string{hiveplugin.CapCommand, hiveplugin.CapGate, hiveplugin.CapEvent, hiveplugin.CapJob, hiveplugin.CapText},
 		Commands:     []string{"ct"},
 		Jobs:         []hiveplugin.Job{{Name: "sync", Calendar: []string{"*:0/15"}, Timeout: "10m"}},
 		Events:       []string{hiveplugin.EventTaskAssigned, hiveplugin.EventTurnEnded, hiveplugin.EventDroneMoved},
+		TextSlots:    []string{hiveplugin.SlotCreed},
 		MailLabels:   map[string]string{"CLICKUP": "CLICKUP", "DECISION": "DECISION"},
 		// The gate has GateBudget for ClickUp and a moment for the token and hive state; a turn's
 		// sync waits for the lock the way drone-ping's timeout 120 let it.
@@ -81,6 +82,7 @@ func (p *Plugin) Serve() hiveplugin.Plugin {
 		CheckBrief: p.CheckBrief,
 		Handle:     p.Handle,
 		RunJob:     p.RunJob,
+		Text:       p.Text,
 	}
 }
 
@@ -160,7 +162,7 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 			return out, nil
 		}
 		if err := p.moveTask(task, ev.Drone.Name, from, to); err != nil {
-			fmt.Fprintf(&warn, "move: warning — ClickUp task %s still belongs to front %s: hive --front %s ct set %s --front %s\n", task, from, to, task, to)
+			fmt.Fprintf(&warn, commands("move: warning — ClickUp task %s still belongs to front %s: hive --front %s ct set %s --front %s\n"), task, from, to, task, to)
 		}
 	}
 	return out, nil
