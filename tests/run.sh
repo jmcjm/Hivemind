@@ -2252,9 +2252,9 @@ t_status_of_one_drone() {
 t_gate_verdicts_and_exit_codes() {
   local rc
   "$HIVE" gate status > "$T/s0" 2>&1; rc=$?
-  [ "$rc" = 4 ] || fail "status without entries: rc $rc"
-  assert_contains "$T/s0" "gate: NO ENTRIES in the log — that does NOT mean free. Ask."
-  assert_contains "$T/s0" 'queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.'
+  [ "$rc" = 0 ] || fail "status without entries: rc $rc"
+  assert_contains "$T/s0" "gate: FREE — you can enter (0 of 2 windows open)"
+  assert_contains "$T/s0" "queue: empty"
   "$HIVE" gate enter "   " > "$T/e0" 2>&1; rc=$?
   [ "$rc" = 2 ] || fail "enter without a description: rc $rc"
   assert_contains "$T/e0" "gate: ENTER WITHOUT A DESCRIPTION — not recording."
@@ -2262,8 +2262,9 @@ t_gate_verdicts_and_exit_codes() {
   HIVE_DRONE=a "$HIVE" gate enter "--full suite, ~5 min" > "$T/e1" 2>&1 || fail "enter a failed: $(cat "$T/e1")"
   assert_contains "$T/e1" "gate: a ENTER --full suite, ~5 min"
   "$HIVE" gate status > "$T/s1" 2>&1; rc=$?
-  [ "$rc" = 3 ] || fail "BUSY: rc $rc"
-  assert_contains "$T/s1" "gate: BUSY (1 of 2 windows):"
+  [ "$rc" = 0 ] || fail "one of two open: rc $rc"
+  assert_contains "$T/s1" "gate: FREE — you can enter (1 of 2 windows open)"
+  assert_contains "$T/s1" "a ENTER --full suite, ~5 min"
   HIVE_DRONE=b "$HIVE" gate enter "second" > "$T/e2" 2>&1 || fail "enter b failed"
   assert_contains "$T/e2" "gate: entering as window 2 of 2 — already open:"
   "$HIVE" gate status > "$T/s2" 2>&1; rc=$?
@@ -2284,7 +2285,7 @@ t_gate_verdicts_and_exit_codes() {
   assert_contains "$T/f1" "gate: coord CLOSED the window of drone b — its drone is gone"
   "$HIVE" gate status > "$T/s4" 2>&1; rc=$?
   [ "$rc" = 0 ] || fail "FREE: rc $rc"
-  assert_contains "$T/s4" "gate: FREE (no window is open)"
+  assert_contains "$T/s4" "gate: FREE — you can enter (0 of 2 windows open)"
   "$HIVE" gate bogus > "$T/u" 2>&1; rc=$?
   [ "$rc" = 2 ] || fail "unknown gate subcommand: rc $rc"
   assert_contains "$T/u" "usage: hive gate enter|release|status|queue|force-release [description]"

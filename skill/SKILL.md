@@ -586,8 +586,8 @@ as real failures. `hive gate` is a flock-backed exclusive window over `~/.herdr-
   description (accidental entries — e.g. backticks in an echo — are never intentional).
 - `hive gate release` — closes YOUR window. A dead drone's window is closed only by
   `hive gate force-release <drone> '<reason>'`.
-- `hive gate status` — all open windows (two at once = COLLISION, printed as such) plus the
-  coordinator's queue; an empty queue does NOT mean "free to enter".
+- `hive gate status` — whether `enter` would let you in now (exit 0: yes; 3: full, in COLLISION or
+  the log is unreadable), all open windows and the coordinator's queue.
 - `hive gate queue set|pop|clear` — the coordinator's assignment order, kept where drones look.
 
 Every brief that includes a full gate must carry: "full gates ONLY via hive gate enter/release;

@@ -68,4 +68,7 @@ func TestUnreadableLogRefusesEntry(t *testing.T) {
 	if rc := g.Enter("tests, ~5 min"); rc != Refused {
 		t.Errorf("entered on a log it could not read (rc %d): %s%s", rc, out.String(), errb.String())
 	}
+	if rc := g.Status(); rc != Refused {
+		t.Errorf("status on a log it could not read: rc %d: %s", rc, out.String())
+	}
 }

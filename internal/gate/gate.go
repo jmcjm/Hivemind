@@ -29,11 +29,10 @@ import (
 
 // Exit codes of the gate commands. Scripts and drones read them.
 const (
-	OK        = 0
-	Usage     = 2 // no description, no reason, unknown subcommand
-	Refused   = 3 // enter at capacity; status busy, full or in collision
-	NoEntries = 4 // status: the log holds no ENTER at all
-	LockWait  = 5 // the gate lock was not obtained within 10 s
+	OK       = 0
+	Usage    = 2 // no description, no reason, unknown subcommand
+	Refused  = 3 // enter at capacity; status when enter would be refused
+	LockWait = 5 // the gate lock was not obtained within 10 s
 )
 
 // UsageLine is printed for an unknown subcommand.
@@ -84,6 +83,12 @@ func (g *Gate) capacity() (int, bool) {
 	}
 	n, err := strconv.Atoi(strings.TrimSpace(c))
 	return n, err == nil
+}
+
+// room reports whether enter lets one more window in beside n open ones.
+func (g *Gate) room(n int) bool {
+	c, ok := g.capacity()
+	return !ok || n < c
 }
 
 func blank(s string) bool { return strings.TrimFunc(s, unicode.IsSpace) == "" }
@@ -139,7 +144,7 @@ func (g *Gate) Enter(desc string) int {
 		return Refused
 	}
 	if c, ok := g.capacity(); ok {
-		if len(open) >= c {
+		if !g.room(len(open)) {
 			fmt.Fprintf(g.Err, "gate: REFUSED — %d open window(s) at capacity %d:\n", len(open), c)
 			for _, l := range open {
 				fmt.Fprintln(g.Err, "  "+l)
@@ -193,8 +198,8 @@ func (g *Gate) ForceRelease(victim, reason string) int {
 	return OK
 }
 
-// Status prints the queue and every open window: 0 free, 3 busy, full or in collision, 4 when
-// the log has no ENTER at all (which does not mean free).
+// Status prints the queue and every open window, and says whether enter would let the caller in
+// now: 0 when it would, 3 when the gate is full, in collision or its log cannot be read.
 func (g *Gate) Status() int {
 	q := g.Machine.GateQueue
 	if nonEmpty(q) {
@@ -205,40 +210,33 @@ func (g *Gate) Status() int {
 			fmt.Fprintln(g.Out, "  "+l)
 		}
 	} else {
-		fmt.Fprintln(g.Out, `queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.`)
+		fmt.Fprintln(g.Out, "queue: empty")
 	}
 	open, err := openWindows(g.Machine.GateLog)
 	if err != nil {
 		fmt.Fprintf(g.Out, "gate: UNKNOWN — cannot read the gate log: %v\n", err)
 		return Refused
 	}
-	data, _ := os.ReadFile(g.Machine.GateLog)
-	if !bytes.Contains(data, []byte(" ENTER ")) {
-		fmt.Fprintln(g.Out, "gate: NO ENTRIES in the log — that does NOT mean free. Ask.")
-		return NoEntries
-	}
-	if len(open) == 0 {
-		fmt.Fprintln(g.Out, "gate: FREE (no window is open)")
-		return OK
-	}
 	n := len(open)
-	c, ok := g.capacity()
+	c, _ := g.capacity()
 	label := g.Capacity
 	if label == "" {
 		label = "2"
 	}
+	rc := Refused
 	switch {
-	case ok && n > c:
+	case g.room(n):
+		rc = OK
+		fmt.Fprintf(g.Out, "gate: FREE — you can enter (%d of %s windows open)\n", n, label)
+	case n > c:
 		fmt.Fprintf(g.Out, "gate: COLLISION — %d open windows over capacity %s:\n", n, label)
-	case ok && n >= c:
-		fmt.Fprintf(g.Out, "gate: FULL (%d of %s windows):\n", n, label)
 	default:
-		fmt.Fprintf(g.Out, "gate: BUSY (%d of %s windows):\n", n, label)
+		fmt.Fprintf(g.Out, "gate: FULL (%d of %s windows):\n", n, label)
 	}
 	for _, l := range open {
 		fmt.Fprintln(g.Out, "  "+l)
 	}
-	return Refused
+	return rc
 }
 
 // Queue is `gate queue [list|set <names…>|pop|clear]`. Changes take the gate's lock: with several

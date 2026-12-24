@@ -1,6 +1,6 @@
 $ hive gate status
 --- stdout
-queue: EMPTY — that does NOT mean "free to enter". Ask the coordinator.
-gate: NO ENTRIES in the log — that does NOT mean free. Ask.
+queue: empty
+gate: FREE — you can enter (0 of 2 windows open)
 --- stderr
---- exit 4
+--- exit 0
