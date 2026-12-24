@@ -361,6 +361,8 @@ check "no claude there" refused 'no claude in PATH there' hc-hive task far5 "$SB
 printf '#!/bin/sh\nexec env -u ANTHROPIC_API_KEY %s "$@"\n' "$real" >"$SB/box/bin/claude"; chmod +x "$SB/box/bin/claude"
 check "no login there" refused 'is not logged in there' hc-hive task far5 "$SB/work/far1.md"
 ln -sf "$real" "$SB/box/bin/claude"
+sb_ask_bypass "$SB/box/home/.claude-alone"
+check "nobody accepted the bypass mode there" refused "on account alone: run CLAUDE_CONFIG_DIR=$SB/box/home/.claude-alone claude" hc-hive task far5 "$SB/work/far1.md" --account alone
 cut_line; wait_for 30 disconnected
 check "a machine that does not answer" refused 'does not answer' hc-hive task far5 "$SB/work/far1.md"
 check "nor a revive" refused 'does not answer' hc-hive revive far5

@@ -170,6 +170,9 @@ func (claudeEngine) revive(e *Env, d *Session, o ReviveOptions) (launch, error) 
 	if err != nil {
 		return launch{}, Die("revive: %v — nothing changed", err)
 	}
+	if err := e.bypassAccepted(label, accDir, d.Cwd); err != nil {
+		return launch{}, Die("revive: %v — nothing changed", err)
+	}
 	// A session resumes only where its transcript is: another account must share projects/.
 	seen := acc.SeesSession(accDir, d.SessionID)
 	if label != was && !seen {

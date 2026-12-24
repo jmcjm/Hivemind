@@ -63,12 +63,32 @@ func AccountDir(home, name string) (string, error) {
 
 // Onboarded reports whether the account behind this .claude.json finished Claude Code's
 // onboarding. Without the flag Claude Code opens on its onboarding screens.
-func Onboarded(cfg string) bool {
-	root := readJSON(cfg)
+func Onboarded(cfg string) bool { return isTrue(cfg, "hasCompletedOnboarding") }
+
+// managedSettings is where an administrator's settings for Claude Code are.
+const managedSettings = "/etc/claude-code/managed-settings.json"
+
+// BypassAccepted reports whether Claude Code starts in cwd on the account with this config dir ("",
+// the default account) with --dangerously-skip-permissions and without its question about that mode.
+// The answer is a person's, in the settings Claude Code takes it from (a project's shared
+// settings.json is none of them), or in .claude.json, where an older version kept it.
+func BypassAccepted(home, configDir, cwd string) bool {
+	settings, cfg := configDir, filepath.Join(configDir, ".claude.json")
+	if configDir == "" {
+		settings, cfg = filepath.Join(home, ".claude"), filepath.Join(home, ".claude.json")
+	}
+	const skip = "skipDangerousModePermissionPrompt"
+	return isTrue(cfg, "bypassPermissionsModeAccepted") || isTrue(filepath.Join(settings, "settings.json"), skip) ||
+		isTrue(filepath.Join(cwd, ".claude", "settings.local.json"), skip) || isTrue(managedSettings, skip)
+}
+
+// isTrue reports whether member name of the JSON object in the file at path is true.
+func isTrue(path, name string) bool {
+	root := readJSON(path)
 	if root == nil || root.kind != kObject {
 		return false
 	}
-	v, ok := root.get("hasCompletedOnboarding")
+	v, ok := root.get(name)
 	return ok && v.kind == kTrue
 }
 

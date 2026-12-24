@@ -309,11 +309,9 @@ func (e *Env) claudeReady(eng droneEngine, label string) (warnings []string, err
 	if err != nil {
 		return nil, Die("%v", err)
 	}
-	login, home := "claude", dir
+	login, home := claudeOn(dir), dir
 	if dir == "" {
 		home = filepath.Join(e.Machine.Home, ".claude")
-	} else {
-		login = "CLAUDE_CONFIG_DIR=" + dir + " claude"
 	}
 	if !accounts.Onboarded(accounts.ConfigFile(e.Machine.Home, normalAccount(label))) {
 		return nil, Die("account %s never finished Claude Code's onboarding there: run %s in a terminal on that machine once", label, login)

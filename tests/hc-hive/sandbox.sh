@@ -76,6 +76,12 @@ sb_account() {
   sb_seed "$d" "$d/.claude.json"
 }
 
+# sb_ask_bypass <config dir>: nobody has accepted the bypass mode on this account.
+sb_ask_bypass() {
+  printf '{"autoUpdates":false}\n' >"$1/settings.json"
+  sed -i 's/"bypassPermissionsModeAccepted":true,//' "$1/.claude.json"
+}
+
 sb_root() { # sb_root <root> <bin-dir> <hc-hive>: a machine's HOME, programs and hive directories
   mkdir -p "$1/bin" "$1/home/.config/herdr-core" "$1/claude" "$1/work" "$1/hc-hive" "$1/herdr-hive/rules"
   ln -s "$2/hc" "$1/bin/hc"

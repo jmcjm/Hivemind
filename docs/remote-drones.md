@@ -24,9 +24,11 @@ and `hc-hive send fixer …` need no `--on`. To `hc` the drone is `box/fixer` (`
 The machine needs:
 
 - Linux on the same architecture, and `hc` 0.1.23 or newer;
-- the drone's agent in PATH: Claude Code, past its onboarding and logged in on the account the drone
-  gets; or codex, in a [version hc-hive takes](engines.md#codex) and logged in; or opencode with your
-  providers in its config there;
+- the drone's agent in PATH: Claude Code, on the account the drone gets past its onboarding, logged in
+  and with its bypass permissions mode accepted (run `claude --dangerously-skip-permissions` there once,
+  with that account's `CLAUDE_CONFIG_DIR`, and say yes: `hc-hive` never does that for you); or
+  codex, in a [version hc-hive takes](engines.md#codex) and logged in; or opencode with your providers in
+  its config there;
 - the repository and every file the brief names. `hc-hive` copies neither, and no credentials.
 
 `task` checks these and refuses before it changes a brief or a report. Only a login of opencode's is not
@@ -62,6 +64,9 @@ When the machine does not answer:
 - after two minutes the coordinator gets a letter, and another when the machine is back. A machine
   removed from `hc` is reported at once;
 - `task` and `revive` for a drone there are refused.
+
+A drone that stops at a dialog there, from its start or later, is reported by letter after two to three
+minutes, as one here.
 
 A line that is dead without being broken takes `hc` up to 45 seconds to notice.
 
