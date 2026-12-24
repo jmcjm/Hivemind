@@ -265,7 +265,12 @@ func (c *cleaner) drone(name string) {
 	if isDir(filepath.Join(c.Machine.Tmp, name)) {
 		all = c.drop(c.Machine.Tmp, name, name, "temporary files of "+name) && all
 	}
-	c.worktrees(name)
+	for _, was := range d.Former {
+		if !c.taken(was) && isDir(filepath.Join(c.Machine.Tmp, was)) {
+			all = c.drop(c.Machine.Tmp, was, name, "temporary files of "+name) && all
+		}
+	}
+	c.worktrees(append([]string{name}, d.Former...))
 	if !c.older(end, c.keep) || !all {
 		return
 	}
@@ -397,6 +402,9 @@ func (c *cleaner) strayTmp() {
 	entries, _ := os.ReadDir(c.Machine.Tmp)
 	for _, en := range entries {
 		n := en.Name()
+		if _, _, renamed := c.formerly(n); renamed { // it goes with that drone
+			continue
+		}
 		if _, ok := c.known[n]; ok || !en.IsDir() || !c.older(newest(filepath.Join(c.Machine.Tmp, n)), c.work) {
 			continue
 		}
@@ -409,10 +417,16 @@ func (c *cleaner) strayTmp() {
 	}
 }
 
-// worktrees removes the git worktrees <name> and <name>-* of finished drone name under
-// HIVE_CLEAN_WORKTREES. One that another drone may call its own stays: it goes with that drone, or
+// taken reports whether a drone has name.
+func (c *cleaner) taken(name string) bool {
+	_, ok := c.known[name]
+	return ok || c.live[name]
+}
+
+// worktrees removes the git worktrees <name> and <name>-* of a finished drone, by its name and the names it
+// had before, under HIVE_CLEAN_WORKTREES. One that another drone may call its own stays: it goes with that drone, or
 // when that one is off the record.
-func (c *cleaner) worktrees(name string) {
+func (c *cleaner) worktrees(own []string) {
 	root := c.Cfg.String("HIVE_CLEAN_WORKTREES", "")
 	if root == "" {
 		return
@@ -423,16 +437,21 @@ func (c *cleaner) worktrees(name string) {
 		return
 	}
 	names := slices.AppendSeq(slices.Collect(maps.Keys(c.known)), maps.Keys(c.live))
+	for name, f := range c.known {
+		if d, err := readSession(filepath.Join(f.DroneDir(name), "meta.json")); err == nil && name != own[0] {
+			names = append(names, d.Former...)
+		}
+	}
 	for _, en := range entries {
 		p := filepath.Join(root, en.Name())
 		mine := func(n string) bool { return en.Name() == n || strings.HasPrefix(en.Name(), n+"-") }
-		if !en.IsDir() || !mine(name) || !plainFile(filepath.Join(p, ".git")) ||
-			slices.ContainsFunc(names, func(n string) bool { return n != name && mine(n) }) {
+		if !en.IsDir() || !slices.ContainsFunc(own, mine) || !plainFile(filepath.Join(p, ".git")) ||
+			slices.ContainsFunc(names, func(n string) bool { return n != own[0] && mine(n) }) {
 			continue
 		}
 		size := treeSize(p)
-		if c.spare(p, name) && (c.dry || !exists(p)) { // git has removed it
-			c.removed(p, size, "worktree of "+name)
+		if c.spare(p, own[0]) && (c.dry || !exists(p)) { // git has removed it
+			c.removed(p, size, "worktree of "+own[0])
 		}
 	}
 }

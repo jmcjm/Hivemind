@@ -57,6 +57,9 @@ type Session struct {
 	// Entered is the session an opencode coordinator was told its rules and the board in since it was
 	// last started ("" for none yet): the first message into another one brings them again.
 	Entered string `json:"entered,omitempty"`
+	// Former are the names a drone had before (rename), the last one at the end: letters to them reach it, and
+	// what goes by them, its worktrees and temporary files, is its own.
+	Former []string `json:"former,omitempty"`
 	// Account is the Claude account a drone runs on, as shown ("default" for ~/.claude).
 	Account string `json:"account,omitempty"`
 	// ConfigDir is the CLAUDE_CONFIG_DIR a coordinator runs with, "" for the default account; nil
@@ -108,7 +111,7 @@ func dropForeign(b []byte) []byte {
 	}
 	foreign := false
 	for k, own := range map[string]any{"settings": new(map[string]string), "prompt_id": new(string), "briefed": new(bool), "entered": new(string),
-		"machine": new(string), "machine_id": new(string), "start_id": new(string), "revived": new(bool)} {
+		"machine": new(string), "machine_id": new(string), "start_id": new(string), "revived": new(bool), "former": new([]string)} {
 		if v, ok := m[k]; ok && json.Unmarshal(v, own) != nil {
 			delete(m, k)
 			foreign = true

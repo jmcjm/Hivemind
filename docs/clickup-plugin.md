@@ -30,6 +30,7 @@ below), removed as the start writes begin.
 | `task.assigned` | the start writes: modules, early status → `status_start`, the start comment, a note on each task collided with; what ClickUp does not take within the gate's 10 s budget goes to `starts/` for the sync. |
 | `drone.turn_ended` | the sync, then `ClickUp <outcome>` in the turn letter's subject. |
 | `drone.moved` | the task's front tag follows the drone, with a comment. |
+| `drone.moved`, `drone.renamed` | the sync goes on knowing the drone's report, so it is not applied twice. |
 | job `sync` | `hive plugin run clickup sync`: reports to their tasks, the queued start writes replayed before them, and the full cache refresh when it is due. |
 | slot `coord.creed` | under `hc-hive`: how the coordinator works with tasks and decisions (the classic hive has it in its own rules) |
 | `hive ct …` | every subcommand of `skill/SKILL.md`, `decision` included. |

@@ -69,7 +69,7 @@ When the machine does not answer:
   removed from `hc` is reported at once;
 - `task` and `revive` for a drone there are refused.
 
-`hc-hive move` does not take a drone there to another front: start a new one from its report.
+`hc-hive move` and `rename` do not take a drone there: start a new one from its report.
 
 A drone that stops at a dialog there, from its start or later, is reported by letter after two to three
 minutes, as one here.

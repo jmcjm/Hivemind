@@ -98,7 +98,7 @@ Look with `gate status`, and close it with `gate force-release <drone> '<reason>
 | `coord --remote` | `task --on <machine>` |
 | `move` | `move`, for a drone on this machine. It refuses one that is in a turn, at a dialog or waiting for background work (`--force`). For one on another machine: a new drone in the other front, from its report |
 | `adopt` | start a new drone with `task`; for a session you talk to yourself, `hc run claude` |
-| `rename` | let the drone report, then start one with the new name from that report |
+| `rename` | `rename`, also for a drone that runs. As `move`, it refuses one that is in a turn, at a dialog or waiting for background work, and one on another machine |
 | `mute` | nothing: a turn without a report wakes nobody |
 | `schedule` | a systemd timer of your own that runs a script calling `hc-hive send coord` |
 | `front add` | `hc-hive --front <name> coord-start` makes the front |

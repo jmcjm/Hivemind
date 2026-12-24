@@ -193,6 +193,9 @@ func (e *Env) relocate(r relocation) error {
 	for i := range n.Argv {
 		n.Argv[i] = moved(n.Argv[i])
 	}
+	if r.name != r.old {
+		n.Former = append(slices.DeleteFunc(slices.Clone(d.Former), func(f string) bool { return f == r.name || f == r.old }), r.old)
+	}
 
 	var coord *Session
 	var eng droneEngine
@@ -288,6 +291,12 @@ func (e *Env) relocate(r relocation) error {
 		if err := put([]byte(f.text)); err != nil {
 			return fail(err)
 		}
+	}
+	if r.name != r.old {
+		if err := e.Gate().Rename(r.old, r.name); err != nil {
+			return fail(err)
+		}
+		undo = append(undo, func() error { return e.Gate().Rename(r.name, r.old) })
 	}
 	srcBox, dstBox := r.from.Mailbox(r.old), r.to.Mailbox(r.name)
 	letters, err := moveMail(srcBox, dstBox, mail.List(srcBox))

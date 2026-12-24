@@ -66,7 +66,7 @@ func Manifest() hiveplugin.Manifest {
 		Capabilities: []string{hiveplugin.CapCommand, hiveplugin.CapGate, hiveplugin.CapEvent, hiveplugin.CapJob, hiveplugin.CapText},
 		Commands:     []string{"ct"},
 		Jobs:         []hiveplugin.Job{{Name: "sync", Calendar: []string{"*:0/15"}, Timeout: "10m"}},
-		Events:       []string{hiveplugin.EventTaskAssigned, hiveplugin.EventTurnEnded, hiveplugin.EventDroneMoved},
+		Events:       []string{hiveplugin.EventTaskAssigned, hiveplugin.EventTurnEnded, hiveplugin.EventDroneMoved, hiveplugin.EventDroneRenamed},
 		TextSlots:    []string{hiveplugin.SlotCreed},
 		MailLabels:   map[string]string{"CLICKUP": "CLICKUP", "DECISION": "DECISION"},
 		// The gate has GateBudget for ClickUp and a moment for the token and hive state; a turn's
@@ -165,6 +165,10 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 		}
 		if err := p.moveTask(task, ev.Drone.Name, from, to); err != nil {
 			fmt.Fprintf(&warn, commands("move: warning — ClickUp task %s still belongs to front %s: hive --front %s ct set %s --front %s\n"), task, from, to, task, to)
+		}
+	case hiveplugin.EventDroneRenamed:
+		if old, _ := ev.Data["old"].(string); old != "" {
+			p.reportMoved(p.droneDir(ev.Drone.Front, old), p.droneDir(ev.Drone.Front, ev.Drone.Name), &warn)
 		}
 	}
 	return out, nil

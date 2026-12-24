@@ -238,7 +238,21 @@ func newRoot() *cobra.Command {
 			return e.Move(args[0], args[1], force)
 		},
 	}
-	move.Flags().BoolVar(&force, "force", false, "also when that loses the turn it is in, a dialog or background work")
+	const forceHelp = "also when that loses the turn it is in, a dialog or background work"
+	move.Flags().BoolVar(&force, "force", false, forceHelp)
+	rename := &cobra.Command{
+		Use:   "rename <drone> <new name> [--force]",
+		Short: "give a drone another name: its files, mail and gate window go along, a running one goes on in its conversation",
+		Args:  cobra.ExactArgs(2),
+		RunE: func(c *cobra.Command, args []string) error {
+			e, err := env(c, false)
+			if err != nil {
+				return err
+			}
+			return e.Rename(args[0], args[1], force)
+		},
+	}
+	rename.Flags().BoolVar(&force, "force", false, forceHelp)
 
 	hook := &cobra.Command{
 		Use:    "hook <coord-ear|coord-session|drone-ear|drone-stop|drone-event|drone-deny|resume>",
@@ -433,7 +447,7 @@ func newRoot() *cobra.Command {
 	cleanCmd.Flags().BoolVar(&clean.Timer, "timer", false, "what the daily timer does, as HIVE_CLEAN_TIMER says: on (default), dry-run or off")
 	cleanCmd.MarkFlagsMutuallyExclusive("apply", "timer")
 
-	root.AddCommand(coordStart, task, send, inbox, revive, move, accountsCmd, guide, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
+	root.AddCommand(coordStart, task, send, inbox, revive, move, rename, accountsCmd, guide, gateCmd, hook, outpost, droneRun, cleanCmd, installCmd(), ver, state, pluginCmd)
 	completions(root)
 	return root
 }

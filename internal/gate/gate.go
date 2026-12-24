@@ -216,6 +216,53 @@ func (g *Gate) Release(desc string) int {
 	return OK
 }
 
+// Rename passes the open window of old, and its places in the queue, on to name.
+func (g *Gate) Rename(old, name string) error {
+	unlock, rc := g.lock()
+	if rc != OK {
+		return errors.New("the gate is locked")
+	}
+	defer unlock()
+	recs, err := records(g.Machine.GateLog)
+	if err != nil {
+		return err
+	}
+	var last record
+	for _, r := range recs {
+		if r.who == old {
+			last = r
+		}
+	}
+	queue, err := os.ReadFile(g.Machine.GateQueue)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	lines := strings.Split(string(queue), "\n")
+	for i, l := range lines {
+		if l == old {
+			lines[i] = name
+		}
+	}
+	if next := strings.Join(lines, "\n"); next != string(queue) {
+		fi, err := os.Stat(g.Machine.GateQueue)
+		if err != nil {
+			return err
+		}
+		if err := tmpfile.Write(g.Machine.GateQueue, ".gate.queue.", []byte(next), 0o644); err != nil {
+			return err
+		}
+		os.Chtimes(g.Machine.GateQueue, fi.ModTime(), fi.ModTime()) // who had a window since goes by it
+	}
+	if last.kind != "ENTER" {
+		return nil
+	}
+	_, desc, _ := strings.Cut(last.line, " ENTER ")
+	if err := g.append(name, "ENTER", desc); err != nil {
+		return err
+	}
+	return g.append(old, "RELEASE", "renamed to "+name)
+}
+
 // ForceRelease closes another's window, the only way out of a window a dead drone left open. A
 // reason is required: closing someone else's window without one is ignoring the gate.
 func (g *Gate) ForceRelease(victim, reason string) int {
