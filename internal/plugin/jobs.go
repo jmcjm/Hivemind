@@ -81,12 +81,19 @@ func (r *Registry) RunJob(ctx context.Context, name, job string) error {
 
 // Unit is one systemd unit file.
 type Unit struct {
-	Name    string // hive-<plugin>-<job>.service or .timer
+	Name    string // <prefix><plugin>-<job>.service or .timer
 	Content string
 }
 
-// UnitPrefix starts the first line of every unit rendered for a plugin job; install finds the
-// units it rendered by it.
+// UnitStyle is how a program names and fills the units of its plugin jobs.
+type UnitStyle struct {
+	Prefix string // of the unit names: hive-, hc-hive-
+	Mark   string // starts the first line, before "<plugin> <job>": the units are found again by it
+	Exe    string // the program as the units name it (%h/… under the home directory)
+	Env    string // its Environment= lines
+}
+
+// UnitPrefix is the Mark of today's hive's units.
 const UnitPrefix = "# hive plugin job "
 
 // CalendarKey is the setting that overrides a job's calendar: HIVE_JOB_<PLUGIN>_<JOB>_CALENDAR,
@@ -96,9 +103,8 @@ func CalendarKey(plugin, job string) string {
 	return "HIVE_JOB_" + up(plugin) + "_" + up(job) + "_CALENDAR"
 }
 
-// JobUnits renders hive-<plugin>-<job>.service and .timer for every job of every enabled plugin.
-// hive is how the units name the hive binary (%h/… under the home directory), path its PATH line.
-func (r *Registry) JobUnits(hive, pathLine string) []Unit {
+// JobUnits renders a .service and a .timer for every job of every enabled plugin.
+func (r *Registry) JobUnits(st UnitStyle) []Unit {
 	var out []Unit
 	for _, p := range r.Plugins() {
 		m := p.Manifest()
@@ -123,11 +129,11 @@ func (r *Registry) JobUnits(hive, pathLine string) []Unit {
 			if len(cal) == 0 {
 				continue
 			}
-			unit := "hive-" + p.Name() + "-" + j.Name
-			head := UnitPrefix + p.Name() + " " + j.Name + "\n"
+			unit := st.Prefix + p.Name() + "-" + j.Name
+			head := st.Mark + p.Name() + " " + j.Name + "\n"
 			svc := head + "[Unit]\nDescription=hive plugin " + p.Name() + ": job " + j.Name + "\n\n" +
-				"[Service]\nType=oneshot\n" + pathLine +
-				"ExecStart=" + hive + " plugin run " + p.Name() + " " + j.Name + "\n"
+				"[Service]\nType=oneshot\n" + st.Env +
+				"ExecStart=" + st.Exe + " plugin run " + p.Name() + " " + j.Name + "\n"
 			tmr := head + "[Unit]\nDescription=hive plugin " + p.Name() + ": job " + j.Name + " on its calendar\n\n[Timer]\n"
 			for _, c := range cal {
 				tmr += "OnCalendar=" + c + "\n"

@@ -18,12 +18,14 @@ func unitPath(home, path string) string {
 // service started by systemd reads $HOME/.herdr-hive, whatever HIVE_DIR the installer ran with:
 // hive clean would then work on another swarm than the one whose hive.conf was checked.
 func unitHiveDir(home, hiveDir string) string {
-	q := strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace
 	if rel, err := filepath.Rel(home, hiveDir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
-		return `Environment="HIVE_DIR=%h/` + q(filepath.ToSlash(rel)) + "\"\n"
+		return `Environment="HIVE_DIR=%h/` + unitQuote(filepath.ToSlash(rel)) + "\"\n"
 	}
-	return `Environment="HIVE_DIR=` + q(hiveDir) + "\"\n"
+	return `Environment="HIVE_DIR=` + unitQuote(hiveDir) + "\"\n"
 }
+
+// unitQuote escapes v for a double-quoted Environment= value.
+var unitQuote = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace
 
 // unitPATH: systemd user sessions get a bare PATH; hive and herdr usually live outside it
 // (~/.local/bin, linuxbrew).

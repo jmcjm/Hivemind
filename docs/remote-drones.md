@@ -78,4 +78,5 @@ A line that is dead without being broken takes `hc` up to 45 seconds to notice.
 
 The drones' files are in `~/.hc-hive/from/<id of the coordinator's core>/`, laid out as `~/.hc-hive`
 is. They do not mix with an `hc-hive` the machine has for itself. Once no drone of that coordinator
-runs there, the directory can be deleted; its drones can then not be revived.
+runs there, the directory can be deleted; its drones can then not be revived. `hc-hive clean` leaves these
+files alone, on both machines.

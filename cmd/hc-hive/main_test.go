@@ -218,7 +218,7 @@ func TestCompletion(t *testing.T) {
 		want      string
 		directive string // default ":4"
 	}{
-		{name: "commands", line: []string{"c"}, want: "completion coord-start"},
+		{name: "commands", line: []string{"c"}, want: "clean completion coord-start"},
 		{name: "task: a drone of the default front", line: []string{"task", ""}, want: "kafka kestrel"},
 		{name: "task: then the brief file", line: []string{"task", "kafka", ""}, want: "", directive: ":0"},
 		{name: "--front before the command", line: []string{"--front", "ops", "task", ""}, want: "owl"},
