@@ -205,9 +205,15 @@ func claudeEnv(accDir string) map[string]string {
 	return map[string]string{"CLAUDE_CONFIG_DIR": accDir}
 }
 
-// droneEnv is the environment of drone name's terminal running l.
+// droneEnv is the environment of drone name's terminal running l. The drone's temporary files, Claude
+// Code's own and those of every tool it runs, go to a directory on disk that clean removes with its
+// work: /tmp is often in memory, and nobody could tell there whose they are. In an outpost, where no
+// clean runs, they stay in /tmp.
 func (e *Env) droneEnv(name string, l launch) map[string]string {
 	env := e.termEnv("HIVE_DRONE", name, RoleEnv, RoleDrone)
+	if tmp := filepath.Join(e.Machine.Tmp, name); !e.inOutpost() && os.MkdirAll(tmp, 0o700) == nil {
+		env["TMPDIR"], env["CLAUDE_CODE_TMPDIR"] = tmp, tmp
+	}
 	for k, v := range l.env {
 		env[k] = v
 	}
