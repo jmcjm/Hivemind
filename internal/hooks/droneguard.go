@@ -52,7 +52,7 @@ func droneGuard(e *Env, dir string, p payload) string {
 	if !ok {
 		return ""
 	}
-	reason := guardTurn(e, dir, tokens, p.truthy("stop_hook_active"))
+	reason := GuardTurn(e, dir, tokens)
 	if reason == "" {
 		return ""
 	}
@@ -62,15 +62,11 @@ func droneGuard(e *Env, dir string, p payload) string {
 	return string(pyjson.PythonLine(v, false))
 }
 
-// GuardTurn is guardTurn for hc-hive, whose codex drones report their context in the same way.
-func GuardTurn(e *Env, dir string, tokens int64, continued bool) string {
-	return guardTurn(e, dir, tokens, continued)
-}
-
-// guardTurn is the guard at one turn end of the drone in dir, its context tokens big: it records
-// the state and returns the instruction to hold the turn with, "" when the turn ends as it is.
-// continued is a turn end that follows a held one; it is never held again.
-func guardTurn(e *Env, dir string, tokens int64, continued bool) string {
+// GuardTurn is the guard at one turn end of the drone in dir, its context tokens big: it records
+// the state and returns the instruction to hold the turn with, "" when the turn ends as it is. The
+// recorded warning alone keeps it from holding the same limit twice. Claude Code's stop_hook_active
+// does not tell a held turn: it is also set in a turn that swarm mail started.
+func GuardTurn(e *Env, dir string, tokens int64) string {
 	def, _ := e.Cfg.Get("HIVE_DRONE_WARN_TOKENS")
 	if def == "" {
 		def = "600000"
@@ -108,7 +104,7 @@ func guardTurn(e *Env, dir string, tokens int64, continued bool) string {
 			if warnedHere { // back under it (a /clear): the same limit arms again
 				deleteMember(st, "warned_at")
 			}
-		case !warnedHere && !continued:
+		case !warnedHere:
 			st.Set("warned_at", number(limit))
 			st.Set("pending", &pyjson.Value{Kind: pyjson.True})
 			// A drone that reported this task ended its turn on purpose: done, or blocked on a

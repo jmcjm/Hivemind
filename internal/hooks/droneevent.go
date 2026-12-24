@@ -85,7 +85,7 @@ func droneEvent(ctx context.Context, e *Env, args []string) int {
 	// Over the context limit for the first time, the end of the turn is held so the drone writes
 	// its handoff. No letter for that stop: the turn goes on.
 	if h, ok := eng.(engine.TurnHolder); ok && ev.Kind == engine.TurnEnded && ev.Tokens > 0 {
-		if reason := guardTurn(e, droneDir, int64(ev.Tokens), ev.Continued); reason != "" {
+		if reason := GuardTurn(e, droneDir, int64(ev.Tokens)); reason != "" {
 			fmt.Fprintln(e.Stdout, h.HoldTurn(reason))
 			return 0
 		}

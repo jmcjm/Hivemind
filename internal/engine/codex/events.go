@@ -13,8 +13,7 @@ import (
 //
 //   - turn ← Stop: {session_id, turn_id, transcript_path, stop_hook_active, last_assistant_message}.
 //     Tokens is the context size from the rollout, which holds the turn's token count by the time
-//     Stop runs. A Stop after one a hook held (stop_hook_active: the context guard had the drone
-//     write its handoff) is Continued: the turn is over, and it is reported.
+//     Stop runs.
 //   - session-start ← SessionStart: {session_id, transcript_path, source}; fires at the first
 //     prompt of a new thread and at the start of a resumed one.
 //   - decision ← PermissionRequest: {tool_name, tool_input: {description}}; never in YOLO mode.
@@ -26,7 +25,6 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 	var p struct {
 		SessionID      string `json:"session_id"`
 		TranscriptPath string `json:"transcript_path"`
-		StopHookActive bool   `json:"stop_hook_active"`
 		ToolName       string `json:"tool_name"`
 		ToolInput      struct {
 			Description string `json:"description"`
@@ -46,7 +44,6 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 	switch k {
 	case engine.HookTurn:
 		ev.Kind = engine.TurnEnded
-		ev.Continued = p.StopHookActive
 		if p.TranscriptPath != "" {
 			ev.Tokens, _ = RolloutContext(p.TranscriptPath)
 		}

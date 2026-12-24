@@ -393,7 +393,7 @@ func (e *Env) droneEvent(name string, args []string, stdin io.Reader, stdout io.
 		}
 	case engine.TurnEnded:
 		if h, ok := eng.(engine.TurnHolder); ok && ev.Tokens > 0 {
-			if why := hooks.GuardTurn(&hooks.Env{Cfg: e.Cfg}, e.Front.DroneDir(name), int64(ev.Tokens), ev.Continued); why != "" {
+			if why := hooks.GuardTurn(&hooks.Env{Cfg: e.Cfg}, e.Front.DroneDir(name), int64(ev.Tokens)); why != "" {
 				fmt.Fprintln(stdout, h.HoldTurn(why))
 				return 0
 			}

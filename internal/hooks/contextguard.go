@@ -17,7 +17,8 @@ import (
 // only. The coordinator runs with auto-compaction, and what a summary drops is exactly the running
 // state. Once the context passes HIVE_COORD_WARN_TOKENS (330000) this blocks ONE end of turn per
 // epoch and asks for the state to be saved. An epoch ends when the context falls back under the
-// threshold, after the compaction, and the guard arms again.
+// threshold, after the compaction, and the guard arms again. stop_hook_active is no reason to stay
+// silent: it is also set in a turn that swarm mail started.
 //
 // State: HIVE_DIR/.context-guard, {"<session id>": <tokens warned at>}, shared by every front.
 // HIVE_COORD_GUARD_MSG sets the reason ({k}: the context in thousands, {front}: the session's
@@ -27,7 +28,7 @@ func contextGuard(ctx context.Context, e *Env, _ []string) int {
 		return 0
 	}
 	p := readPayload(e.Stdin)
-	if !p.object || p.truthy("stop_hook_active") || p.subagent() {
+	if !p.object || p.subagent() {
 		return 0
 	}
 	path, sid := p.or("transcript_path", ""), p.or("session_id", "")
@@ -71,7 +72,9 @@ func contextGuard(ctx context.Context, e *Env, _ []string) int {
 		return 0
 	}
 	st.Set(sid, number(tokens))
-	saveJSON(state, ".context-guard.", st)
+	if !saveJSON(state, ".context-guard.", st) { // it would block every turn end
+		return 0
+	}
 	k := strconv.FormatInt(tokens/1000, 10)
 	msg, _ := e.Cfg.Get("HIVE_COORD_GUARD_MSG")
 	if msg == "" {

@@ -955,7 +955,7 @@ check "a new session beside a drone in flight gets the board" grep -q '^  pj ' "
 check "  without the creed" test "$(grep -c 'Never type into a drone' "$SB/board.out")" = 0
 check "the PreCompact brief names the front and hc-hive" grep -q "front 'par' of hc-hive" <<<"$(coord_hook coord-compact '{"session_id":"s"}')"
 python3 -I -c 'import json; print(json.dumps({"type":"assistant","message":{"model":"m","usage":{"input_tokens":10,"cache_read_input_tokens":340000,"cache_creation_input_tokens":0}}}))' >"$SB/work/big.jsonl"
-guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/work/big.jsonl"'","hook_event_name":"Stop"}'; }
+guard() { coord_hook coord-guard '{"session_id":"g1","transcript_path":"'"$SB/work/big.jsonl"'","hook_event_name":"Stop","stop_hook_active":true}'; } # as in a turn that mail started
 check "the context guard blocks a turn end past 330k" grep -q '"decision": *"block"' <<<"$(guard)"
 check "  once per epoch, its state in the front's directory" test -z "$(guard)" -a -s "$P/.context-guard"
 check "  and never in a drone" test -z "$(sb env HC_HIVE_ROLE=drone HIVE_DRONE=pj hc-hive hook coord-guard <<<'{}')"
