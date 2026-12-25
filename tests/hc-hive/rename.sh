@@ -129,9 +129,15 @@ check "  it hears the letter" eval 'wait_for 60 idle as && wait_for 60 mailbox_e
 check "adopt --force takes the one with settings, and says what is gone" grep -q 'without --settings' <<<"$(sb hc-hive adopt ao own --force)"
 frozen=$(sb hc run --bg --name slow --cwd "$SB/work" --no-parent -- bash --norc >/dev/null; sb hc send slow "claude 'words of the slow one'" >/dev/null
   wait_for 60 spoke "words of the slow one" && wait_for 60 idle slow && term slow 'd["foreground"]["pid"]')
-check "one that does not end in time" kill -STOP "$frozen"
+# Its shell is stopped first: it would take the terminal back from a stopped job, and adopt would find no Claude Code.
+slow_sh=$(term slow 'd["pid"]')
+stopped() { grep -q '^State:.T' "/proc/$1/status"; }
+check "one that does not end in time" eval 'kill -STOP "$slow_sh" && wait_for 20 stopped "$slow_sh" && kill -STOP "$frozen" && wait_for 20 stopped "$frozen"'
 check "  is on record, and adopt says how it comes back" refused "revive az brings it back" hc-hive adopt az slow
-sb hc send slow fg >/dev/null # its shell took it for a job somebody stopped
+kill -CONT "$slow_sh"
+slow_front() { [ "$(term slow '(d["foreground"] or {}).get("pid")')" = "$slow_sh" ]; }
+check "  its shell takes it for a job somebody stopped" wait_for 20 slow_front
+sb hc send slow fg >/dev/null
 gone() { [ ! -e "/proc/$1" ]; }
 check "  it ends when it can" wait_for 20 gone "$frozen"
 check "  and comes back as the drone" eval 'sb hc-hive revive az && wait_for 60 back az && wait_for 60 history "you are drone az now" "words of the slow one"'
