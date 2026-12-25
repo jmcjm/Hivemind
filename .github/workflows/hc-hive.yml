@@ -118,6 +118,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4 # runs the opencode plugin's test, which is skipped without a node that strips types
+        with:
+          node-version: 24
       - name: zsh (the completion test presses a real Tab in it)
         run: | # a mirror that hangs is given up after 5 s and asked again, not waited for
           apt() { sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=5 -qq "$@"; }

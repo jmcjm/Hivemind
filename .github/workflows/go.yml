@@ -23,6 +23,9 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4 # runs the opencode plugin's test, which is skipped without a node that strips types
+        with:
+          node-version: 24
       - name: no encoding/json v1
         run: |
           if grep -rnE --include='*.go' '"encoding/json"([[:space:]]|$)' .; then

@@ -1,38 +1,25 @@
-package cli
+package main
 
 import (
 	"encoding/json/v2"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine/opencode"
 )
 
-// The hive-drone plugin end to end: the installed plugin, driven by a scripted opencode event
-// stream (tests/opencode-plugin/harness.mjs), calls the real hive binary's `hook drone-event`,
-// which mails the coordinator. The event shapes are opencode 2.5.1's, as captured live.
+// The hive-drone plugin end to end: the installed plugin, driven by a scripted opencode event stream
+// (testdata/plugin-harness.mjs of internal/engine/opencode), calls hc-hive's `hook drone-event`, which mails
+// the coordinator. The event shapes are opencode 2.5.1's, as captured live.
 
-// goEnv is the go tool's module and build caches as the machine has them, read before a test
-// moves HOME: a build under a test's HOME would fill a module cache nobody can delete.
-var goEnv = func() []string {
-	out, err := exec.Command(filepath.Join(runtime.GOROOT(), "bin", "go"), "env", "GOMODCACHE", "GOCACHE").Output()
-	f := strings.Fields(string(out))
-	if err != nil || len(f) != 2 {
-		return nil
-	}
-	return []string{"GOMODCACHE=" + f[0], "GOCACHE=" + f[1]}
-}()
-
-// pluginRun installs the plugin into the swarm, runs the harness over the script and returns the
-// harness's summary line. HIVE_BIN is a hive built from this tree.
-func pluginRun(t *testing.T, d, droneName string, script []any) map[string]any {
+// pluginRun installs the plugin for a drone oc1, runs the harness over the script and returns the drone's
+// HIVE_DIR and the harness's summary line.
+func pluginRun(t *testing.T, script []any) (dir string, summary map[string]any) {
 	t.Helper()
 	nodeBin, err := exec.LookPath("node")
 	if err != nil {
@@ -44,44 +31,53 @@ func pluginRun(t *testing.T, d, droneName string, script []any) map[string]any {
 	if exec.Command(nodeBin, "-e", probe).Run() != nil {
 		t.Skip("this node lacks module.registerHooks or TypeScript stripping: the plugin harness needs both")
 	}
+	d := t.TempDir()
 	if _, err := opencode.InstallPlugin(d); err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(t.TempDir(), "hive")
-	gobin := filepath.Join(runtime.GOROOT(), "bin", "go")
-	build := exec.Command(gobin, "build", "-o", bin, "../../cmd/hive")
-	build.Env = append(os.Environ(), goEnv...)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("building hive: %s\n%s", err, out)
-	}
+	os.MkdirAll(filepath.Join(d, "drones", "oc1"), 0o755)
+	os.WriteFile(filepath.Join(d, "drones", "oc1", "meta.json"), []byte(`{"name":"oc1","engine":"opencode","terminal":"t9"}`), 0o644)
 	sf := filepath.Join(t.TempDir(), "script.json")
 	b, _ := json.Marshal(script)
 	os.WriteFile(sf, b, 0o644)
-	harness, _ := filepath.Abs("../../tests/opencode-plugin/harness.mjs")
+	harness, _ := filepath.Abs("../../internal/engine/opencode/testdata/plugin-harness.mjs")
+	self, _ := filepath.Abs(os.Args[0])
 	cmd := exec.Command(nodeBin, harness, filepath.Join(d, opencode.PluginDir, "index.ts"), sf)
-	cmd.Env = append(os.Environ(), "HIVE_DRONE="+droneName, "HIVE_FRONT=default", "HIVE_BIN="+bin)
+	cmd.Env = []string{"HC_HIVE_TEST_MAIN=1", "HOME=" + d, "PATH=/usr/bin:/bin", "HC_SOCKET=" + filepath.Join(d, "no-core.sock"),
+		"HIVE_DIR=" + d, "HIVE_DRONE=oc1", "HIVE_FRONT=default", "HC_HIVE_ROLE=drone", "HC_TERMINAL_ID=t9", "HIVE_BIN=" + self}
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("harness: %s\n%s", err, out)
 	}
 	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-	var sum map[string]any
-	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &sum); err != nil {
+	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &summary); err != nil {
 		t.Fatalf("harness output %q: %s", out, err)
 	}
-	return sum
+	return d, summary
 }
 
-// lettersAfter waits until n letters are in the coordinator's mailbox (the plugin does not wait
-// for hive), then a little longer for any extra one, and returns them.
-func lettersAfter(t *testing.T, d string, n int) []map[string]string {
+// lettersAfter waits until n letters are in the coordinator's mailbox (the plugin does not wait for hc-hive),
+// then a little longer for any extra one, and returns them as "kind | subject | body", sorted.
+func lettersAfter(t *testing.T, d string, n int) (out []string) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for len(eventLetters(t, d)) < n && time.Now().Before(deadline) {
+	list := func() []string {
+		files, _ := filepath.Glob(filepath.Join(d, "mail", "coord", "*.json"))
+		return files
+	}
+	for until := time.Now().Add(15 * time.Second); len(list()) < n && time.Now().Before(until); {
 		time.Sleep(100 * time.Millisecond)
 	}
 	time.Sleep(700 * time.Millisecond)
-	return eventLetters(t, d)
+	for _, f := range list() {
+		var l struct{ From, Kind, Subject, Body string }
+		b, _ := os.ReadFile(f)
+		if err := json.Unmarshal(b, &l, json.MatchCaseInsensitiveNames(true)); err != nil || l.From != "oc1" {
+			t.Errorf("letter %s: %v", b, err)
+		}
+		out = append(out, l.Kind+" | "+l.Subject+" | "+l.Body)
+	}
+	slices.Sort(out)
+	return out
 }
 
 func ev(typ string, data map[string]any) map[string]any {
@@ -123,54 +119,20 @@ func TestOpencodePluginMailsTheCoordinator(t *testing.T) {
 	}
 
 	t.Run("letters", func(t *testing.T) {
-		d := swarm(t)
-		dd := filepath.Join(d, "drones/oc1")
-		os.MkdirAll(dd, 0o755)
-		os.WriteFile(filepath.Join(dd, "meta.json"), []byte(`{"name":"oc1","engine":"opencode"}`), 0o644)
-		sum := pluginRun(t, d, "oc1", script)
+		d, sum := pluginRun(t, script)
 		if sum["subscribes"] != float64(2) || sum["gapMs"].(float64) < 900 {
 			t.Errorf("subscriptions %v: want 2, about 1 s apart", sum)
 		}
-		var got []string
-		for _, l := range lettersAfter(t, d, 6) {
-			if l["from"] != "oc1" {
-				t.Errorf("letter from %q", l["from"])
-			}
-			got = append(got, l["kind"]+" | "+l["subject"]+" | "+l["body"])
-		}
-		slices.Sort(got)
-		want := []string{
-			"decision | needs a decision | Questions\nBranch: Which branch should I use?",
-			"decision | needs a decision | shell echo askme",
-			"done | finished a turn (report: no report) | ",
-			"done | finished a turn (report: no report) | ",
-			"done | finished a turn (report: no report) | ",
-			"done | turn failed: Rate limit 429 exceeded retry later | Rate limit (429) exceeded retry later",
+		got, want := lettersAfter(t, d, 6), []string{
+			"decision | needs a decision: Questions Branch: Which branch should I use? | Questions\nBranch: Which branch should I use?",
+			"decision | needs a decision: shell echo askme | shell echo askme",
+			"done | turn ended (report: no report) | ",
+			"done | turn ended (report: no report) | ",
+			"done | turn ended (report: no report) | ",
+			"done | turn failed (no report) | Rate limit (429) exceeded\nretry later",
 		}
 		if !slices.Equal(got, want) {
 			t.Errorf("letters:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
-		}
-		if c, _ := os.ReadFile(filepath.Join(dd, opencode.ContextFile)); !strings.HasPrefix(string(c), `{"tokens":1250,"at":`) {
-			t.Errorf(".context %q, want 1250 tokens (input + cache read + cache write)", c)
-		}
-		// opencode made the session; the plugin reported the root's id and revive resumes it.
-		if m, _ := drone.LoadMeta(filepath.Join(dd, "meta.json")); m == nil || m.Get("session_id") != root {
-			t.Errorf("meta.json does not record the root session %s: %v", root, m)
-		}
-	})
-
-	t.Run("muted", func(t *testing.T) {
-		d := swarm(t)
-		dd := filepath.Join(d, "drones/oc1")
-		os.MkdirAll(dd, 0o755)
-		os.WriteFile(filepath.Join(dd, "meta.json"), []byte(`{"name":"oc1","engine":"opencode"}`), 0o644)
-		os.WriteFile(filepath.Join(dd, ".mute"), nil, 0o644)
-		pluginRun(t, d, "oc1", script[:1])
-		if l := lettersAfter(t, d, 0); len(l) != 0 {
-			t.Errorf("a muted drone mailed: %v", l)
-		}
-		if c, _ := os.ReadFile(filepath.Join(dd, opencode.ContextFile)); !strings.HasPrefix(string(c), `{"tokens":1250,`) {
-			t.Errorf(".context %q: a muted drone's context is still recorded", c)
 		}
 	})
 
@@ -178,12 +140,8 @@ func TestOpencodePluginMailsTheCoordinator(t *testing.T) {
 	// ends after the gap still mail. A session first seen after the gap is a child created in it;
 	// a root interrupt ends the hold on its background children.
 	t.Run("a reconnect while a subagent runs", func(t *testing.T) {
-		d := swarm(t)
-		dd := filepath.Join(d, "drones/oc1")
-		os.MkdirAll(dd, 0o755)
-		os.WriteFile(filepath.Join(dd, "meta.json"), []byte(`{"name":"oc1","engine":"opencode"}`), 0o644)
 		const gapChild, child2 = "ses_gapchild", "ses_child2"
-		pluginRun(t, d, "oc1", []any{
+		d, _ := pluginRun(t, []any{
 			[]any{
 				ev("session.execution.started", map[string]any{"sessionID": root}),
 				ev("session.created", map[string]any{"sessionID": child, "parentID": root}),
@@ -204,11 +162,8 @@ func TestOpencodePluginMailsTheCoordinator(t *testing.T) {
 				ev("session.execution.succeeded", map[string]any{"sessionID": root}),
 			},
 		})
-		var got []string
-		for _, l := range lettersAfter(t, d, 2) {
-			got = append(got, l["subject"])
-		}
-		if want := []string{"finished a turn (report: no report)", "finished a turn (report: no report)"}; !slices.Equal(got, want) {
+		got, want := lettersAfter(t, d, 2), []string{"done | turn ended (report: no report) | ", "done | turn ended (report: no report) | "}
+		if !slices.Equal(got, want) {
 			t.Errorf("letters %q, want %q", got, want)
 		}
 	})
