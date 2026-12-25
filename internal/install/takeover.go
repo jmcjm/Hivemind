@@ -214,7 +214,7 @@ func isFile(p string) bool {
 
 // classicLeft names what of the classic hive is still installed.
 func (r *run) classicLeft() (left []string) {
-	for _, p := range []string{filepath.Join(r.BinDir(), "hive"), filepath.Join(r.SkillDir(), "hive")} {
+	for _, p := range []string{filepath.Join(r.BinDir(), "hive"), filepath.Join(r.Home, ".claude", "skills", "hivemind", "hive")} {
 		if _, err := os.Lstat(p); err == nil {
 			left = append(left, p)
 		}

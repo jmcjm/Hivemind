@@ -146,7 +146,7 @@ func (r *run) hcCompletion() func(path string, script []byte) error {
 				return nil
 			}
 		}
-		_, err := putFile(path, script, 0o644, "")
+		_, err := putFile(path, script, 0o644)
 		return err
 	}
 }
@@ -206,7 +206,7 @@ func (r *run) panel() error {
 			r.warn("%s is not as hc-hive installed it: left as it is (delete it and install again for the shipped one)", path)
 			sum = ours[f.Name()]
 		default:
-			if _, err := putFile(path, data, 0o644, ""); err != nil {
+			if _, err := putFile(path, data, 0o644); err != nil {
 				return err
 			}
 			written++
@@ -215,7 +215,7 @@ func (r *run) panel() error {
 			fmt.Fprintf(&next, "%s  %s\n", sum, f.Name())
 		}
 	}
-	if _, err := putFile(filepath.Join(dir, panelRecord), next.Bytes(), 0o644, ""); err != nil {
+	if _, err := putFile(filepath.Join(dir, panelRecord), next.Bytes(), 0o644); err != nil {
 		return err
 	}
 	r.ok("app panel in %s (%d file(s) written)", dir, written)

@@ -1,6 +1,0 @@
-$ hive gate status
---- stdout
-queue: empty
-gate: FREE — you can enter (0 of 2 windows open)
---- stderr
---- exit 0

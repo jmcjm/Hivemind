@@ -1,7 +1,0 @@
-$ hive inbox kafka
---- stdout
-── <TIME>  from: coord  [message]
-   next step
-   | take the second task
---- stderr
---- exit 0

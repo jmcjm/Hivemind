@@ -1,22 +1,20 @@
 #!/usr/bin/env bash
-# tests/accounts/test-accounts.sh [path-to-hive-or-hc-hive]
-# Tests of the accounts command, the same for hive and hc-hive, and of the account a spawn or revive of
-# hive lands on (hc-hive's starts are in tests/hc-hive, against a real core). The panel parser alone is
-# tested through hive's hidden command; for hc-hive its table is internal/accounts/panel_test.go.
-# Nothing real runs: tmux is the stand-in in fake-bin/, herdr the one in ../fake-herdr/, HOME and
+# tests/accounts/test-accounts.sh <path-to-hc-hive>
+# Tests of hc-hive accounts. The account a drone starts or comes back on is in tests/hc-hive, against a real
+# core, and in internal/accounts, with the parser of the panel.
+# Nothing real runs: tmux is the stand-in in fake-bin/, HOME and
 # HIVE_DIR are throwaway directories, and the /usage panels are fixtures — captured with the machine's
 # own lines replaced (fixtures/panel-*.txt): two from Claude Code 2.1.294, which still had a session
 # limit, panel-week-only.txt from a later one, which shows the week alone, and
 # panel-heading-suffix.txt, whose weekly heading carries a promotion; the rest built in the same
 # layout by panel() below.
-# Without an argument it tests the hive of $HIVE_SKILL_DIR.
 # The sections are split into PARTS that need nothing from each other and run side by side, each
 # with a world of its own; '--part N' in front of the path runs one of them.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-PARTS=4
+PARTS=3
 if [ "${1:-}" != --part ]; then
   . "$ROOT/tests/lib/parallel.sh"
   HIVE_ARG=("$@")
@@ -27,10 +25,7 @@ fi
 PART=$2; shift 2
 part() { [ "$1" -le "$PARTS" ] || { echo "part $1 of $PARTS never runs" >&2; exit 2; }; [ "$PART" = "$1" ]; }
 . "$ROOT/tests/lib/env.sh"
-HC=""
-if [ -n "${1:-}" ] && [ "$(basename "$1")" = hc-hive ]; then HIVE="$(readlink -f "$1")"; HC=1
-elif [ -n "${1:-}" ]; then HIVE="$(readlink -f "$1")"; hive_skill_dir "$ROOT" "$(dirname "$HIVE")" >/dev/null || exit 2
-else HIVE="$(hive_skill_dir "$ROOT")/hive" || exit 2; fi
+HIVE="$(readlink -f "${1:?usage: test-accounts.sh <path-to-hc-hive>}")"
 [ -x "$HIVE" ] || { echo "not executable: $HIVE" >&2; exit 2; }
 echo "testing: $HIVE"
 
@@ -39,11 +34,9 @@ T="$(mktemp -d)" && ERRF="$(mktemp)" || { echo "mktemp failed" >&2; exit 2; }
 [ -n "$T" ] && [ -d "$T" ] || { echo "no temp directory: '$T'" >&2; exit 2; }
 trap 'rm -rf "$T" "$ERRF"' EXIT
 export TZ=Europe/Berlin
-export HOME="$T/home" HIVE_DIR="$T/hive" FAKE_TMUX_DIR="$T/tmux" FAKE_PANELS="$T/panels" FAKE_HERDR_LOG="$T/herdr.log"
-export PATH="$HERE/fake-bin:$ROOT/tests/fake-herdr:$PATH"
-unset HIVE_ACCOUNT CLAUDE_CONFIG_DIR HIVE_DRONE HIVE_FRONT HERDR_PANE_ID HERDR_HIVE_ROLE HIVE_COORD_PANE NO_COLOR
-PROG="$(basename "$HIVE")"
-[ -z "$HC" ] || export HIVE_SHARED_DIR="$HIVE_DIR"   # where hc-hive keeps accounts.conf and the cache
+export HOME="$T/home" HIVE_DIR="$T/hive" FAKE_TMUX_DIR="$T/tmux" FAKE_PANELS="$T/panels"
+export PATH="$HERE/fake-bin:$PATH"
+export HIVE_SHARED_DIR="$HIVE_DIR"   # where hc-hive keeps accounts.conf and the cache
 export HIVE_USAGE_TIMEOUT=5     # seconds per measurement step; the hang tests lower it
 
 # --- assertions -------------------------------------------------------------
@@ -60,11 +53,6 @@ section() { printf '\n%s\n' "$1"; }
 # run <command...> — OUT = stdout, ERR = stderr, RC = exit code
 run() { OUT=$("$@" 2>"$ERRF"); RC=$?; ERR=$(cat "$ERRF"); }
 row() { printf '%s\n' "$OUT" | grep -E "^$1 " || true; }
-at()  { date -d "$1" +%s; }
-jget() { python3 -c "import json,sys; v=json.load(sys.stdin).get(sys.argv[1]); print('null' if v is None else v)" "$1"; }
-# jmodels — the model_weeks of a parse as name=pct@reset lines ('none' without any)
-jmodels() { python3 -c "import json,sys; m=json.load(sys.stdin).get('model_weeks') or []; print('\n'.join('%s=%s@%s' % (x['name'], x['pct'], x['reset']) for x in m) or 'none')"; }
-meta_account() { python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['account'] or 'default')" "$HIVE_DIR/drones/$1/meta.json"; }
 sessions() { grep -c "^new " "$FAKE_TMUX_DIR/log" 2>/dev/null || true; }
 session_dirs() { grep '^new ' "$FAKE_TMUX_DIR/log" | awk '{print $4}' | sort -u; }      # where the sessions ran
 trusted() {  # trusted <account> <dir> — True when that account's config pre-trusts the directory
@@ -85,7 +73,7 @@ account_home() {  # account_home <name> <email> — a logged-in, onboarded accou
 }
 world() {  # a clean HOME, HIVE_DIR and stand-in state: accounts default, alpha, beta, gamma, delta
   rm -rf "${T:?}"/*; mkdir -p "$HOME/.claude/projects" "$HIVE_DIR" "$FAKE_TMUX_DIR" "$FAKE_PANELS"
-  : > "$FAKE_HERDR_LOG"; : > "$FAKE_TMUX_DIR/log"
+  : > "$FAKE_TMUX_DIR/log"
   account_home default owner@example.com
   local a; for a in alpha beta gamma delta; do account_home "$a" "$a@example.com"; done
 }
@@ -139,109 +127,15 @@ EOF
 }
 if part 1; then
 # =============================================================================
-if [ -z "$HC" ]; then # hive only
-section "parser — the /usage panel"
-world
-parse() { run "$HIVE" _usage-parse "$1" "$2"; }
-
-parse "$HERE/fixtures/panel-loading.txt" "$(at '2026-10-08 15:49:53')"
-eq "real panel: session percent"            35 "$(jget session_pct <<<"$OUT")"
-eq "real panel: session reset 4:10pm"       "$(at '2026-10-08 16:10')" "$(jget session_reset <<<"$OUT")"
-eq "real panel: week (all models) percent"  10 "$(jget week_pct <<<"$OUT")"
-eq "real panel: week reset Oct 15, 9am"     "$(at '2026-10-15 09:00')" "$(jget week_reset <<<"$OUT")"
-parse "$HERE/fixtures/panel-settled.txt" "$(at '2026-10-08 15:49:53')"
-eq "real panel with '93% of your usage' lines: session" 35 "$(jget session_pct <<<"$OUT")"
-eq "real panel with '93% of your usage' lines: week"    10 "$(jget week_pct <<<"$OUT")"
-eq "real panel: the per-model week by the panel's name" "Fable=0@$(at '2026-10-15 09:00')" "$(jmodels <<<"$OUT")"
-# A promotion adds " · Up to 2x" to the weekly heading, " · day 5 of 7" to its reset line and a line
-# of its own below. The captured panel has the suffix on the week of all models only; the per-model
-# heading gets one here, and its name stays plain.
-sed 's/(Fable)/& · Up to 2x/' "$HERE/fixtures/panel-heading-suffix.txt" > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-12-22 12:00')"
-eq "headings with a suffix: week percent"       94 "$(jget week_pct <<<"$OUT")"
-eq "headings with a suffix: week reset"         "$(at '2026-12-24 08:00')" "$(jget week_reset <<<"$OUT")"
-eq "headings with a suffix: the model's plain name" "Fable=81@$(at '2026-12-24 08:00')" "$(jmodels <<<"$OUT")"
-
-panel 100 'Resets 5:29pm (Europe/Berlin)' 100 'Resets Oct 12, 3:59pm (Europe/Berlin)' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 15:31')"
-eq "exhausted: session 100"                 100 "$(jget session_pct <<<"$OUT")"
-eq "exhausted: week 100, not the 77% of the per-model section" 100 "$(jget week_pct <<<"$OUT")"
-eq "reset with minutes: Oct 12, 3:59pm"     "$(at '2026-10-12 15:59')" "$(jget week_reset <<<"$OUT")"
-eq "per-model section: its own percentage and reset" "Fable=77@$(at '2026-11-01 01:00')" "$(jmodels <<<"$OUT")"
-sed 's/(Fable)/(Opus 5)/' "$T/p.txt" > "$T/p2.txt"
-parse "$T/p2.txt" "$(at '2026-10-08 15:31')"
-eq "per-model section: any name, not only Fable" "Opus 5=77@$(at '2026-11-01 01:00')" "$(jmodels <<<"$OUT")"
-
-panel 0 - 23 'Resets Oct 12, 4pm (Europe/Berlin)' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 15:31')"
-eq "no session window: 0 percent"           0 "$(jget session_pct <<<"$OUT")"
-eq "no session window: no reset"            null "$(jget session_reset <<<"$OUT")"
-eq "no session window: week still read"     23 "$(jget week_pct <<<"$OUT")"
-
-panel 50 'Resets 2:10am (Europe/Berlin)' 5 'Resets Jan 2, 9am (Europe/Berlin)' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-12-30 23:30')"
-eq "a bare time already behind us is tomorrow's" "$(at '2026-12-31 02:10')" "$(jget session_reset <<<"$OUT")"
-eq "a date without a year rolls into next year"  "$(at '2027-01-02 09:00')" "$(jget week_reset <<<"$OUT")"
-
-panel 50 'Resets 3pm (America/New_York)' 5 'Resets Oct 28, 9am (Europe/Berlin)' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-22 15:00')"
-eq "the panel's own time zone is honoured"       "$(at '2026-10-22 21:00')" "$(jget session_reset <<<"$OUT")"
-eq "a reset across the DST change keeps its wall time" "$(at '2026-10-28 09:00')" "$(jget week_reset <<<"$OUT")"
-
-panel 50 'Resets 6pm' 5 'Resets Oct 12 at 12am' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 15:00')"
-eq "no zone on the panel = local time"           "$(at '2026-10-08 18:00')" "$(jget session_reset <<<"$OUT")"
-eq "12am is midnight; 'Oct 12 at' is understood" "$(at '2026-10-12 00:00')" "$(jget week_reset <<<"$OUT")"
-
-panel 50 'Resets 12:30pm (Europe/Berlin)' 5 'Resets tomorrow at noon' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "12:30pm is half past noon"                   "$(at '2026-10-08 12:30')" "$(jget session_reset <<<"$OUT")"
-eq "unknown reset wording: percent still read"   5 "$(jget week_pct <<<"$OUT")"
-eq "unknown reset wording: no epoch guessed"     null "$(jget week_reset <<<"$OUT")"
-eq "unknown reset wording: text kept"            "tomorrow at noon" "$(jget week_reset_text <<<"$OUT")"
-
-printf '   Current session\n   ██   12%% used\n\n   Current week\n   █   34%% used\n   Resets Oct 12, 4pm\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "a weekly section without '(all models)'"     34 "$(jget week_pct <<<"$OUT")"
-
-printf '   Current session\n   ██   35.5%% used\n   Resets 6pm\n\n   Current week (all models)\n   █   <1%% used\n   Resets Oct 12, 4pm\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "a percentage with a fraction is its whole part, not its tail" 35 "$(jget session_pct <<<"$OUT")"
-eq "'<1% used' is 1"                             1 "$(jget week_pct <<<"$OUT")"
-
-printf '   Current session\n   ██████   103%% used\n   Resets 6pm\n\n   Current week (all models)\n   █   95,5%% used\n   Resets Oct 12, 4pm\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "over 100 percent is read as printed"         103 "$(jget session_pct <<<"$OUT")"
-eq "a decimal comma is a fraction too"           95 "$(jget week_pct <<<"$OUT")"
-
-printf ' Welcome to Claude Code\n\n ❯ 1. Claude account with subscription\n   2. Anthropic Console account\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "a login screen is refused"                   1 "$RC"
-has "a login screen: says what is missing"       'no "Current week (all models)" section' "$ERR"
-
-printf '   Current session\n   ██   12%% used\n   Resets 6pm\n\n   93%% of your usage was at >150k context\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "a panel without the weekly section is refused" 1 "$RC"
-has "missing weekly section is named"            'no "Current week (all models)" section' "$ERR"
-
-printf '   Current session\n\n   Current week (all models)\n   █   34%% used\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-10-08 10:00')"
-eq "a section whose percentage has not loaded is refused" 1 "$RC"
-has "the section without a percentage is named"  'no percentage under "Current session"' "$ERR"
-fi
 
 # =============================================================================
 section "accounts.conf"
 world
 run "$HIVE" accounts
-eq "no accounts.conf: hive accounts fails"       1 "$RC"
+eq "no accounts.conf: hc-hive accounts fails"       1 "$RC"
 has "no accounts.conf: says so"                  "no config at $HIVE_DIR/accounts.conf" "$ERR"
 has "no accounts.conf: prints the format"        "account alt      prio=1  week_threshold=80" "$ERR"
 has "no accounts.conf: says the threshold is weekly" "The threshold is on the weekly limit" "$ERR"
-if [ -z "$HC" ]; then # hive only
-has "no accounts.conf: gives the command that copies the shipped example" \
-    "cp $(dirname "$HIVE")/accounts.conf.example $HIVE_DIR/accounts.conf" "$ERR"
-fi
 
 conf <<'EOF'
 max_age = 10
@@ -300,7 +194,7 @@ eq "defaults: accepted"                          0 "$RC"
 like "no prio: first line is prio 1, threshold week 90%" '^beta +claude +1 +week 90% +beta@' "$(row beta)"
 like "no prio: second line is prio 2; week 85% hard" '^alpha +claude +2 +week 85% hard +alpha@' "$(row alpha)"
 like "a session threshold is shown next to the weekly one" '^gamma +claude +3 +week 70%, session 95% +gamma@' "$(row gamma)"
-has "never measured: says so"                    "usage: never measured — run: $PROG accounts --refresh" "$OUT"
+has "never measured: says so"                    "usage: never measured — run: hc-hive accounts --refresh" "$OUT"
 like "never measured: no data, and the best blind guess is marked" 'no data <- SELECTED$' "$(row beta)"
 
 # =============================================================================
@@ -387,7 +281,7 @@ run "$HIVE" accounts
 has "a cache that is not JSON counts as never measured" "usage: never measured" "$OUT"
 
 # =============================================================================
-section "selection — hive accounts --pick (fresh cache, nothing is measured)"
+section "selection — hc-hive accounts --pick (fresh cache, nothing is measured)"
 world
 three; cache alpha:60:10:3600:20:432000 beta:60:0:-:0:432000 default:60:0:-:0:432000
 run "$HIVE" accounts --pick
@@ -524,7 +418,7 @@ eq "none of the picks above measured anything"   0 "$(sessions)"
 fi # part 1
 if part 2; then
 # =============================================================================
-section "measurement — hive accounts --refresh (stand-in tmux, fixture panels)"
+section "measurement — hc-hive accounts --refresh (stand-in tmux, fixture panels)"
 world
 conf <<'EOF'
 max_age = 10
@@ -564,15 +458,6 @@ like "pick after refresh: the only account with room" '^default — prio 3' "$OU
 eq "pick on a fresh cache measures nothing"      3 "$(sessions)"
 
 n=$(sessions)
-if [ -z "$HC" ]; then # hive only
-# 'hive usage' is folded into 'hive accounts': gone like any unknown command, with the way there.
-run "$HIVE" usage --account alpha --timeout 5
-eq "hive usage is gone: exit 1"                1 "$RC"
-eq "hive usage is gone: nothing on stdout"     "" "$OUT"
-eq "hive usage is gone: one line"              1 "$(printf '%s\n' "$ERR" | wc -l)"
-has "hive usage is gone: points to hive accounts" "hive accounts --refresh <account>" "$ERR"
-eq "hive usage is gone: nothing is measured"   "$n" "$(sessions)"
-fi
 # Its job: one account measured on demand, in hive's own directory, the others left alone.
 run "$HIVE" accounts --refresh alpha
 eq "refresh one account: exit 0"               0 "$RC"
@@ -581,7 +466,7 @@ eq "refresh one account: one session"          $((n + 1)) "$(sessions)"
 eq "refresh one account: its session is killed" "$(sessions)" "$(kills)"
 eq "refresh one account: in hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
 like "refresh one account: the table follows"  "^alpha .* 24% .* 91% .* over threshold: week\$" "$(row alpha)"
-# What 'hive usage --account' could: an account accounts.conf does not list, or lists disabled,
+# An account accounts.conf does not list, or lists disabled,
 # measured on demand, shown on a line of its own, never picked.
 panel - - 33 "$WEEK_IN_3D" > "$FAKE_PANELS/delta.txt"
 run "$HIVE" accounts --refresh delta
@@ -639,7 +524,7 @@ run "$HIVE" accounts --pick
 like "a logged-out account is never picked"      '^default — ' "$OUT"
 rm -f "$FAKE_PANELS/alpha.login"
 
-# Why a measurement failed, without 'hive usage': the refresh says it, the table keeps it, and a
+# Why a measurement failed, by the refresh of one account: it says it, the table keeps it, and a
 # panel the parser does not know is kept, with its path in the status.
 run "$HIVE" accounts --refresh ghost
 has "refresh one account that is not logged in: says why" "accounts: ghost: account 'ghost' is not logged in" "$ERR"
@@ -651,7 +536,7 @@ has "refresh one account, unreadable panel: the status names the kept panel" "ra
 ( exit 0 ) & dead=$!; wait "$dead"
 echo alpha > "$FAKE_TMUX_DIR/hive-usage-$dead-alpha.account"    # its hive is gone
 echo beta  > "$FAKE_TMUX_DIR/hive-usage-$$-beta.account"        # its hive is alive (this script's pid)
-echo alpha > "$FAKE_TMUX_DIR/hive-usage-$dead.account"          # the naming of hive usage before accounts existed
+echo alpha > "$FAKE_TMUX_DIR/hive-usage-$dead.account"          # the naming of older versions
 echo alpha > "$FAKE_TMUX_DIR/hive-usage-$$.account"             # the same naming, its hive alive
 echo alpha > "$FAKE_TMUX_DIR/hive-usage-notes.account"          # somebody's own session: no pid, not hive's
 run "$HIVE" accounts --refresh
@@ -758,7 +643,7 @@ like "a stale 'full' is still full; a stale 'available' is taken blind" '^beta �
 
 # When no measurement succeeds (a Claude Code update changed the panel, tmux is gone) the pick falls
 # back on the stored numbers — and the table must mark the very account the pick takes.
-agree() {  # agree <description> — 'hive accounts --pick' and the table's SELECTED name the same account
+agree() {  # agree <description> — 'hc-hive accounts --pick' and the table's SELECTED name the same account
   local picked
   run "$HIVE" accounts --pick; picked="${OUT%% *}"
   run "$HIVE" accounts
@@ -815,214 +700,10 @@ eq "a hive killed mid-measurement leaves no session behind" 3 "$(kills)"
 eq "a hive killed mid-measurement leaves no temp files"  0 "$(find "$T/tmp" -mindepth 1 | wc -l)"
 
 fi # part 3
-if part 4 && [ -z "$HC" ]; then
-# =============================================================================
-section "spawn and revive (stand-in herdr)"
-world
-spawned() { grep -cE '^(workspace|tab) create' "$FAKE_HERDR_LOG" || true; }
-last_create() { grep -E '^(workspace|tab) create' "$FAKE_HERDR_LOG" | tail -1; }
-
-run "$HIVE" spawn d0
-eq "no accounts.conf: spawn works as before"     0 "$RC"
-eq "no accounts.conf: default account"           default "$(meta_account d0)"
-hasnt "no accounts.conf: no CLAUDE_CONFIG_DIR for the drone" "CLAUDE_CONFIG_DIR" "$(last_create)"
-hasnt "no accounts.conf: no selection line"      "spawn: account" "$OUT"
-eq "no accounts.conf: nothing measured"          0 "$(sessions)"
-
-three; cache alpha:60:10:3600:20:432000 beta:60:0:-:0:432000 default:60:0:-:0:432000
-run "$HIVE" spawn d1
-has "spawn: says which account and why"          "spawn: account alpha — prio 1, session 10%, week 20%, under its threshold (week 90%)" "$OUT"
-eq "spawn: the drone is recorded on the picked account" alpha "$(meta_account d1)"
-has "spawn: the drone gets the picked account's config dir" "--env CLAUDE_CONFIG_DIR=$HOME/.claude-alpha" "$(last_create)"
-has "spawn: the summary line names the account"  "account=alpha" "$OUT"
-
-run "$HIVE" spawn d2 --account beta
-eq "--account wins over the selection"           beta "$(meta_account d2)"
-hasnt "--account: no selection line"             "spawn: account" "$OUT"
-
-HIVE_ACCOUNT=beta run "$HIVE" spawn d3
-eq "HIVE_ACCOUNT wins over the selection"        beta "$(meta_account d3)"
-HIVE_ACCOUNT=default run "$HIVE" spawn d4
-eq "HIVE_ACCOUNT=default pins the default account" default "$(meta_account d4)"
-hasnt "HIVE_ACCOUNT=default: no CLAUDE_CONFIG_DIR" "CLAUDE_CONFIG_DIR" "$(last_create)"
-
-cache alpha:60:10:3600:95:432000 beta:60:100:3600:0:432000 default:60:0:-:0:432000
-run "$HIVE" spawn d5
-has "spawn: picked 'default' is the default account" "spawn: account default — prio 3" "$OUT"
-eq "spawn on default: recorded as default"       default "$(meta_account d5)"
-hasnt "spawn on default: no CLAUDE_CONFIG_DIR"   "CLAUDE_CONFIG_DIR" "$(last_create)"
-
-cache alpha:60:10:3600:100:432000 beta:60:100:3600:0:432000 default:60:100:3600:0:432000
-n=$(spawned)
-run "$HIVE" spawn d6
-eq "nothing selectable: spawn is refused"        1 "$RC"
-has "nothing selectable: spawn says nothing started" "spawn: no account for d6 — nothing started" "$ERR"
-like "nothing selectable: spawn says which account resets when" 'alpha: UNAVAILABLE: week 100% — room again [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in 5d0h\)' "$ERR"
-like "nothing selectable: spawn names the first account to get room" 'First to get room: beta, [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in 1h00m\)\.' "$ERR"
-eq "nothing selectable: no workspace is created" "$n" "$(spawned)"
-eq "nothing selectable: no drone is recorded"    no "$([ -e "$HIVE_DIR/drones/d6/meta.json" ] && echo yes || echo no)"
-n=$(spawned)
-run "$HIVE" spawn d6 --account alpha
-eq "named account without room: spawn is refused" 1 "$RC"
-has "named account without room: spawn says why" "spawn: account alpha has no room (UNAVAILABLE: week 100%) — nothing started" "$ERR"
-has "named account without room: spawn names --force" "pass --force to start it anyway" "$ERR"
-eq "named account without room: no workspace is created" "$n" "$(spawned)"
-eq "named account without room: no drone is recorded" no "$([ -e "$HIVE_DIR/drones/d6/meta.json" ] && echo yes || echo no)"
-HIVE_ACCOUNT=alpha run "$HIVE" spawn d6
-eq "HIVE_ACCOUNT without room: spawn is refused" 1 "$RC"
-run "$HIVE" spawn d6 --account alpha --force
-eq "nothing selectable: --account --force still forces one" alpha "$(meta_account d6)"
-
-panel 100 "$SESSION_IN_2H" 10 "$WEEK_IN_3D" > "$FAKE_PANELS/alpha.txt"
-panel 10 "$SESSION_IN_2H" 10 "$WEEK_IN_3D"  > "$FAKE_PANELS/beta.txt"
-panel 0 - 5 "$WEEK_IN_3D"                   > "$FAKE_PANELS/default.txt"
-cache alpha:1200:5:3600:5:432000 beta:1200:5:3600:5:432000 default:1200:5:3600:5:432000
-run "$HIVE" spawn d7
-eq "spawn on a stale cache measures first"       3 "$(sessions)"
-has "spawn on a stale cache: says it measures"   "accounts: measuring alpha beta default" "$ERR"
-eq "spawn on a stale cache: lands by the new numbers" beta "$(meta_account d7)"
-
-# revive: d1 lives on alpha; its transcript sits in the shared projects/.
-# The rule: a drone keeps its account for as long as that account has room, and moves only off one
-# that is over its threshold, full, unusable or disabled.
-sid=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['session_id'])" "$HIVE_DIR/drones/d1/meta.json")
-mkdir -p "$HOME/.claude/projects/-home" && : > "$HOME/.claude/projects/-home/$sid.jsonl"
-revive_line() { grep '^revive:' <<<"$OUT" || true; }
-
-cache alpha:60:10:3600:20:432000 beta:60:0:-:0:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-eq "revive: an account with room keeps its drone" "revive: d1 stays on alpha — session 10%, week 20%, under its threshold (week 90%)" "$(revive_line)"
-eq "revive stays: still alpha"                   alpha "$(meta_account d1)"
-has "revive resumes the session"                 "--resume $sid" "$(grep '^agent start' "$FAKE_HERDR_LOG" | tail -1)"
-
-run "$HIVE" revive d1 --account beta
-eq "revive --account wins over the selection"    beta "$(meta_account d1)"
-eq "revive --account: no selection line"         "" "$(revive_line)"
-
-cache alpha:60:0:-:0:432000 beta:60:5:3600:5:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-eq "revive: a better priority elsewhere does not move a drone whose account has room" \
-   "revive: d1 stays on beta — session 5%, week 5%, under its threshold (week 90%)" "$(revive_line)"
-eq "revive stays: still beta"                    beta "$(meta_account d1)"
-
-cache alpha:60:0:-:0:432000 beta:60:100:3600:5:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-eq "revive: off a full account, and says why" \
-   "revive: d1 moves beta -> alpha — beta has no room (UNAVAILABLE: session 100%); alpha: prio 1, session 0%, week 0%, under its threshold (week 90%)" "$(revive_line)"
-eq "revive moves: now on alpha"                  alpha "$(meta_account d1)"
-has "revive moves: the drone gets alpha's config dir" "--env CLAUDE_CONFIG_DIR=$HOME/.claude-alpha" "$(last_create)"
-
-cache alpha:60:0:-:95:432000 beta:60:0:-:0:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-has "revive: off an account over its threshold"  "revive: d1 moves alpha -> beta — alpha has no room (over threshold: week); beta: prio 2" "$(revive_line)"
-eq "revive off an over-threshold account: on beta" beta "$(meta_account d1)"
-
-cache alpha:60:0:-:0:432000 beta:60:99:3600:10:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-eq "revive: a session at 99% is not a reason to move — the threshold is weekly" \
-   "revive: d1 stays on beta — session 99%, week 10%, under its threshold (week 90%)" "$(revive_line)"
-
-cache alpha:60:100:3600:0:432000 beta:60:0:-:95:432000 default:60:100:3600:0:432000
-run "$HIVE" revive d1
-has "revive: over its threshold with nowhere better to go, the drone stays as the last resort" \
-    "revive: d1 stays on beta — LAST RESORT — no account is under its threshold; prio 2" "$(revive_line)"
-eq "revive last resort: still beta"              beta "$(meta_account d1)"
-
-: > "$FAKE_PANELS/beta.noprompt"
-cache alpha:60:0:-:0:432000 default:60:0:-:0:432000
-HIVE_USAGE_TIMEOUT=2 run "$HIVE" revive d1
-has "revive: an account that could not be measured keeps its drone" \
-    "revive: d1 stays on beta — no data — measurement failed: claude did not start in 2s" "$(revive_line)"
-rm -f "$FAKE_PANELS/beta.noprompt"
-
-run "$HIVE" revive d1 --account gamma
-cache alpha:60:0:-:0:432000 beta:60:0:-:0:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-eq "revive: an account outside accounts.conf keeps its drone" "revive: d1 stays on gamma — gamma is not in accounts.conf" "$(revive_line)"
-eq "revive outside accounts.conf: still gamma"   gamma "$(meta_account d1)"
-
-HIVE_ACCOUNT=beta run "$HIVE" revive d1
-eq "revive with HIVE_ACCOUNT pinned: stays where it ran" gamma "$(meta_account d1)"
-eq "revive with HIVE_ACCOUNT pinned: no selection" "" "$(revive_line)"
-
-run "$HIVE" spawn d1 --resume
-eq "spawn --resume by hand stays on the recorded account" gamma "$(meta_account d1)"
-
-three; echo "account gamma prio=4 disabled" >> "$HIVE_DIR/accounts.conf"
-run "$HIVE" revive d1
-has "revive: off a disabled account"             "revive: d1 moves gamma -> alpha — gamma has no room (disabled); alpha: prio 1" "$(revive_line)"
-three
-
-# alpha keeps its own projects/ and cannot see the transcript; a drone leaving beta must not land there
-run "$HIVE" revive d1 --account beta
-rm "$HOME/.claude-alpha/projects" && mkdir "$HOME/.claude-alpha/projects"
-cache alpha:60:0:-:0:432000 beta:60:100:3600:0:432000 default:60:0:-:0:432000
-run "$HIVE" revive d1
-has "revive: an account that cannot see the transcript is passed over" \
-    "revive: d1 moves beta -> default — beta has no room (UNAVAILABLE: session 100%); default: prio 3" "$(revive_line)"
-has "revive: and the reason says so"             "alpha does not see session $sid" "$(revive_line)"
-eq "revive past a blind account: on default"     default "$(meta_account d1)"
-
-cache alpha:60:0:-:0:432000 beta:60:100:3600:0:432000 default:60:100:3600:0:432000
-n=$(grep -cE '^(workspace|tab) close' "$FAKE_HERDR_LOG")
-run "$HIVE" revive d1
-eq "revive: no account can take the drone — refused" 1 "$RC"
-has "revive refused: says nothing was closed"    "revive: no account for d1 — nothing closed" "$ERR"
-has "revive refused: names the way out"          "hive revive d1 --account default" "$ERR"
-eq "revive refused: the workspace is not closed" "$n" "$(grep -cE '^(workspace|tab) close' "$FAKE_HERDR_LOG")"
-eq "revive refused: the drone stays recorded where it was" default "$(meta_account d1)"
-
-conf <<'EOF'
-account alpha prio=first
-EOF
-n=$(spawned)
-run "$HIVE" spawn d8
-eq "broken accounts.conf: spawn is refused"      1 "$RC"
-eq "broken accounts.conf: reported once"         1 "$(grep -c 'is broken' <<<"$ERR")"
-eq "broken accounts.conf: no workspace is created" "$n" "$(spawned)"
-run "$HIVE" spawn d8 --account beta
-eq "broken accounts.conf: --account still spawns" beta "$(meta_account d8)"
-
-# anything named accounts.conf is a config to judge — a directory there is broken, not absent
-rm -f "$HIVE_DIR/accounts.conf"; mkdir "$HIVE_DIR/accounts.conf"
-n=$(spawned)
-run "$HIVE" accounts
-has "accounts.conf is a directory: hive accounts says so" "$HIVE_DIR/accounts.conf cannot be read" "$ERR"
-run "$HIVE" spawn d9
-eq "accounts.conf is a directory: spawn is refused" 1 "$RC"
-has "accounts.conf is a directory: spawn says why" "$HIVE_DIR/accounts.conf cannot be read" "$ERR"
-eq "accounts.conf is a directory: no workspace is created" "$n" "$(spawned)"
-
-fi # part 4
 if part 1; then
 # =============================================================================
 section "week only — a /usage panel without a session limit"
 world
-if [ -z "$HC" ]; then # hive only
-# Claude Code dropped the 5-hour session limit: the panel has "Current week (all models)" and no
-# "Current session". That is no session limit, not a failed measurement.
-parse "$HERE/fixtures/panel-week-only.txt" "$(at '2026-11-04 15:40')"
-eq "week-only panel: read"                       0 "$RC"
-eq "week-only panel: week percent"               60 "$(jget week_pct <<<"$OUT")"
-eq "week-only panel: week reset Nov 5, 1pm (Europe/Warsaw)" "$(TZ=Europe/Warsaw date -d '2026-11-05 13:00' +%s)" "$(jget week_reset <<<"$OUT")"
-eq "week-only panel: no session percent"         null "$(jget session_pct <<<"$OUT")"
-eq "week-only panel: no session reset"           null "$(jget session_reset <<<"$OUT")"
-has "week-only panel: its per-model part is rate limited" "rate limited until" "$(cat "$HERE/fixtures/panel-week-only.txt")"
-parse "$HERE/fixtures/panel-settled.txt" "$(at '2026-10-08 15:49:53')"
-eq "a panel with the old session section still reads its session" 35 "$(jget session_pct <<<"$OUT")"
-eq "a panel with the old session section still reads its week"    10 "$(jget week_pct <<<"$OUT")"
-
-# "rate limited" in the per-model part, also where a model's own week would be: the week of all models decides
-printf '   Current week (all models)\n   ██████   97%% used\n   Resets Nov 5, 1pm (Europe/Berlin)\n\n   Current week (Fable)\n   Rate limited until 4:48pm\n\n   Per-model breakdown unavailable (rate limited until 4:48pm)\n   r to retry · Esc to cancel\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-11-04 15:40')"
-eq "rate limited per model: the measurement is not failed" 0 "$RC"
-eq "rate limited per model: the week is read"    97 "$(jget week_pct <<<"$OUT")"
-eq "rate limited per model: the week reset is read" "$(at '2026-11-05 13:00')" "$(jget week_reset <<<"$OUT")"
-eq "rate limited per model: no per-model week" none "$(jmodels <<<"$OUT")"
-printf '   Current session\n   Rate limited until 4:48pm\n\n   Current week (all models)\n   █   34%% used\n' > "$T/p.txt"
-parse "$T/p.txt" "$(at '2026-11-04 15:40')"
-eq "a session section that is there must still carry its percentage" 1 "$RC"
-fi
 
 # The rule: the first account runs to 100% of its week; then the second, to 80% of its week, hard.
 weekly() { conf <<'EOF'
@@ -1085,14 +766,6 @@ hasnt "week-only refresh: nothing failed"        "not understood" "$ERR$OUT"
 like "week-only refresh: the per-model column"  '^ACCOUNT .* WEEK RESET +WEEK \(Fable\) +STATUS$' "$(sed -n 2p <<<"$OUT")"
 like "week-only refresh: alpha read"           "^alpha .* 60% +$WEEK_IN_3D_SHOWN +77%, resets Nov 01 01:00 +available <- SELECTED\$" "$(row alpha)"
 like "week-only refresh: default over its hard 80%" '^default .* 85% .* over threshold: week \(hard\)$' "$(row default)"
-if [ -z "$HC" ]; then # hive only
-spawned() { grep -cE '^(workspace|tab) create' "$FAKE_HERDR_LOG" || true; }
-run "$HIVE" spawn w1
-eq "week-only: spawn lands on the first account" alpha "$(meta_account w1)"
-run "$HIVE" spawn w2 --account default
-eq "week-only: a named account over its hard 80% is refused" 1 "$RC"
-has "week-only: and says why"                    "spawn: account default has no room (over threshold: week (hard))" "$ERR"
-fi
 
 # =============================================================================
 section "per-model weekly limits — the model_weeks of the cache"

@@ -2,7 +2,6 @@ package install
 
 import (
 	"bytes"
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -71,28 +70,4 @@ func same(a, b string) bool {
 		return false
 	}
 	return os.SameFile(fa, fb)
-}
-
-// Symlink makes link a symlink to target, replacing whatever link is (a file, an older link) by
-// rename, so there is no moment without a link. changed reports whether link was replaced.
-func Symlink(target, link string) (changed bool, err error) {
-	if cur, err := os.Readlink(link); err == nil && cur == target {
-		return false, nil
-	}
-	if fi, err := os.Lstat(link); err == nil && fi.IsDir() {
-		return false, fmt.Errorf("%s is a directory", link)
-	}
-	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
-		return false, err
-	}
-	tmp := fmt.Sprintf("%s.new-%d", link, os.Getpid())
-	os.Remove(tmp)
-	if err := os.Symlink(target, tmp); err != nil {
-		return false, err
-	}
-	if err := os.Rename(tmp, link); err != nil {
-		os.Remove(tmp)
-		return false, err
-	}
-	return true, nil
 }

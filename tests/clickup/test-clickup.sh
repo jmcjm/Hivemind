@@ -49,7 +49,6 @@ HIVE="$BIN/hive" CU_BIN="$BIN/hive-clickup" CU_FAKE="$BIN/fakecu"
 export TZ=UTC
 export HOME="$T/home" HIVE_DIR="$T/hive" TMPDIR="$T/tmp" FAKE_CU="$T/cu" FAKE_PANES="$T/panes"
 export HIVE_RULES_DIR="$T/rules"
-unset HIVE_DRONE HIVE_FRONT HERDR_PANE_ID HIVE_ACCOUNT CLAUDE_CONFIG_DIR FAKE_CURRENT_PANE HIVE_NO_CLICKUP HIVE_NO_RULES HIVE_WATCH_ALL KIND
 mkdir -p "$HOME" "$HIVE_DIR/drones" "$HIVE_DIR/fronts/web/drones" "$TMPDIR" "$FAKE_CU/tasks" "$FAKE_CU/comments" "$FAKE_PANES" "$HIVE_RULES_DIR"
 touch "$FAKE_CU/requests.log"
 CU="$HIVE_DIR/clickup"

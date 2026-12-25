@@ -43,6 +43,7 @@ esac`)
 	for n, text := range theirs {
 		os.WriteFile(filepath.Join(dir, n), []byte(text), 0o644)
 	}
+	swarm := hd // the HIVE_DIR of the install
 	install := func(conf string) {
 		t.Helper()
 		b.out.Reset()
@@ -52,7 +53,7 @@ esac`)
 		env := map[string]string{"HOME": b.home, "HIVE_DIR": hd, "PATH": b.bin + ":/usr/bin:/bin"}
 		os.WriteFile(filepath.Join(hd, "hive.conf"), []byte(conf), 0o644)
 		cfg, _ := config.LoadEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-		err := RunHC(t.Context(), Options{Home: b.home, HCDir: hd, Exe: b.hive,
+		err := RunHC(t.Context(), Options{Home: b.home, HCDir: swarm, Exe: b.hive,
 			Completion: map[string][]byte{"bash": nil, "zsh": nil}, Plugins: plugin.Load(cfg, nil, "hc-hive"),
 			Systemctl: filepath.Join(b.bin, "systemctl"), Zsh: filepath.Join(b.bin, "no-zsh"),
 			Getenv: func(k string) string { return env[k] }, Out: &b.out, Err: &b.err})
@@ -61,7 +62,7 @@ esac`)
 		}
 	}
 	exists := func(n string) bool { _, err := os.Lstat(filepath.Join(dir, n)); return err == nil }
-	const on = "HIVE_PLUGINS=echo\nHIVE_JOB_ECHO_SLEEPY_CALENDAR=hourly\n"
+	const on = "HIVE_PLUGINS=echo\nHIVE_JOB_ECHO_SLEEPY_CALENDAR=hourly; *-*-* 12:00\n"
 
 	for _, c := range []struct{ path, state string }{{"/home/somebody/.config/systemd/user", "running"}, {dir, "offline"}} {
 		unitPath, state = c.path, c.state
@@ -82,7 +83,7 @@ esac`)
 			t.Errorf("the service lacks %q:\n%s", want, svc)
 		}
 	}
-	if tmr := b.read(units + "hc-hive-echo-sleepy.timer"); !strings.Contains(tmr, "OnCalendar=hourly\n") {
+	if tmr := b.read(units + "hc-hive-echo-sleepy.timer"); !strings.Contains(tmr, "OnCalendar=hourly\nOnCalendar=*-*-* 12:00\n") {
 		t.Errorf("timer:\n%s", tmr)
 	}
 	if !strings.Contains(b.log(), "enable --now hc-hive-echo-sleepy.timer") || strings.Contains(b.log(), "enable --now hc-hive-echo-tick.timer") {
@@ -126,5 +127,12 @@ esac`)
 	}
 	if strings.Contains(b.log(), "able --now hive-") || strings.Contains(b.log(), "able --now hc-hive-own") {
 		t.Errorf("a foreign timer was switched:\n%s", b.log())
+	}
+
+	// The timers run against the swarm of the install.
+	swarm = filepath.Join(filepath.Dir(b.home), "swarm 100%")
+	install("")
+	if want := `Environment="HIVE_DIR=` + strings.ReplaceAll(swarm, "%", "%%") + `"` + "\n"; !strings.Contains(b.read(units+"hc-hive-clean.service"), want) {
+		t.Errorf("no %q in\n%s", want, b.read(units+"hc-hive-clean.service"))
 	}
 }

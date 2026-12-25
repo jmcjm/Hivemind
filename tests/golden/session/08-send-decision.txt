@@ -1,5 +1,0 @@
-$ env HIVE_DRONE=sql KIND=decision hive send coord which\ index\? --body $'option A\noption B'
---- stdout
-send: sql -> coord: which index?
---- stderr
---- exit 0

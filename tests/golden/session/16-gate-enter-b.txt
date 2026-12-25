@@ -1,7 +1,0 @@
-$ env HIVE_DRONE=sql hive gate enter browser\ proofs
---- stdout
-gate: entering as window 2 of 2 — already open:
-  <TIME> kafka ENTER full suite, ~5 min
-gate: sql ENTER browser proofs
---- stderr
---- exit 0

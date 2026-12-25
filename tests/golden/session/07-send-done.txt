@@ -1,5 +1,0 @@
-$ env HIVE_DRONE=kafka KIND=done hive send coord finished\ a\ turn\ \(report:\ DONE\) --body all\ green
---- stdout
-send: kafka -> coord: finished a turn (report: DONE)
---- stderr
---- exit 0

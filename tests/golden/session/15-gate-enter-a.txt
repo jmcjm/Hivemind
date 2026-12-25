@@ -1,5 +1,0 @@
-$ env HIVE_DRONE=kafka hive gate enter full\ suite\,\ ~5\ min
---- stdout
-gate: kafka ENTER full suite, ~5 min
---- stderr
---- exit 0

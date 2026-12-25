@@ -1,104 +1,13 @@
 name: hc-hive
 
 # hc-hive against the pinned hc core, Claude Code, opencode and codex, in a sandbox with loopback only:
-# the suite never reaches a provider; a local stand-in plays the Messages API. Today's hive has its own
-# workflows; this one builds and tests only cmd/hc-hive and internal/hc (and builds the ClickUp
-# plugin the suite runs against it).
-# The paths are cmd/hc-hive and every package it imports, plus the ClickUp plugin and its fake
-# that the suite runs against hc-hive (go list -deps ./cmd/hc-hive ./cmd/hive-clickup ./tests/clickup/fakecu).
-# Also internal/cli: the suite runs today's 'hive gate' against hc-hive's on the shared gate.
+# the suite never reaches a provider; a local stand-in plays the Messages API. go.yml runs everything else.
 on:
   push:
     branches: [main]
-    paths:
-      - "cmd/hc-hive/**"
-      - "cmd/hive-clickup/**"
-      - "internal/hc/**"
-      - "internal/install/**"
-      - "app/hive/**"
-      - "assets.go"
-      - "internal/clickupfake/**"
-      - "internal/plugin/**"
-      - "pkg/hiveplugin/**"
-      - "plugins/clickup/**"
-      - "plugins/slack/**"
-      - "cmd/hive-slack/**"
-      - "tests/clickup/fakecu/**"
-      - "internal/accounts/**"
-      - "internal/alert/**"
-      - "internal/archive/**"
-      - "internal/brief/**"
-      - "internal/cli/**"
-      - "internal/config/**"
-      - "internal/drone/**"
-      - "internal/engine/**"
-      - "internal/gate/**"
-      - "internal/guard/**"
-      - "internal/herdr/**"
-      - "internal/lock/**"
-      - "internal/mail/**"
-      - "internal/paths/**"
-      - "internal/pyjson/**"
-      - "internal/pytext/**"
-      - "internal/schedule/**"
-      - "internal/shquote/**"
-      - "internal/stall/**"
-      - "internal/tmpfile/**"
-      - "internal/usage/**"
-      - "tests/hc-hive/**"
-      - "tests/accounts/**"
-      - "tests/fakes/codex/**"
-      - "tests/lib/**"
-      - "tests/plugins/hive-echo"
-      - "tests/completion/tab.zsh"
-      - ".github/workflows/hc-hive.yml"
-      - "go.mod"
-      - "go.sum"
+    paths-ignore: [README.md, LICENSE, "docs/**"]
   pull_request:
-    paths:
-      - "cmd/hc-hive/**"
-      - "cmd/hive-clickup/**"
-      - "internal/hc/**"
-      - "internal/install/**"
-      - "app/hive/**"
-      - "assets.go"
-      - "internal/clickupfake/**"
-      - "internal/plugin/**"
-      - "pkg/hiveplugin/**"
-      - "plugins/clickup/**"
-      - "plugins/slack/**"
-      - "cmd/hive-slack/**"
-      - "tests/clickup/fakecu/**"
-      - "internal/accounts/**"
-      - "internal/alert/**"
-      - "internal/archive/**"
-      - "internal/brief/**"
-      - "internal/cli/**"
-      - "internal/config/**"
-      - "internal/drone/**"
-      - "internal/engine/**"
-      - "internal/gate/**"
-      - "internal/guard/**"
-      - "internal/herdr/**"
-      - "internal/lock/**"
-      - "internal/mail/**"
-      - "internal/paths/**"
-      - "internal/pyjson/**"
-      - "internal/pytext/**"
-      - "internal/schedule/**"
-      - "internal/shquote/**"
-      - "internal/stall/**"
-      - "internal/tmpfile/**"
-      - "internal/usage/**"
-      - "tests/hc-hive/**"
-      - "tests/accounts/**"
-      - "tests/fakes/codex/**"
-      - "tests/lib/**"
-      - "tests/plugins/hive-echo"
-      - "tests/completion/tab.zsh"
-      - ".github/workflows/hc-hive.yml"
-      - "go.mod"
-      - "go.sum"
+    paths-ignore: [README.md, LICENSE, "docs/**"]
   workflow_dispatch:
 
 # A new push to a pull request ends the runs of the previous one; a run on main is never cancelled.
@@ -110,34 +19,6 @@ permissions:
   contents: read
 
 jobs:
-  unit:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v4 # runs the opencode plugin's test, which is skipped without a node that strips types
-        with:
-          node-version: 24
-      - name: zsh (the completion test presses a real Tab in it)
-        run: | # a mirror that hangs is given up after 5 s and asked again, not waited for
-          apt() { sudo apt-get -o Acquire::http::Timeout=5 -o Acquire::Retries=5 -qq "$@"; }
-          apt install -y zsh || { apt update && apt install -y zsh; }
-      - name: unit tests
-        run: go test -count=1 ./cmd/hc-hive ./internal/hc/...
-      - name: static binary
-        env:
-          CGO_ENABLED: "0"
-        run: |
-          go build -trimpath -ldflags "-s -w" -o hc-hive_linux_amd64 ./cmd/hc-hive
-          grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
-      - name: accounts suite (measurement through a stand-in tmux, the table, the pick)
-        run: |
-          mkdir bin && cp hc-hive_linux_amd64 bin/hc-hive
-          tests/accounts/test-accounts.sh bin/hc-hive
-
   sandbox:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

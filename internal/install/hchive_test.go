@@ -23,6 +23,7 @@ func TestHCInstall(t *testing.T) {
 	t.Setenv("PATH", b.bin+":/usr/bin:/bin")
 	t.Setenv("HERDR_APP_HOME", "")
 	t.Setenv("XDG_DATA_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
 	put := func(path, text string) {
 		t.Helper()
 		if err := tmpfile.Write(path, ".t", []byte(text), 0o755); err != nil {
@@ -60,7 +61,7 @@ func TestHCInstall(t *testing.T) {
 	if !strings.Contains(b.err.String(), "hc 0.1.9 is older than") {
 		t.Errorf("no word about the old hc:\n%s", b.err.String())
 	}
-	if !isDir(filepath.Join(b.home, ".hc-hive")) || isDir(b.hiveDir()) {
+	if !isDir(filepath.Join(b.home, ".hc-hive")) || isDir(filepath.Join(b.home, ".herdr-hive")) {
 		t.Error("the machine's files belong in ~/.hc-hive, and nowhere else")
 	}
 	first := b.snapshot()
@@ -120,7 +121,8 @@ func TestHCInstall(t *testing.T) {
 	put(dotfile, zshHead+"managed")
 	link := func(target, rel string) {
 		t.Helper()
-		if _, err := Symlink(target, filepath.Join(b.home, rel)); err != nil {
+		os.Remove(filepath.Join(b.home, rel))
+		if err := os.Symlink(target, filepath.Join(b.home, rel)); err != nil {
 			t.Fatal(err)
 		}
 	}
