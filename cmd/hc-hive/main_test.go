@@ -20,7 +20,7 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// A brief is refused before anything changes, as today's hive refuses it: without boundaries,
+// A brief is refused before anything changes: without boundaries,
 // or naming a block that does not exist; so is a drone name hc would refuse as a terminal name.
 // The brief is a file, or its own text. Refusals come before the core is asked anything, so
 // these run with no core at all.

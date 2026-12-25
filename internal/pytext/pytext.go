@@ -1,6 +1,6 @@
-// Package pytext reproduces the few Python str behaviours whose results the bash hive printed or
-// stored through its embedded Python: whitespace as str.isspace() sees it, strip(), splitlines()
-// and the \w of Python's re module. Output that bash and Go both write must come out the same.
+// Package pytext reproduces the few Python str behaviours whose results the first hive, a bash
+// program, printed or stored through its embedded Python: whitespace as str.isspace() sees it, strip(), splitlines()
+// and the \w of Python's re module. The files it left are read and written the same way.
 package pytext
 
 import (

@@ -39,7 +39,7 @@ func (e *Engine) Run(out io.Writer, c Command) error {
 		return err
 	}
 	if c.Refresh || c.Pick {
-		defer e.Sessions.OnSignal(nil)()
+		defer e.Sessions.OnSignal()()
 	}
 	if c.Refresh {
 		if err := e.Refresh(true); err != nil {
@@ -69,7 +69,7 @@ func (e *Engine) Run(out io.Writer, c Command) error {
 }
 
 func (e *Engine) table(out io.Writer, conf *Conf, cache *Cache) {
-	Table(out, conf, cache, TableOptions{Color: isTerminal(out) && os.Getenv("NO_COLOR") == "", Prog: e.prog(),
+	Table(out, conf, cache, TableOptions{Color: isTerminal(out) && os.Getenv("NO_COLOR") == "",
 		Pinned: e.Config.String("HIVE_ACCOUNT", ""), Home: e.Config.Home, Now: time.Now().Unix()})
 }
 
@@ -86,7 +86,7 @@ func (e *Engine) refreshNamed(out io.Writer, c Command) error {
 			only = append(only, n)
 		}
 	}
-	defer e.Sessions.OnSignal(nil)()
+	defer e.Sessions.OnSignal()()
 	if err := e.RefreshAccounts(only); err != nil {
 		return err
 	}

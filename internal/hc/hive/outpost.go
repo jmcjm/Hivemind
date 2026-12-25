@@ -72,7 +72,7 @@ type taskRequest struct {
 	Was   string `json:"was"`
 	// Stay is ReviveOptions.stay.
 	Stay bool `json:"stay"`
-	// Settings are the coordinator's hive settings a drone there has in its environment, Recorded those
+	// Settings are the coordinator's hc-hive settings a drone there has in its environment, Recorded those
 	// its engine takes at the start (droneEngine.settings).
 	Settings map[string]string `json:"settings"`
 	Recorded map[string]string `json:"recorded"`
@@ -245,8 +245,8 @@ func (e *Env) outpostCheck(r *taskRequest) (*checkAnswer, error) {
 	if r.Running {
 		return a, e.takesTask(r.Drone)
 	}
-	if dir, ok := e.tuiDrone(r.Drone); ok {
-		return nil, Die("drone name %s is taken there by today's hive (%s): the gate tells drones apart by name; pick another", r.Drone, dir)
+	if dir, ok := e.classicDrone(r.Drone); ok {
+		return nil, Die("drone name %s is taken there by the classic hive (%s): the gate tells drones apart by name; pick another", r.Drone, dir)
 	}
 	if !filepath.IsAbs(r.Options.Cwd) || !isDir(r.Options.Cwd) {
 		return nil, Die("no directory %s there", r.Options.Cwd)

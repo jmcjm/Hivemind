@@ -1,5 +1,0 @@
---- stdout
-task: boundaries for kafka from limit-shared.md limit-repo.md
-task: kafka <- <T>/hive/drones/kafka/brief.md (attempt 1)
---- stderr
---- exit 0

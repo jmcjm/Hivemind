@@ -1,5 +1,5 @@
 // Package tmpfile creates temporary files the way mktemp(1) names them, for the atomic writes
-// whose temporary names other code (and the bash hive) knows: .tmp.XXXXXX in a mailbox,
+// whose temporary names other code knows: .tmp.XXXXXX in a mailbox,
 // meta.json.XXXXXX next to a drone's meta.
 package tmpfile
 
@@ -55,24 +55,4 @@ func Write(path, prefix string, data []byte, mode os.FileMode) error {
 		os.Remove(tmp)
 	}
 	return werr
-}
-
-// Dir makes the directory dir/<prefix>XXXXXX, mode 0700, as mktemp -d does, and returns its path.
-func Dir(dir, prefix string) (string, error) {
-	for range 100 {
-		var b [6]byte
-		if _, err := rand.Read(b[:]); err != nil {
-			return "", err
-		}
-		for i := range b {
-			b[i] = chars[int(b[i])%len(chars)]
-		}
-		p := filepath.Join(dir, prefix+string(b[:]))
-		err := os.Mkdir(p, 0o700)
-		if errors.Is(err, fs.ErrExist) {
-			continue
-		}
-		return p, err
-	}
-	return "", fmt.Errorf("cannot create a temporary directory in %s", dir)
 }

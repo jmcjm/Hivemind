@@ -1,9 +1,0 @@
---- stdout
---- stderr
-gate: REFUSED — 3 open window(s) at capacity 3:
-  <TIME> g1 ENTER suite 1
-  <TIME> g2 ENTER suite 2
-  <TIME> g3 ENTER suite 3
-      You do not enter. Wait for a NAMED release or write to the coordinator.
-      If a window is DEAD (its drone is gone): hive gate force-release <drone> '<reason>'
---- exit 3

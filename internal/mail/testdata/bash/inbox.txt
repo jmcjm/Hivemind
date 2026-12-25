@@ -35,10 +35,10 @@
 ── 2026-12-18 23:07:25  from: front:coord@host  [message]
    sender with colon and at
    | x
-── ?  unreadable letter: 50-truncated.json — not a letter hive can read; look at the file itself: <BOX>/50-truncated.json
-── ?  unreadable letter: 51-array.json — not a letter hive can read; look at the file itself: <BOX>/51-array.json
-── ?  unreadable letter: 52-latin1.json — not a letter hive can read; look at the file itself: <BOX>/52-latin1.json
-── ?  unreadable letter: 53-bom.json — not a letter hive can read; look at the file itself: <BOX>/53-bom.json
+── ?  unreadable letter: 50-truncated.json — not a letter hc-hive can read; look at the file itself: <BOX>/50-truncated.json
+── ?  unreadable letter: 51-array.json — not a letter hc-hive can read; look at the file itself: <BOX>/51-array.json
+── ?  unreadable letter: 52-latin1.json — not a letter hc-hive can read; look at the file itself: <BOX>/52-latin1.json
+── ?  unreadable letter: 53-bom.json — not a letter hc-hive can read; look at the file itself: <BOX>/53-bom.json
 ── ?  from: ?  [message]
    
 ── None  from: None  [finished]
@@ -50,6 +50,6 @@
 ── ?  from: esc  [message]
    ż😀
    | a/b
-── ?  unreadable letter: 60-zero-bytes.json — not a letter hive can read; look at the file itself: <BOX>/60-zero-bytes.json
+── ?  unreadable letter: 60-zero-bytes.json — not a letter hc-hive can read; look at the file itself: <BOX>/60-zero-bytes.json
 ── ?  from: ws  [message]
    surrounding whitespace

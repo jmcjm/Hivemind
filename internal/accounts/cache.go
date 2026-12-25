@@ -59,7 +59,7 @@ func pyFloat(f float64) string { return pytext.FloatRepr(f) }
 
 // Entry is the cache's record of one account, with every field of the type the engine relies on.
 // A hand-edited field of the wrong type is dropped on load, so it ends as "no data", never as a
-// failure that refuses a spawn.
+// failure that refuses a start.
 type Entry struct {
 	// Measured is set when the entry holds a measurement: MeasuredAt and WeekPct then hold
 	// numbers, the rest may be nil. The session fields are nil when the panel had no session limit.
@@ -73,7 +73,7 @@ type Entry struct {
 	WeekText     *string
 	// Models are the weekly limits of single models (the panel's "Current week (Fable)"), in the
 	// panel's order. Information only: the ranking, the thresholds and the status never read
-	// them. Stored as "model_weeks", a field the bash hive and older Go hives ignore.
+	// them. Stored as "model_weeks", a field older versions ignore.
 	Models []ModelWeek
 
 	Error    *string // the last measurement failed, and why
@@ -289,7 +289,7 @@ func strLit(s *string) string {
 	if s == nil {
 		return "null"
 	}
-	return jsonString(*s, false)
+	return jsonString(*s)
 }
 
 func (e Entry) write(w *writer) {
@@ -310,7 +310,7 @@ func (e Entry) write(w *writer) {
 		}
 		if len(e.Models) > 0 {
 			w.tok(jsontext.String("model_weeks"))
-			writeModels(w, e.Models, false)
+			writeModels(w, e.Models)
 		}
 	}
 	if e.Error != nil {
@@ -324,31 +324,24 @@ func (e Entry) write(w *writer) {
 	w.tok(jsontext.EndObject)
 }
 
-// writeModels writes the model_weeks list; ascii escapes every non-ASCII character.
-func writeModels(w *writer, ms []ModelWeek, ascii bool) {
-	str := func(s *string) string {
-		if s == nil {
-			return "null"
-		}
-		return jsonString(*s, ascii)
-	}
+// writeModels writes the model_weeks list.
+func writeModels(w *writer, ms []ModelWeek) {
 	w.tok(jsontext.BeginArray)
 	for _, m := range ms {
 		pct := m.Pct
 		w.tok(jsontext.BeginObject)
-		w.field("name", str(&m.Name))
+		w.field("name", strLit(&m.Name))
 		w.field("pct", numLit(&pct))
 		w.field("reset", numLit(m.Reset))
-		w.field("reset_text", str(m.Text))
+		w.field("reset_text", strLit(m.Text))
 		w.tok(jsontext.EndObject)
 	}
 	w.tok(jsontext.EndArray)
 }
 
 // jsonString is a JSON string literal as Python's json module writes it: \" \\ \b \f \n \r \t,
-// other control characters as \u00XX, and with ascii every non-ASCII character as \uXXXX
-// (surrogate pairs above U+FFFF).
-func jsonString(s string, ascii bool) string {
+// other control characters as \u00XX.
+func jsonString(s string) string {
 	var b strings.Builder
 	b.WriteByte('"')
 	for _, r := range s {
@@ -368,15 +361,9 @@ func jsonString(s string, ascii bool) string {
 		case '\t':
 			b.WriteString(`\t`)
 		default:
-			switch {
-			case r < 0x20:
+			if r < 0x20 {
 				fmt.Fprintf(&b, `\u%04x`, r)
-			case ascii && r > 0xffff:
-				r -= 0x10000
-				fmt.Fprintf(&b, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
-			case ascii && r > 0x7e:
-				fmt.Fprintf(&b, `\u%04x`, r)
-			default:
+			} else {
 				b.WriteRune(r)
 			}
 		}

@@ -10,7 +10,7 @@ import (
 )
 
 // A front is an independent swarm with a coordinator of its own: a directory (HIVE_DIR for the
-// default front, HIVE_DIR/fronts/<name> for a named one, the layout of today's hive) and the label
+// default front, HIVE_DIR/fronts/<name> for a named one) and the label
 // hive.front on every terminal it starts. Every terminal gets HIVE_FRONT, so its hooks, inbox and
 // send act on its own front; a resume keeps it (restart_env).
 
@@ -50,7 +50,7 @@ func (e *Env) coordName() string {
 	return CoordName + "-" + e.Front.Name
 }
 
-// coordHome is the directory the front's coordinator runs in, as today's hive places it.
+// coordHome is the directory the front's coordinator runs in.
 func (e *Env) coordHome() string {
 	if e.Front.Name == "" {
 		return e.Machine.CoordHome
@@ -81,13 +81,13 @@ func (e *Env) droneFront(name string) (paths.Front, bool) {
 func reservedName(name string) bool { return nameProblem(name) != "" }
 
 // nameProblem says why a drone may not take name, or "" when it may. A drone's name is also its
-// terminal name, so hc's own name rule (herdr-core addr::check_name) applies on top of hive's.
+// terminal name, so hc's own name rule (herdr-core addr::check_name) applies on top of hc-hive's.
 func nameProblem(name string) string {
 	switch {
 	case !drone.ValidName(name):
 		return "use 1-32 of a-z 0-9 - _, starting with a letter"
 	case drone.Reserved(name):
-		return "coord, all and lock are hive's own addresses"
+		return "coord, all and lock are hc-hive's own"
 	case name == CoordName || strings.HasPrefix(name, CoordName+"-"):
 		return "it is a coordinator's terminal name"
 	case idShaped(name):

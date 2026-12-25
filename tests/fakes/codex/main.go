@@ -1,4 +1,4 @@
-// Command codex is the stand-in for codex in hive's tests, built by the test that needs it.
+// Command codex is the stand-in for codex in hc-hive's tests, built by the test that needs it.
 //
 //	codex --version        prints "codex-cli <FAKE_CODEX_VERSION>" (default 0.179.0)
 //	codex --help           a help text that lists --dangerously-bypass-hook-trust, unless

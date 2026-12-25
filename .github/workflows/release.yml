@@ -1,9 +1,9 @@
 name: release
 
-# A tag v* builds the Go hive, hc-hive and the ClickUp and Slack plugins, proves them, and publishes
-# them: hive_linux_amd64, hc-hive_linux_amd64, hive-clickup_linux_amd64, hive-slack_linux_amd64 and
-# SHA256SUMS on the tag's GitHub release. Each plugin is a release artifact of its own and never linked into hive.
-# chezmoi pins a release by version and sha256 and downloads it; no host needs a Go toolchain.
+# A tag v* builds hc-hive and the ClickUp and Slack plugins, proves them, and publishes them on the tag's
+# GitHub release: hc-hive_linux_amd64, hive-clickup_linux_amd64, hive-slack_linux_amd64 and SHA256SUMS. Each
+# plugin is a release artifact of its own and never linked into hc-hive. Dotfile managers pin these names with a
+# version and a sha256; no host needs a Go toolchain.
 on:
   push:
     tags: ["v*"]
@@ -28,12 +28,13 @@ jobs:
         # The release notes name it: a local build of the tag with this toolchain and the flags
         # below reproduces the binary byte for byte, which is how a pin can be checked.
         run: go version | tee "$RUNNER_TEMP/go-version"
+      - uses: actions/setup-node@v4 # for the opencode plugin's test
+        with:
+          node-version: 24
       - name: Tools the suites use
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq jq util-linux procps python3 git zsh bash-completion
-          git config --global user.name "hive tests"
-          git config --global user.email "tests@localhost"
       - name: no encoding/json v1
         run: |
           if grep -rnE --include='*.go' '"encoding/json"([[:space:]]|$)' .; then
@@ -44,17 +45,13 @@ jobs:
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
       - name: unit tests
-        run: go test -count=1 ./...
+        run: tests/go.sh
       - name: build static binary
         env:
           CGO_ENABLED: "0"
           GOOS: linux
           GOARCH: amd64
         run: |
-          go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME} -X main.commit=${GITHUB_SHA}" \
-            -o hive_linux_amd64 ./cmd/hive
-          grep -q 'statically linked' <<<"$(file hive_linux_amd64)"
-          test "$(./hive_linux_amd64 version)" = "hive ${GITHUB_REF_NAME} ${GITHUB_SHA}"
           go build -trimpath -ldflags "-s -w -X main.version=${GITHUB_REF_NAME}" \
             -o hive-clickup_linux_amd64 ./cmd/hive-clickup
           grep -q 'statically linked' <<<"$(file hive-clickup_linux_amd64)"
@@ -67,30 +64,12 @@ jobs:
             -o hc-hive_linux_amd64 ./cmd/hc-hive
           grep -q 'statically linked' <<<"$(file hc-hive_linux_amd64)"
           test "$(./hc-hive_linux_amd64 version)" = "hc-hive ${GITHUB_REF_NAME}"
-      - name: stage the built binary for the suites
-        run: ./hive_linux_amd64 install --stage "$RUNNER_TEMP/stage"
-      - name: parity suites against the built binary
-        env:
-          HIVE_SKILL_DIR: ${{ runner.temp }}/stage
-          # The ClickUp suite runs against the stage and the plugin binary published.
-          HIVE_CLICKUP_BIN: ${{ github.workspace }}/hive-clickup_linux_amd64
-        run: tests/run-all.sh
-      - name: install into a throwaway HOME, twice
+      - name: accounts and ClickUp suites against the built files
         run: |
-          box="$RUNNER_TEMP/box"
-          mkdir -p "$box/home" "$box/bin"
-          printf '#!/bin/sh\necho "$*" >>"%s/systemctl.log"\ncase "$*" in *is-system-running*) echo running ;; *is-enabled*) exit 1 ;; esac\nexit 0\n' "$box" >"$box/bin/systemctl"
-          chmod +x "$box/bin/systemctl"
-          run() { env -i HOME="$box/home" PATH="$box/bin:/usr/bin:/bin" ./hive_linux_amd64 install --managed; }
-          # What install writes; a shell's own files (zsh answers the fpath question) are not its.
-          snap() { (cd "$box/home" && find .claude .local .config/systemd .herdr-hive -exec stat -c '%n %i %Y %a' {} + | sort); }
-          run
-          snap >"$box/first"
-          run
-          snap >"$box/second"
-          diff "$box/first" "$box/second"
-          test "$("$box/home/.local/bin/hive" version)" = "hive ${GITHUB_REF_NAME} ${GITHUB_SHA}"
-      - name: install hc-hive into a throwaway HOME, twice
+          mkdir bin && cp hc-hive_linux_amd64 bin/hc-hive
+          tests/accounts/test-accounts.sh bin/hc-hive
+          HIVE_CLICKUP_BIN="$PWD/hive-clickup_linux_amd64" tests/clickup/test-clickup.sh
+      - name: install into a throwaway HOME, twice
         run: |
           box="$RUNNER_TEMP/hc-box"
           mkdir -p "$box/.config/herdr-app"
@@ -103,7 +82,7 @@ jobs:
           diff "$RUNNER_TEMP/hc-first" "$RUNNER_TEMP/hc-second"
           test "$("$box/.local/bin/hc-hive" version)" = "hc-hive ${GITHUB_REF_NAME}"
       - name: checksums
-        run: sha256sum hive_linux_amd64 hc-hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 | tee SHA256SUMS
+        run: sha256sum hc-hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 | tee SHA256SUMS
       - name: publish the release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -117,5 +96,5 @@ jobs:
             cat SHA256SUMS
             echo '```'
           } >notes.md
-          gh release create "$GITHUB_REF_NAME" hive_linux_amd64 hc-hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 SHA256SUMS \
-            --verify-tag --title "hive ${GITHUB_REF_NAME}" --notes-file notes.md
+          gh release create "$GITHUB_REF_NAME" hc-hive_linux_amd64 hive-clickup_linux_amd64 hive-slack_linux_amd64 SHA256SUMS \
+            --verify-tag --title "hc-hive ${GITHUB_REF_NAME}" --notes-file notes.md

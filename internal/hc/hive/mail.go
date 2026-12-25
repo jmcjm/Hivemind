@@ -112,7 +112,7 @@ func (e *Env) targets(from, to string) ([]target, error) {
 		case fn != "" && (!paths.ValidFront(fn) || !isDir(f.Dir)):
 			return nil, Die("send: unknown front '%s' — not sent to %s", a.Front, to)
 		case a.Name == "coord":
-		case !mail.ValidMailbox(a.Name) || reservedName(a.Name):
+		case reservedName(a.Name):
 			return nil, Die("send: invalid recipient %q (coord, a drone name, all, <front>:coord or <front>:<drone>)", to)
 		default:
 			if _, err := os.Stat(filepath.Join(f.DroneDir(a.Name), "meta.json")); err != nil {

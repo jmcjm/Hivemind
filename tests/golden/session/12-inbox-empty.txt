@@ -1,5 +1,0 @@
-$ hive inbox
---- stdout
-inbox (coord): empty
---- stderr
---- exit 0

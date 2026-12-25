@@ -17,7 +17,7 @@ import (
 // The tests run the watch as the job runs it, on a scratch HIVE_DIR, with the reader's answers from
 // a replay file (HIVE_SLACK_REPLAY: one file answers both reads) or from recorded sessions played by
 // testdata/fake-claude (the real reader's exec path). Letters are recorded instead of sent. No
-// Slack, no claude, no real hive directory.
+// Slack, no claude, no real hc-hive directory.
 
 const me = "UOWNER"
 

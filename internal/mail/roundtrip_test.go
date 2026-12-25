@@ -10,10 +10,8 @@ import (
 	"time"
 )
 
-// The fixtures in testdata/bash were written by the bash hive, before it left this repository: letters
-// from its `hive send`, hand-broken letters, and what its inbox and its watcher's classification
-// made of them. Go must read them the same way and write the same bytes for the same letter, so a
-// letter crosses between the two implementations unchanged.
+// The fixtures in testdata/bash were written by the first hive, a bash program: letters it sent, hand-broken
+// letters, and what its inbox and its classification made of them. The format has not changed since.
 
 const fixtures = "testdata/bash"
 
@@ -71,21 +69,16 @@ func TestInboxShowsLocalTime(t *testing.T) {
 
 func TestClassifyLikeBash(t *testing.T) {
 	dir, paths := fixtureLetters(t)
-	for _, tc := range []struct {
-		golden string
-		every  bool
-	}{{"scan.txt", false}, {"scan-all.txt", true}} {
-		var b strings.Builder
-		for _, e := range Classify(paths, tc.every) {
-			lq := "Q"
-			if e.Loud {
-				lq = "L"
-			}
-			b.WriteString(lq + "\t" + e.Path + "\t" + e.Item + "\n")
+	var b strings.Builder
+	for _, e := range Classify(paths) {
+		lq := "Q"
+		if e.Loud {
+			lq = "L"
 		}
-		if want := golden(t, tc.golden, dir); b.String() != want {
-			t.Errorf("classification (every=%v) differs from bash's mail_scan\n got:\n%s\nwant:\n%s", tc.every, b.String(), want)
-		}
+		b.WriteString(lq + "\t" + e.Path + "\t" + e.Item + "\n")
+	}
+	if want := golden(t, "scan.txt", dir); b.String() != want {
+		t.Errorf("classification differs from bash's mail_scan\n got:\n%s\nwant:\n%s", b.String(), want)
 	}
 }
 

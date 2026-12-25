@@ -2,6 +2,7 @@ package hive
 
 import (
 	"cmp"
+	"context"
 	"encoding/json/v2"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/brief"
+	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/mail"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
@@ -24,7 +26,7 @@ import (
 // a session typed into a shell only Claude Code is ended: the shell stays.
 //
 // Every refusal comes before the end of the session. The drone is on record before it, so a start that fails
-// leaves a drone that revive brings back.
+// leaves a drone that revive brings back. So does an end that takes too long: it may still come.
 func (e *Env) Adopt(name, terminal string, force bool) error {
 	refuse := func(format string, a ...any) error {
 		return Die("adopt: %s — nothing changed", fmt.Sprintf(format, a...))
@@ -117,24 +119,31 @@ func (e *Env) Adopt(name, terminal string, force bool) error {
 	}
 	accounts.EnsureTrusted(e.Machine.Home, accDir, s.Cwd)
 
+	// Told before it starts, so that its ear finds the letter.
+	tell := func() {
+		custom, _ := brief.Slot(e.Machine.Dir, brief.SlotReportProtocol)
+		if _, err := mail.Put(e.Front.Mailbox(name), mail.Letter{From: "coord", To: name, Kind: "msg",
+			Subject: "you are drone " + name + " now",
+			Body: "The conversation you had goes on; what is new is the swarm around it.\n\n" + e.dronePrompt(name) +
+				"\n\nYou run without permission prompts now. Keep to what you were allowed so far: whatever nobody agreed to, ask 'coord' first. " +
+				"Do not start anything new on this letter. Finish what is open, or wait: tasks come from 'coord', as letters that point to a brief.\n" +
+				brief.ReportProtocol(dir, custom)}); err != nil {
+			fmt.Fprintf(e.Err, "adopt: warning — %s was not told that it is a drone: %v\n", name, err)
+		}
+	}
 	if typed {
 		err = endProcess(pid)
 	} else {
-		_, err = e.Core.Kill(ctx, t.Address)
+		err = e.killed(ctx, t.Address)
+	}
+	if errors.Is(err, errMayEnd) {
+		tell()
+		return Die("adopt: the session in %s was told to end and %v. It is on record as drone %s: once it has ended, hc-hive --front %s revive %s brings it back in its conversation", t.Address, err, name, e.Front.Label(), name)
 	}
 	if err != nil {
 		return fail(fmt.Errorf("cannot end the session in %s: %v", t.Address, err))
 	}
-	// Told before it starts, so that its ear finds the letter.
-	custom, _ := brief.Slot(e.Machine.Dir, brief.SlotReportProtocol)
-	if _, err := mail.Put(e.Front.Mailbox(name), mail.Letter{From: "coord", To: name, Kind: "msg",
-		Subject: "you are drone " + name + " now",
-		Body: "The conversation you had goes on; what is new is the swarm around it.\n\n" + e.dronePrompt(name) +
-			"\n\nYou run without permission prompts now. Keep to what you were allowed so far: whatever nobody agreed to, ask 'coord' first. " +
-			"Do not start anything new on this letter. Finish what is open, or wait: tasks come from 'coord', as letters that point to a brief.\n" +
-			brief.ReportProtocol(dir, custom)}); err != nil {
-		fmt.Fprintf(e.Err, "adopt: warning — %s was not told that it is a drone: %v\n", name, err)
-	}
+	tell()
 	l := launch{argv: onAccount(ResumeArgv(command, s.SessionID, "", true), accDir), env: claudeEnv(accDir), labels: map[string]string{LabelSession: s.SessionID}}
 	if err := e.startDrone(s, coord, l); err != nil {
 		return Die("adopt: the session in %s is ended, and drone %s did not start: %v. Its conversation is kept: hc-hive --front %s revive %s", t.Address, name, err, e.Front.Label(), name)
@@ -207,6 +216,19 @@ func procStart(pid int) string {
 	return f[19]
 }
 
+// errMayEnd is an end that was asked for and not seen: it may still come.
+var errMayEnd = errors.New("has not ended yet")
+
+// killed ends terminal t.
+func (e *Env) killed(ctx context.Context, t string) error {
+	_, err := e.Core.Kill(ctx, t)
+	var answer *core.RPCError
+	if err == nil || errors.Is(err, core.ErrNoCore) || errors.As(err, &answer) {
+		return err
+	}
+	return fmt.Errorf("%w (%v)", errMayEnd, err)
+}
+
 // endProcess ends a Claude Code and waits until it is gone.
 func endProcess(pid int) error {
 	start := procStart(pid)
@@ -219,7 +241,7 @@ func endProcess(pid int) error {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	return errors.New("it does not end")
+	return errMayEnd
 }
 
 // How many words follow a flag of Claude Code's that a drone keeps.
@@ -237,11 +259,12 @@ var keptFlags = map[string]int{
 	"--ide": noValue, "--disable-slash-commands": noValue,
 }
 
-// Flags that a drone has its own way of, or that were of use at that start alone, with their values.
+// Flags that a drone has its own way of, or that were of use at that start alone, with their values. So was
+// --model: a resumed conversation goes on with the model that answered last, which /model may have changed.
 var ownFlags = map[string]int{
 	"--dangerously-skip-permissions": noValue, "--allow-dangerously-skip-permissions": noValue, "--permission-mode": oneValue,
 	"--session-id": oneValue, "--resume": oneValue, "-r": oneValue, "--continue": noValue, "-c": noValue, "--fork-session": noValue,
-	"--from-pr": oneValue, "--name": oneValue, "-n": oneValue,
+	"--from-pr": oneValue, "--model": oneValue, "--name": oneValue, "-n": oneValue,
 }
 
 // personOptions reads the options of a Claude Code a person started: those a drone keeps, and in dropped the
@@ -269,7 +292,7 @@ func personOptions(argv []string) (o LaunchOptions, dropped []string) {
 			o.Extra = append(o.Extra, words...)
 		} else if kind, ok := ownFlags[flag]; ok {
 			take(count(kind))
-		} else if flag == "--model" || flag == "--effort" || flag == "--remote-control" || flag == "--rc" {
+		} else if flag == "--effort" || flag == "--remote-control" || flag == "--rc" {
 			take(1)
 			o.Extra = append(o.Extra, words...)
 		} else {

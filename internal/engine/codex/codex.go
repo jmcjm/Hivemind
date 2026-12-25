@@ -1,8 +1,5 @@
-// Package codex is the codex engine: a drone that runs OpenAI's codex TUI in YOLO mode in its
-// pane. Everything a drone needs beyond the account's own config (the swarm protocol, the owner's
-// rules, folder trust, the hooks that mail the coordinator, the deny list) goes into a profile
-// file of its own, $CODEX_HOME/hive-<drone>.config.toml, selected with -p and removed at kill.
-// The user's config.toml is never written.
+// Package codex is what a codex agent is run with: the settings, instructions and hooks of its app-server and
+// TUI, the deny list, its accounts and their limits. The user's config.toml is never written.
 package codex
 
 import (
@@ -17,7 +14,6 @@ import (
 	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/accounts"
-	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
 )
 
@@ -26,24 +22,14 @@ type Engine struct{}
 
 func init() { engine.Register(Engine{}) }
 
-var (
-	_ engine.Engine       = Engine{}
-	_ engine.AccountHomes = Engine{}
-	_ engine.Cleaner      = Engine{}
-)
+var _ engine.Engine = Engine{}
 
-func (Engine) Name() string      { return "codex" }
-func (Engine) HerdrKind() string { return "codex" }
-
-// Caps: accounts are CODEX_HOME directories, signals come from codex's own hooks, models are
-// codex slugs.
-func (Engine) Caps() engine.Caps {
-	return engine.Caps{Accounts: true, NativeHooks: true, ModelSyntax: "codex model slug, e.g. gpt-6.3-astra"}
-}
+func (Engine) Name() string { return "codex" }
 
 // The versions the engine was verified on: the profile hooks, --dangerously-bypass-hook-trust,
 // the hook payloads and the screens. codex releases often; a newer minor is refused until it has
-// been checked (tests/live/codex-smoke.sh), unless HIVE_CODEX_VERSION_OK=1.
+// been checked (tests/hc-hive/codex.sh, with the codex that fetch.sh there pins), unless
+// HIVE_CODEX_VERSION_OK=1.
 var (
 	MinVersion = [3]int{0, 179, 0}
 	MaxMinor   = [2]int{0, 179}
@@ -51,9 +37,8 @@ var (
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// HookTrustFlag runs the profile's hooks without codex's persisted trust; without it every hook is
-// skipped silently and the coordinator hears nothing.
-const HookTrustFlag = "--dangerously-bypass-hook-trust"
+// hookTrustFlag tells a codex whose hooks can run without its persisted trust, as a drone's do.
+const hookTrustFlag = "--dangerously-bypass-hook-trust"
 
 // Check needs codex on PATH, in a verified version, with the hook-trust flag.
 func (Engine) Check(ctx context.Context) error {
@@ -77,11 +62,11 @@ func (Engine) Check(ctx context.Context) error {
 		return fmt.Errorf("codex %s is too old for a drone — %d.%d.%d or newer is needed", m[0], MinVersion[0], MinVersion[1], MinVersion[2])
 	}
 	if cmp(v[:2], MaxMinor[:]) > 0 && os.Getenv("HIVE_CODEX_VERSION_OK") != "1" {
-		return fmt.Errorf("codex %s is newer than the versions hive was verified on (up to %d.%d.x) — run tests/live/codex-smoke.sh, then set HIVE_CODEX_VERSION_OK=1", m[0], MaxMinor[0], MaxMinor[1])
+		return fmt.Errorf("codex %s is newer than the versions hc-hive was verified on (up to %d.%d.x) — HIVE_CODEX_VERSION_OK=1 in the environment starts it all the same", m[0], MaxMinor[0], MaxMinor[1])
 	}
 	help, err := exec.CommandContext(ctx, bin, "--help").Output()
-	if err != nil || !strings.Contains(string(help), HookTrustFlag) {
-		return fmt.Errorf("codex %s has no %s — its hooks would be skipped and the coordinator would hear nothing", m[0], HookTrustFlag)
+	if err != nil || !strings.Contains(string(help), hookTrustFlag) {
+		return fmt.Errorf("codex %s has no %s — its hooks would be skipped and the coordinator would hear nothing", m[0], hookTrustFlag)
 	}
 	return nil
 }
@@ -98,47 +83,12 @@ func cmp(a, b []int) int {
 	return 0
 }
 
-// NewSessionID is "": codex assigns the thread id itself, and the SessionStart hook records it
-// once the drone has its first prompt.
-func (Engine) NewSessionID() (string, error) { return "", nil }
-
 // Warnings name the owner's rules a drone would start without (HIVE_CODEX_RULES).
 func (Engine) Warnings(s engine.LaunchSpec) []string {
 	return engine.RuleWarnings(s, "HIVE_CODEX_RULES")
 }
 
 var uuidRE = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$`)
-
-// ValidateMeta checks what revive and move resume a codex drone from: the engine, and a session
-// id that is a UUID whose rollout is in the drone's account. An empty session id is a drone that
-// never got its first prompt: it starts fresh.
-func (Engine) ValidateMeta(m *drone.Meta) error {
-	name := m.Get("name")
-	if e := m.Get("engine"); e != "codex" {
-		if e == "" {
-			e = "claude"
-		}
-		return fmt.Errorf("drone %s runs engine '%s', not codex", name, e)
-	}
-	if mod := m.Get("model"); claudeModel(mod) {
-		return fmt.Errorf("drone %s has model '%s' — a Claude model; codex takes a codex model slug", name, mod)
-	}
-	sid := m.Get("session_id")
-	if sid == "" {
-		return nil
-	}
-	if !uuidRE.MatchString(sid) {
-		return fmt.Errorf("drone %s has session id '%s' — codex thread ids are UUIDs", name, sid)
-	}
-	dir, err := Engine{}.AccountDir(homeDir(), m.Get("account"))
-	if err != nil {
-		return err
-	}
-	if _, ok := Rollout(dir, sid); !ok {
-		return fmt.Errorf("account '%s' (%s) does not see session %s (no rollout under sessions/)", label(m.Get("account")), dir, sid)
-	}
-	return nil
-}
 
 // claudeModel is a model name only Claude Code takes.
 func claudeModel(m string) bool {
@@ -188,11 +138,6 @@ func label(account string) string {
 		return "default"
 	}
 	return account
-}
-
-func homeDir() string {
-	h, _ := os.UserHomeDir()
-	return h
 }
 
 func withoutEnv(env []string, key string) []string {

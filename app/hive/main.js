@@ -35,8 +35,6 @@ async function sh(cmd, args) {
 const swarm = (...cmd) => sh("sh", ["-c",
   'export PATH="$PATH:$HOME/.local/bin:/home/linuxbrew/.linuxbrew/bin"; exec env -u HIVE_DIR -u HIVE_FRONT -u HIVE_DRONE "$@"', "sh", ...cmd]);
 
-const reportStatus = (text) => /^STATUS:\s*([A-Z]+)/m.exec(text ?? "")?.[1] ?? "";
-
 // accounts.conf: the thresholds the panel shows; the ranking itself comes from `hc-hive accounts`.
 function parseConf(text) {
   const accounts = {};
@@ -54,7 +52,7 @@ function parseConf(text) {
   return accounts;
 }
 
-// The account a spawn would take: the row `hc-hive accounts` marks SELECTED.
+// The account a new drone would take: the row `hc-hive accounts` marks SELECTED.
 function selected(table) {
   for (const line of (table ?? "").split("\n")) if (line.includes("SELECTED")) return line.trim().split(/\s+/)[0];
   return null;
@@ -97,7 +95,6 @@ export default class Hive extends View {
     this.again = false;
     this.dirty = false;
     this.sig = "";
-    this.reports = new Map();
     this.watching = new Map();
     if (checking()) return;
     this.refresh(cx);
@@ -142,10 +139,10 @@ export default class Hive extends View {
     });
   }
 
-  // Letters and hc-hive drone files change when something happens: watch them, poll the rest.
+  // Letters and drone files change when something happens: watch them, poll the rest.
   watch(cx) {
     const dirs = [...(this.data?.mailDirs ?? [])];
-    if (this.data?.hcDir) dirs.push(`${this.data.hcDir}/drones`);
+    if (this.data?.dir) dirs.push(`${this.data.dir}/drones`);
     for (const dir of dirs) {
       if (this.watching.has(dir) || this.closed) continue;
       this.watching.set(dir, null);
@@ -171,71 +168,34 @@ export default class Hive extends View {
     // What belongs to the machine is in ~/.hc-hive, or, until hc-hive install took it over, in the
     // classic hive's directory: the gate while there is one, a file while ~/.hc-hive has none.
     const own = `${H}/.hc-hive`;
-    const tui = `${H}/.herdr-hive`;
-    const gateDir = (await readTextFile(`${tui}/gate.log`)) != null ? tui : own;
-    const accountsDir = (await readTextFile(`${own}/accounts.conf`)) != null ? own : tui;
-    const [hcState, table, cache, conf, ownConf, tuiConf, log, queue, frontList, tuiDir] = await Promise.all([
+    const old = `${H}/.herdr-hive`;
+    const gateDir = (await readTextFile(`${old}/gate.log`)) != null ? old : own;
+    const accountsDir = (await readTextFile(`${own}/accounts.conf`)) != null ? own : old;
+    const [state, table, cache, conf, ownConf, oldConf, log, queue] = await Promise.all([
       swarm("hc-hive", "state", "--json"),
       swarm("hc-hive", "accounts"),
       readTextFile(`${accountsDir}/usage-cache.json`),
       readTextFile(`${accountsDir}/accounts.conf`),
       readTextFile(`${own}/hive.conf`),
-      readTextFile(`${tui}/hive.conf`),
+      readTextFile(`${old}/hive.conf`),
       readTextFile(`${gateDir}/gate.log`),
       readTextFile(`${gateDir}/gate.queue`),
-      sh("find", [`${tui}/fronts`, "-mindepth", "1", "-maxdepth", "1", "-type", "d", "-printf", "%f\n"]),
-      sh("test", ["-d", `${tui}/drones`]),
     ]);
     const errors = [];
 
-    let hc = null;
+    let swarmState = null;
     try {
-      hc = JSON.parse(hcState.stdout);
+      swarmState = JSON.parse(state.stdout);
     } catch {
-      errors.push(`hc-hive state: ${(hcState.stderr || "no output").trim().split("\n")[0]}`);
+      errors.push(`hc-hive state: ${(state.stderr || "no output").trim().split("\n")[0]}`);
     }
-    const hcFronts = (hc?.fronts ?? []).map((f) => ({ kind: "hc", name: f.name, dir: f.dir, coord: f.coord_pane, drones: f.drones ?? [] }));
-    const tuiFronts = tuiDir.code !== 0 ? [] : [{ kind: "tui", name: "default", dir: tui }].concat(
-      frontList.stdout.split("\n").filter(Boolean).sort().map((n) => ({ kind: "tui", name: n, dir: `${tui}/fronts/${n}` })));
+    const fronts = (swarmState?.fronts ?? []).map((f) => ({ name: f.name, dir: f.dir, coord: f.coord_pane, drones: f.drones ?? [] }));
 
-    const mailDirs = [...hcFronts, ...tuiFronts].map((f) => `${f.dir}/mail/coord`);
-    const [mail, files] = await Promise.all([
-      sh("find", [...mailDirs, "-mindepth", "1", "-maxdepth", "1", "-type", "f", "!", "-name", ".*", "-printf", "%h\n"]),
-      !tuiFronts.length ? { stdout: "" } : sh("find", [...tuiFronts.map((f) => `${f.dir}/drones`), "-mindepth", "2", "-maxdepth", "2",
-        "(", "-name", ".killed", "-o", "-name", "report.md", "-o", "-name", "brief.md", ")", "-printf", "%h\t%f\t%T@\n"]),
-    ]);
+    const mailDirs = fronts.map((f) => `${f.dir}/mail/coord`);
+    const mail = !mailDirs.length ? { stdout: "" }
+      : await sh("find", [...mailDirs, "-mindepth", "1", "-maxdepth", "1", "-type", "f", "!", "-name", ".*", "-printf", "%h\n"]);
     const unread = new Map();
     for (const d of mail.stdout.split("\n").filter(Boolean)) unread.set(d, (unread.get(d) ?? 0) + 1);
-
-    // Today's hive: from its files. Its live state would need `hive state --json`, which asks the
-    // TUI for every pane and takes seconds, so the panel shows report and kill state only.
-    const tuiDrones = new Map();
-    for (const line of files.stdout.split("\n")) {
-      const [dir, file, mtime] = line.split("\t");
-      if (!file) continue;
-      const d = tuiDrones.get(dir) ?? { dir, files: {} };
-      d.files[file] = Number(mtime);
-      tuiDrones.set(dir, d);
-    }
-    const t = now();
-    for (const f of tuiFronts) {
-      const prefix = `${f.dir}/drones/`;
-      f.drones = [];
-      for (const d of tuiDrones.values()) {
-        if (!d.dir.startsWith(prefix) || d.dir.slice(prefix.length).includes("/")) continue;
-        const killed = ".killed" in d.files;
-        const latest = Math.max(...Object.values(d.files));
-        if (killed && t - latest > RECENT_S) continue;
-        let report = "";
-        if ("report.md" in d.files) {
-          const key = `${d.dir}:${d.files["report.md"]}`;
-          if (!this.reports.has(key)) this.reports.set(key, reportStatus(await readTextFile(`${d.dir}/report.md`)));
-          report = this.reports.get(key);
-        }
-        f.drones.push({ name: d.dir.slice(prefix.length), killed, report, hasReport: "report.md" in d.files });
-      }
-      f.drones.sort((a, b) => Number(a.killed) - Number(b.killed) || a.name.localeCompare(b.name));
-    }
 
     let usage = {};
     try {
@@ -255,13 +215,13 @@ export default class Hive extends View {
     });
 
     return {
-      hcDir: hc?.dir ?? null, mailDirs, unread, hcFronts, tuiFronts, accounts,
-      gate: gateState(log, queue), capacity: capacity(ownConf) ?? capacity(tuiConf) ?? 2, errors, at: t,
+      dir: swarmState?.dir ?? null, mailDirs, unread, fronts, accounts,
+      gate: gateState(log, queue), capacity: capacity(ownConf) ?? capacity(oldConf) ?? 2, errors,
     };
   }
 
-  // An hc-hive drone's state: the core's live status, else what the last read said.
-  hcState(d, live) {
+  // A drone's state: the core's live status, else what the last read said.
+  stateOf(d, live) {
     const term = d.meta?.terminal;
     const tt = term ? live.get(term) : null;
     if (tt?.state === "live") return tt.status ?? "live";
@@ -310,8 +270,8 @@ export default class Hive extends View {
     const list = terminals();
     const live = new Map(list.map((x) => [x.address, x]));
     if (D) {
-      const coords = new Set(D.hcFronts.map((f) => f.coord).filter(Boolean));
-      const drones = new Set(D.hcFronts.flatMap((f) => f.drones.map((d) => d.meta?.terminal)).filter(Boolean));
+      const coords = new Set(D.fronts.map((f) => f.coord).filter(Boolean));
+      const drones = new Set(D.fronts.flatMap((f) => f.drones.map((d) => d.meta?.terminal)).filter(Boolean));
       const sig = list.filter((x) => drones.has(x.address) || coords.has(x.parent)).map((x) => `${x.address}:${x.state}`).sort().join(",");
       if (sig !== this.sig) {
         if (this.sig !== "") this.dirty = true;
@@ -367,39 +327,28 @@ export default class Hive extends View {
 
 
     // Fronts
-    const fronts = [...D.hcFronts, ...D.tuiFronts];
-    for (const f of fronts) {
+    for (const f of D.fronts) {
       const n = D.unread.get(`${f.dir}/mail/coord`) ?? 0;
-      body.child(head(`${f.kind === "hc" ? "HC" : "TUI"} · ${f.name.toUpperCase()}`,
+      body.child(head(f.name.toUpperCase(),
         div().text_size(11).text_color(n > 0 ? t.blocked : t.dim).when(n > 0, (el) => el.font_semibold())
           .child(n === 1 ? "1 letter" : `${n} letters`)));
-      const shown = f.kind === "hc"
-        ? f.drones.filter((d) => d.status !== "dead" || now() - Math.max(d.brief?.mtime ?? 0, d.report?.mtime ?? 0) < RECENT_S)
-        : f.drones;
+      const shown = f.drones.filter((d) => d.status !== "dead" || now() - Math.max(d.brief?.mtime ?? 0, d.report?.mtime ?? 0) < RECENT_S);
       // Killed drones are routine: one line counts them instead of a row each.
       const killed = shown.filter((d) => d.killed).length;
       const rows = shown.filter((d) => !d.killed);
-      if (!rows.length && !killed) body.child(row(`none-${f.kind}-${f.name}`).child(div().text_color(t.dim).child("no drones")));
+      if (!rows.length && !killed) body.child(row(`none-${f.name}`).child(div().text_color(t.dim).child("no drones")));
       for (const d of rows) {
-        if (f.kind === "hc") {
-          const s = this.hcState(d, live);
-          const term = d.meta?.terminal;
-          const canFocus = term && live.get(term)?.state === "live";
-          body.child(row(`d-hc-${f.name}-${d.name}`)
-            .when(canFocus, (el) => el.hover((st) => st.bg(t.hover)).on_click(() => run("agent.focus", { terminal: term })))
-            .child(dot(color[s] ?? t.unknown))
-            .child(div().flex_1().truncate().text_color(t.foreground).child(d.meta?.machine ? `${d.name} · ${d.meta.machine}` : d.name))
-            .child(div().text_color(t.muted).child(s))
-            .child(badge(d.report?.status, d.report?.exists)));
-        } else {
-          body.child(row(`d-tui-${f.name}-${d.name}`)
-            .child(dot(t.idle))
-            .child(div().flex_1().truncate().text_color(t.foreground).child(d.name))
-            .child(div().text_color(t.muted).child("not killed"))
-            .child(badge(d.report, d.hasReport)));
-        }
+        const s = this.stateOf(d, live);
+        const term = d.meta?.terminal;
+        const canFocus = term && live.get(term)?.state === "live";
+        body.child(row(`d-${f.name}-${d.name}`)
+          .when(canFocus, (el) => el.hover((st) => st.bg(t.hover)).on_click(() => run("agent.focus", { terminal: term })))
+          .child(dot(color[s] ?? t.unknown))
+          .child(div().flex_1().truncate().text_color(t.foreground).child(d.meta?.machine ? `${d.name} · ${d.meta.machine}` : d.name))
+          .child(div().text_color(t.muted).child(s))
+          .child(badge(d.report?.status, d.report?.exists)));
       }
-      if (killed) body.child(row(`killed-${f.kind}-${f.name}`).child(div().text_color(t.dim).child(`${killed} killed in the last ${RECENT_S / 3600}h`)));
+      if (killed) body.child(row(`killed-${f.name}`).child(div().text_color(t.dim).child(`${killed} killed in the last ${RECENT_S / 3600}h`)));
     }
 
     for (const [i, e] of D.errors.entries()) body.child(row(`err-${i}`).child(div().truncate().text_color(t.blocked).child(e)));

@@ -1,10 +1,9 @@
 # Hive panel for the Herdr app
 
-A read-only panel that shows both hives on this machine: hc-hive (`~/.hc-hive`) and today's
-TUI hive (`~/.herdr-hive`).
+A read-only panel that shows the swarm of this machine (`~/.hc-hive`).
 
 - **Accounts**: every enabled account from `accounts.conf`, three lines each, from `usage-cache.json`:
-  - the name, a `next` badge on the account a spawn would take, and the weekly usage. The pick is the
+  - the name, a `next` badge on the account a new drone would take, and the weekly usage. The pick is the
     row `hc-hive accounts` marks SELECTED, so it is the same ranking; `hc-hive accounts` without flags reads
     the cache and never measures. When the pick is unknown there is no badge, and a failed
     `hc-hive accounts` shows its reason in the error row at the bottom;
@@ -17,15 +16,12 @@ TUI hive (`~/.herdr-hive`).
   passed since the measurement counts as 0%, as in `hc-hive accounts`. The header shows the age of the
   measurements, or the `oldest` one when they differ; it turns yellow from 24 hours, or when an
   account's last measurement failed.
-- **Fronts**: for each front of both hives, the coordinator's unread letters (files in
-  `mail/coord/`) and its drones with their report state (no report, DONE, BLOCKED, FAILED, from
-  the STATUS line of `report.md`).
-  - hc-hive drones come from `hc-hive state --json`, with the live status taken from the core's
+- **Fronts**: for each front, the coordinator's unread letters (files in `mail/coord/`) and its drones with their
+  report state (no report, DONE, BLOCKED, FAILED, from the STATUS line of `report.md`).
+  - Drones come from `hc-hive state --json`, with the live status taken from the core's
     terminals. A dead drone shows `killed` when hc-hive marked it so, `gone` when it ended after
     writing a report, `crashed` when it ended without one. One on another machine (`task --on`) has the
     machine beside its name, and is `unknown` while that does not answer. Click a live drone to focus it.
-  - TUI drones come from their files only (`.killed`, `report.md`): their live status would need
-    `hive state --json`, which asks the TUI about every pane and takes seconds.
   - Finished drones stay listed for two hours; killed ones are counted on one line.
 - **Gate** (right under Accounts): open windows (a who whose last `gate.log` record is ENTER) against
   `HIVE_GATE_CAPACITY` from `hive.conf`, and the queue from `gate.queue`.
@@ -33,7 +29,7 @@ TUI hive (`~/.herdr-hive`).
 Accounts, gate and settings are read from `~/.hc-hive`, or from `~/.herdr-hive` while
 [they are still there](../../docs/migrating.md).
 
-It reloads when a coordinator mailbox or an hc-hive drone folder changes, when a drone terminal
+It reloads when a coordinator mailbox or a drone folder changes, when a drone terminal
 starts or ends, and every 30 s while the window is visible. It writes nothing, sends no mail and
 starts or kills nothing.
 

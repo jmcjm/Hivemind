@@ -28,7 +28,7 @@ var _ engine.UsageReader = Engine{}
 // answers them without a model turn and without a terminal: initialize, initialized, then
 // account/read (who is logged in) and account/rateLimits/read. One request or reply per line;
 // notifications ("method" without "id") come in between and are skipped. The app-server is marked
-// experimental: a reply hive does not understand leaves the account blind, never unusable.
+// experimental: a reply hc-hive does not understand leaves the account blind, never unusable.
 
 // usageRequests are the lines written to the app-server, in order.
 var usageRequests = []string{

@@ -70,9 +70,9 @@ func TestEnvWinsAndWholeNumbers(t *testing.T) {
 			t.Errorf("%s = %d, want %d", tc.key, got, tc.want)
 		}
 	}
-	wantWarn := "hive: HIVE_C='5m' is not a whole number of seconds — using 1\n" +
-		"hive: HIVE_E='-1' is not a whole number — using 1\n" +
-		"hive: HIVE_F='99999999999999999999999' is not a whole number of seconds — using 1\n"
+	wantWarn := "hc-hive: HIVE_C='5m' is not a whole number of seconds — using 1\n" +
+		"hc-hive: HIVE_E='-1' is not a whole number — using 1\n" +
+		"hc-hive: HIVE_F='99999999999999999999999' is not a whole number of seconds — using 1\n"
 	if warn.String() != wantWarn {
 		t.Errorf("warnings:\n%s\nwant:\n%s", warn.String(), wantWarn)
 	}
@@ -93,7 +93,7 @@ func TestDefaultDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := filepath.Join(env["HOME"], ".herdr-hive"); c.Dir != want {
+	if want := filepath.Join(env["HOME"], ".hc-hive"); c.Dir != want {
 		t.Errorf("Dir = %q, want %q", c.Dir, want)
 	}
 }

@@ -1,4 +1,0 @@
---- stdout
-task: kafka <- <T>/hive/drones/kafka/brief.md (attempt 1)
---- stderr
---- exit 0

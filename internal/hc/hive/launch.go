@@ -138,7 +138,7 @@ type LaunchOptions struct {
 	resume bool
 }
 
-// claudeArgv is the command line of a hc-hive session, without the prompt. The system prompt
+// claudeArgv is the command line of an hc-hive session, without the prompt. The system prompt
 // addition is a file: the core refuses a resume command with a control character (a newline) in
 // any word.
 func claudeArgv(settings, sessionID, promptFile string, o LaunchOptions) []string {

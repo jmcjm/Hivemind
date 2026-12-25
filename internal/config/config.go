@@ -1,9 +1,7 @@
 // Package config reads the swarm's settings: the process environment and $HIVE_DIR/hive.conf.
 //
-// hive.conf holds KEY=VALUE lines. It is read, never sourced. Every HIVE_* key is accepted (the
-// bash version honoured only HIVE_CLEAN_* and HIVE_DISK_*). An environment variable that is set,
-// even to the empty string, wins over the file. Within the file the first line for a key wins,
-// as it did in bash, where the first line exported the variable and later lines saw it set.
+// hive.conf holds KEY=VALUE lines. It is read, never sourced. Every HIVE_* key is accepted. An environment variable that is set,
+// even to the empty string, wins over the file. Within the file the first line for a key wins.
 package config
 
 import (
@@ -33,7 +31,7 @@ var lineRE = regexp.MustCompile(`^[[:space:]]*(HIVE_[A-Z0-9_]+)=(.*)$`)
 
 // Config is the merged view of the environment and hive.conf.
 type Config struct {
-	// Dir is HIVE_DIR: the environment's value, or $HOME/.herdr-hive when unset or empty.
+	// Dir is HIVE_DIR: the environment's value, or $HOME/.hc-hive when unset or empty.
 	Dir string
 	// Home is $HOME.
 	Home string
@@ -49,8 +47,8 @@ type Config struct {
 }
 
 // Load reads the process environment and $HIVE_DIR/hive.conf. A missing file is not an error.
-// An unreadable one is reported on Warn and treated as empty, as bash went on after its read
-// error: version and completion must work regardless.
+// An unreadable one is reported on Warn and treated as empty: version and
+// completion must work regardless.
 func Load() (*Config, error) {
 	return LoadEnv(os.LookupEnv)
 }
@@ -60,7 +58,7 @@ func LoadEnv(lookup func(string) (string, bool)) (*Config, error) {
 	home, _ := lookup("HOME")
 	dir, _ := lookup("HIVE_DIR")
 	if dir == "" {
-		dir = filepath.Join(home, ".herdr-hive")
+		dir = filepath.Join(home, ".hc-hive")
 	}
 	c := &Config{Dir: dir, Home: home, lookup: lookup, file: map[string]string{}, Warn: os.Stderr}
 	data, err := os.ReadFile(filepath.Join(dir, FileName))
@@ -68,7 +66,7 @@ func LoadEnv(lookup func(string) (string, bool)) (*Config, error) {
 	case errors.Is(err, fs.ErrNotExist):
 		return c, nil
 	case err != nil:
-		fmt.Fprintf(c.Warn, "hive: settings ignored: %v\n", err)
+		fmt.Fprintf(c.Warn, "hc-hive: settings ignored: %v\n", err)
 		c.LoadErr = err
 		return c, nil
 	}
@@ -108,7 +106,7 @@ func Parse(data []byte, home string) map[string]string {
 }
 
 // Env returns a variable of the process environment only, never of hive.conf. For the values
-// that describe the calling process: HIVE_FRONT, HIVE_DRONE, HERDR_PANE_ID.
+// that describe the calling process: HIVE_FRONT, HIVE_DRONE.
 func (c *Config) Env(key string) (string, bool) {
 	return c.lookup(key)
 }
@@ -156,7 +154,7 @@ func (c *Config) String(key, def string) string {
 // Secs returns a duration setting in whole seconds. Unset or empty gives def silently; anything
 // but digits gives def and the line
 //
-//	hive: KEY='v' is not a whole number of seconds — using def
+//	hc-hive: KEY='v' is not a whole number of seconds — using def
 //
 // on Warn, as the bash version printed it.
 func (c *Config) Secs(key string, def int) int { return c.whole(key, def, "seconds") }
@@ -172,7 +170,7 @@ func (c *Config) Int(key string, def int) int {
 	}
 	n, ok := Digits(v)
 	if !ok {
-		fmt.Fprintf(c.Warn, "hive: %s='%s' is not a whole number — using %d\n", key, v, def)
+		fmt.Fprintf(c.Warn, "hc-hive: %s='%s' is not a whole number — using %d\n", key, v, def)
 		return def
 	}
 	return n
@@ -185,7 +183,7 @@ func (c *Config) whole(key string, def int, unit string) int {
 	}
 	n, ok := Digits(v)
 	if !ok {
-		fmt.Fprintf(c.Warn, "hive: %s='%s' is not a whole number of %s — using %d\n", key, v, unit, def)
+		fmt.Fprintf(c.Warn, "hc-hive: %s='%s' is not a whole number of %s — using %d\n", key, v, unit, def)
 		return def
 	}
 	return n

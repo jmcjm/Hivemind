@@ -1,0 +1,34 @@
+# accounts.conf — the accounts drones may run on, and how far each may be used.
+#
+# Copy to ~/.hc-hive/accounts.conf and edit; 'hc-hive accounts' shows the
+# result. Without that file hc-hive never picks an account: a drone runs on the default one unless
+# --account or HIVE_ACCOUNT names another.
+#
+#   account <name> [prio=<n>] [week_threshold=<1-100>] [session_threshold=<1-100>] [hard] [disabled]
+#           [engine=claude|codex] [dir=<path>]
+#
+#   <name>             "default" is ~/.claude; any other name is ~/.claude-<name>, logged in and
+#                      onboarded (docs/accounts.md shows how to make one)
+#   prio               lower = preferred; left out, it is the line's position among the accounts
+#   week_threshold     percent of the WEEKLY limit up to which the account is used (default 90)
+#   session_threshold  the same for the 5-hour session limit (default 100: only a full session blocks).
+#                      Current Claude Code has no session limit (its /usage panel shows only the week),
+#                      so this applies only to a panel that still has a "Current session" section.
+#   hard               over its threshold the account is never taken, not even as a last resort
+#   disabled           never taken, never measured
+#   engine             whose account it is: claude (the default, also when engine= is left out) or
+#                      codex. A drone only ever lands on an account of its own engine; names are
+#                      unique across the whole file.
+#   dir                codex only: the account's CODEX_HOME (absolute, ~/ allowed). Left out, it is
+#                      ~/.codex for "default" and ~/.codex-<name> otherwise. Log in once with
+#                      CODEX_HOME=<dir> codex login. A codex account's limits come from codex itself
+#                      (no /usage session); its week is the limit window of seven days or more.
+#
+# The accounts below are examples — replace them with your own.
+
+max_age = 10                                        # minutes a /usage measurement stays good for a new drone
+
+account alt      prio=1  week_threshold=80          # ~/.claude-alt: taken first, up to 80% of its week
+account default  prio=2  week_threshold=60  hard    # ~/.claude: the human works here — never past 60%
+# account spare  prio=3  disabled                   # ~/.claude-spare: on the list, never used
+# account cx     prio=1  engine=codex  dir=~/.codex-cx  week_threshold=80   # a codex account, for codex drones

@@ -1,7 +1,0 @@
-$ hive front add wms warehouse\ management
---- stdout
-front: wms created in <T>/hive/fronts/wms
-front: its coordinator lives in <T>/coord/wms — write what the front is about into its CLAUDE.md
-front: start the coordinator in a new herdr pane: hive --front wms coord-start
---- stderr
---- exit 0

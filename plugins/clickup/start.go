@@ -29,7 +29,7 @@ type startRecord struct {
 // StartsDir is the start queue.
 func (c *Config) StartsDir() string { return filepath.Join(c.Dir, "starts") }
 
-// Started makes a brief's start writes once hive installed it (event task.assigned): right away
+// Started makes a brief's start writes once hc-hive installed it (event task.assigned): right away
 // when ClickUp answered the gate, within what is left of the gate's budget. Those ClickUp fails on,
 // or all of them while it is down, go to the start queue for the sync. The record is written under
 // a dot name and published in the queue only then: a sync never replays a start this process is

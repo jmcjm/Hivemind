@@ -18,39 +18,31 @@ import (
 	"github.com/jmcjm/Hivemind/internal/usage"
 )
 
-// Engine is the accounts machinery of one hive process: the config, the cache, measurement and
-// the pick. Progress and refusals go to Stderr, as the bash engine printed them; an error it
+// Engine is the accounts machinery of one hc-hive process: the config, the cache, measurement and
+// the pick. Progress and refusals go to Stderr; an error it
 // returns has been reported there already, unless it is an *Error, which the caller prints.
 type Engine struct {
-	Conf    string // accounts.conf
-	Cache   string // usage-cache.json
-	Lock    string // .usage-lock
-	Dir     string // HIVE_DIR
-	Home    string // $HOME
-	Example string // accounts.conf.example shipped next to hive; "" when unknown
-	Config  *config.Config
-	Stderr  io.Writer
-	// Prog is the program its messages name; "hive" when empty.
-	Prog string
+	Conf   string // accounts.conf
+	Cache  string // usage-cache.json
+	Lock   string // .usage-lock
+	Dir    string // HIVE_DIR
+	Home   string // $HOME
+	Config *config.Config
+	Stderr io.Writer
 
 	// Sessions are the measurement sessions open in this process; the commands kill them when
 	// the process is terminated (Sessions.OnSignal).
 	Sessions *usage.Sessions
-	// Capture tunes the tmux polling; the zero value is hive's.
+	// Capture tunes the tmux polling; the zero value is hc-hive's.
 	Capture usage.Options
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
 
-// New returns the engine for the machine's paths. skillDir is the directory hive was run from,
-// where accounts.conf.example lies; "" when unknown.
-func New(cfg *config.Config, m paths.Machine, skillDir string, stderr io.Writer) *Engine {
-	e := &Engine{Conf: m.AccountsConf, Cache: m.UsageCache, Lock: m.UsageLock, Dir: m.Dir, Home: m.Home,
+// New returns the engine for the machine's paths.
+func New(cfg *config.Config, m paths.Machine, stderr io.Writer) *Engine {
+	return &Engine{Conf: m.AccountsConf, Cache: m.UsageCache, Lock: m.UsageLock, Dir: m.Dir, Home: m.Home,
 		Config: cfg, Stderr: stderr, Sessions: &usage.Sessions{}}
-	if skillDir != "" {
-		e.Example = filepath.Join(skillDir, "accounts.conf.example")
-	}
-	return e
 }
 
 func (e *Engine) now() int64 {
@@ -62,16 +54,9 @@ func (e *Engine) now() int64 {
 
 func (e *Engine) say(format string, a ...any) { fmt.Fprintf(e.Stderr, format+"\n", a...) }
 
-func (e *Engine) prog() string {
-	if e.Prog == "" {
-		return "hive"
-	}
-	return e.Prog
-}
-
 // complain is say for what went wrong, with the program's name in front.
 func (e *Engine) complain(format string, a ...any) {
-	e.say("%s: accounts: %s", e.prog(), fmt.Sprintf(format, a...))
+	e.say("hc-hive: accounts: %s", fmt.Sprintf(format, a...))
 }
 
 // reported is an error whose message is on Stderr already.
@@ -80,7 +65,7 @@ type reported struct{ code int }
 func (r reported) Error() string { return fmt.Sprintf("exit %d", r.code) }
 
 // ExitCode is the exit code an error of the engine stands for, and whether its message still has
-// to be printed (as "hive: <err>").
+// to be printed (as "hc-hive: <err>").
 func ExitCode(err error) (code int, print bool) {
 	var r reported
 	if errors.As(err, &r) {
@@ -109,7 +94,7 @@ func (e *Engine) Exists() bool {
 	return err == nil
 }
 
-// Auto reports whether the account is hive's to choose: accounts.conf exists and HIVE_ACCOUNT does
+// Auto reports whether the account is hc-hive's to choose: accounts.conf exists and HIVE_ACCOUNT does
 // not pin one. (--account is the caller's to check: it always wins.)
 func (e *Engine) Auto() bool {
 	return e.Config.String("HIVE_ACCOUNT", "") == "" && e.Exists()
@@ -118,7 +103,7 @@ func (e *Engine) Auto() bool {
 // Check validates accounts.conf and reports what is wrong on Stderr. The error's code is 2 when
 // the config is missing, 1 when it is broken.
 func (e *Engine) Check() (*Conf, error) {
-	c, err := LoadConf(e.Conf, e.Example)
+	c, err := LoadConf(e.Conf)
 	if err != nil {
 		return nil, e.report(err)
 	}
@@ -153,7 +138,7 @@ func (e *Engine) Timeout() int { return e.Config.Secs("HIVE_USAGE_TIMEOUT", 45) 
 
 // Refresh measures the enabled accounts (all of them, or those whose measurement is older than
 // max_age) in parallel, and stores the result: a Claude Code account in a throwaway /usage session
-// each, a codex account over codex's app-server. Serialised by a lock: two spawns that both find
+// each, a codex account over codex's app-server. Serialised by a lock: two starts that both find
 // the cache stale measure once. The wait for the lock covers a whole measurement: both steps and
 // the rest.
 func (e *Engine) Refresh(all bool) error { return e.refresh(all, "", nil) }
@@ -174,7 +159,7 @@ func ValidName(name string) bool { return nameRE.MatchString(name) }
 // lists it, enabled for the measurement, or as a Claude Code account when the file does not list
 // it. A missing accounts.conf is an empty one; a broken one is refused.
 func (e *Engine) named(only []string) (*Conf, error) {
-	c, err := LoadConf(e.Conf, e.Example)
+	c, err := LoadConf(e.Conf)
 	var ae *Error
 	switch {
 	case errors.As(err, &ae) && ae.Code == 2:
@@ -310,9 +295,9 @@ func (e *Engine) store(names []string, results []outcome) error {
 	return nil
 }
 
-var errPrefix = regexp.MustCompile(`^hive: (usage: )?`)
+var errPrefix = regexp.MustCompile(`^hc-hive: (usage: )?`)
 
-// UsageHome is the directory /usage is measured in, created when missing. It is hive's own and empty:
+// UsageHome is the directory /usage is measured in, created when missing. It is hc-hive's own and empty:
 // no project hooks, MCP servers or CLAUDE.md load there, and trusting it for an account trusts
 // nothing else. Never $HOME: Claude Code looks for trust in the parent directories too.
 func (e *Engine) UsageHome() (string, error) {
@@ -321,10 +306,10 @@ func (e *Engine) UsageHome() (string, error) {
 		return d, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(d), 0o777); err != nil {
-		return "", fmt.Errorf("hive: usage: cannot create %s", d)
+		return "", fmt.Errorf("hc-hive: usage: cannot create %s", d)
 	}
 	if err := os.Mkdir(d, 0o700); err != nil && !os.IsExist(err) {
-		return "", fmt.Errorf("hive: usage: cannot create %s", d)
+		return "", fmt.Errorf("hc-hive: usage: cannot create %s", d)
 	}
 	_ = os.Chmod(d, 0o700)
 	return d, nil
@@ -334,20 +319,20 @@ func (e *Engine) UsageHome() (string, error) {
 // account cannot run Claude Code at all, 1 otherwise; msg is the line for stderr.
 func (e *Engine) precheck(account string) (code int, msg string) {
 	if _, err := exec.LookPath("tmux"); err != nil {
-		return 1, "hive: usage: tmux not found"
+		return 1, "hc-hive: usage: tmux not found"
 	}
 	if _, err := AccountDir(e.Home, account); err != nil {
-		return 3, "hive: " + err.Error()
+		return 3, "hc-hive: " + err.Error()
 	}
 	// AccountDir vouches for a named account only. The default one has to be past its onboarding
 	// too: /usage typed into the first-run screens would answer their questions.
 	if IsDefault(account) && !Onboarded(ConfigFile(e.Home, "")) {
-		return 3, "hive: account 'default' never finished onboarding — run once interactively: claude"
+		return 3, "hc-hive: account 'default' never finished onboarding — run once interactively: claude"
 	}
 	return 0, ""
 }
 
-// Measure captures the /usage panel of one account, in hive's own measurement directory,
+// Measure captures the /usage panel of one account, in hc-hive's own measurement directory,
 // pre-trusted for the account.
 func (e *Engine) Measure(account string, timeout int) usage.Result {
 	cwd, err := e.UsageHome()
@@ -374,7 +359,7 @@ func normal(account string) string {
 }
 
 // Room says whether the named account has room for a drone, on the stored measurements: what a
-// spawn on a named account checks, after Refresh(false). ok is false when the account is disabled,
+// a start on a named account checks, after Refresh(false). ok is false when the account is disabled,
 // unusable, full or over its threshold; why says which.
 func (e *Engine) Room(name string) (bool, string, error) { return e.RoomFor(EngineClaude, name) }
 

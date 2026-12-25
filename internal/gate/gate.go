@@ -36,39 +36,23 @@ const (
 	LockWait = 5 // the gate lock was not obtained within 10 s
 )
 
-// UsageLine is printed for an unknown subcommand.
-const UsageLine = "usage: hive gate enter|release|status|queue|force-release [description]"
-
 // LockTimeout is how long enter, release and queue changes wait for .gate-lock.
 const LockTimeout = 10 * time.Second
 
 // Gate runs the gate commands of one caller.
 type Gate struct {
 	Machine paths.Machine
-	// Who is the caller as the log names it: the drone, coord, or <front>:coord.
+	// Who is the caller as the log names it: the drone, or its front's coordinator. Two coordinators under one
+	// name would release each other's windows.
 	Who string
 	// Capacity is HIVE_GATE_CAPACITY as given, "" for the default 2. A value that is not a
 	// whole number never refuses an entry and never reads as full, as in the bash version.
 	Capacity string
 	Out, Err io.Writer
-	// Prog is the program the hints name; "hive" when empty.
-	Prog string
 	// Locate, when set, finds the gate's files again: they can move while a call waits for the lock.
 	Locate func() paths.Machine
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-}
-
-// Who names the caller: HIVE_DRONE when set, else coord, or <front>:coord for a named front. Two
-// coordinators both logged as plain coord would release each other's windows.
-func Who(drone, front string) string {
-	switch {
-	case drone != "":
-		return drone
-	case front != "":
-		return front + ":coord"
-	}
-	return "coord"
 }
 
 // In reports whether dir holds a gate.
@@ -108,13 +92,6 @@ func (g *Gate) room(n int) bool {
 
 func blank(s string) bool { return strings.TrimFunc(s, unicode.IsSpace) == "" }
 
-func (g *Gate) prog() string {
-	if g.Prog == "" {
-		return "hive"
-	}
-	return g.Prog
-}
-
 func (g *Gate) lock() (func(), int) {
 	for {
 		unlock, err := lock.Flock(g.Machine.GateLock, LockTimeout)
@@ -135,13 +112,19 @@ func (g *Gate) lock() (func(), int) {
 	}
 }
 
-func (g *Gate) append(who, kind, desc string) error {
+func (g *Gate) append(who, kind, desc string) error { return g.write(g.line(who, kind, desc)) }
+
+// line is one act: a line break in a description would forge a record of its own.
+func (g *Gate) line(who, kind, desc string) string {
+	return fmt.Sprintf("%s %s %s %s\n", Stamp(g.now()), oneLine(who), kind, oneLine(desc))
+}
+
+func (g *Gate) write(lines string) error {
 	f, err := os.OpenFile(g.Machine.GateLog, os.O_WRONLY|os.O_APPEND|os.O_CREATE, 0o666)
 	if err != nil {
 		return err
 	}
-	// One act is one line: a line break in a description would forge a record of its own.
-	_, err = fmt.Fprintf(f, "%s %s %s %s\n", Stamp(g.now()), oneLine(who), kind, oneLine(desc))
+	_, err = f.WriteString(lines)
 	if cerr := f.Close(); err == nil {
 		err = cerr
 	}
@@ -162,7 +145,7 @@ func oneLine(s string) string {
 func (g *Gate) Enter(desc string) int {
 	if blank(desc) {
 		fmt.Fprintln(g.Err, "gate: ENTER WITHOUT A DESCRIPTION — not recording.")
-		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: "+g.prog()+" gate enter '<desc, ~N min>'")
+		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: hc-hive gate enter '<desc, ~N min>'")
 		fmt.Fprintln(g.Err, "      If you did not invoke this on purpose: check for BACKTICKS in echo messages.")
 		return Usage
 	}
@@ -183,7 +166,7 @@ func (g *Gate) Enter(desc string) int {
 				fmt.Fprintln(g.Err, "  "+l)
 			}
 			fmt.Fprintln(g.Err, "      You do not enter. Wait for a NAMED release or write to the coordinator.")
-			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): "+g.prog()+" gate force-release <drone> '<reason>'")
+			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): hc-hive gate force-release <drone> '<reason>'")
 			return Refused
 		}
 		if len(open) >= 1 {
@@ -243,24 +226,35 @@ func (g *Gate) Rename(old, name string) error {
 			lines[i] = name
 		}
 	}
-	if next := strings.Join(lines, "\n"); next != string(queue) {
-		fi, err := os.Stat(g.Machine.GateQueue)
-		if err != nil {
+	next := strings.Join(lines, "\n")
+	if next != string(queue) {
+		if err := g.rewriteQueue(next); err != nil {
 			return err
 		}
-		if err := tmpfile.Write(g.Machine.GateQueue, ".gate.queue.", []byte(next), 0o644); err != nil {
-			return err
-		}
-		os.Chtimes(g.Machine.GateQueue, fi.ModTime(), fi.ModTime()) // who had a window since goes by it
 	}
 	if last.kind != "ENTER" {
 		return nil
 	}
 	_, desc, _ := strings.Cut(last.line, " ENTER ")
-	if err := g.append(name, "ENTER", desc); err != nil {
+	// Both lines in one write: with the first alone the window would be open twice.
+	err = g.write(g.line(name, "ENTER", desc) + g.line(old, "RELEASE", "renamed to "+name))
+	if err != nil && next != string(queue) {
+		err = errors.Join(err, g.rewriteQueue(string(queue)))
+	}
+	return err
+}
+
+// rewriteQueue puts text in the queue's file with the time it has: who had a window since goes by it.
+func (g *Gate) rewriteQueue(text string) error {
+	fi, err := os.Stat(g.Machine.GateQueue)
+	if err != nil {
 		return err
 	}
-	return g.append(old, "RELEASE", "renamed to "+name)
+	if err := tmpfile.Write(g.Machine.GateQueue, ".gate.queue.", []byte(text), 0o644); err != nil {
+		return err
+	}
+	os.Chtimes(g.Machine.GateQueue, fi.ModTime(), fi.ModTime())
+	return nil
 }
 
 // ForceRelease closes another's window, the only way out of a window a dead drone left open. A
@@ -425,7 +419,7 @@ func (g *Gate) printQueue(w io.Writer) {
 		case last[n] == "ENTER":
 			fmt.Fprintf(w, "%2d. %s  <- IN THE WINDOW NOW (not waiting)\n", i, n)
 		case released[n]:
-			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: %s gate queue pop)\n", i, n, g.prog())
+			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: hc-hive gate queue pop)\n", i, n)
 		default:
 			fmt.Fprintf(w, "%2d. %s  (waiting)\n", i, n)
 		}

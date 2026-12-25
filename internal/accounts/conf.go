@@ -4,9 +4,7 @@
 // last measurement of each, and the ranking built on both decides which account a new drone lands
 // on and whether a revived one has to move. An account belongs to one engine: Claude Code (the
 // default, measured with /usage) or codex (engine=codex, measured over codex's app-server). A
-// drone is only ever placed on an account of its own engine. For a config with Claude Code
-// accounts only, every file and every line of output is the one the bash hive produces, so both
-// can share HIVE_DIR during the transition.
+// drone is only ever placed on an account of its own engine.
 package accounts
 
 import (
@@ -65,7 +63,7 @@ func (c *Conf) HasEngine(engine string) bool {
 
 // Conf is accounts.conf, its accounts sorted by priority, then by position in the file.
 type Conf struct {
-	MaxAge   int // minutes a measurement stays good for a spawn
+	MaxAge   int // minutes a measurement stays good for a new drone
 	Accounts []Account
 }
 
@@ -82,7 +80,7 @@ func (c *Conf) Find(name string) (Account, bool) {
 // Format is the description of accounts.conf that the refusals print.
 const Format = `one account per line, lower prio = preferred:
 
-  max_age = 10                                    # minutes a measurement stays good for a spawn
+  max_age = 10                                    # minutes a measurement stays good for a new drone
   account alt      prio=1  week_threshold=80      # "alt" = ~/.claude-alt; 80% of the WEEKLY limit = over threshold
   account default  prio=2  week_threshold=60  hard       # hard: over the threshold = never used
   account spare    prio=3  disabled                      # disabled: never used, never measured
@@ -92,7 +90,7 @@ The threshold is on the weekly limit (default 90); a week at 100% makes an accou
 session_threshold=<percent> applies only to a /usage panel that still has a "Current session"
 section (a 5-hour limit, which blocks at 100% by default); a panel without one has no session limit.`
 
-// Error is a failure of the engine. Msg is printed as "hive: accounts: <Msg>"; Code is the exit
+// Error is a failure of the engine. Msg is printed as "hc-hive: accounts: <Msg>"; Code is the exit
 // code the bash engine gave it (the commands map it to their own).
 type Error struct {
 	Code int
@@ -110,18 +108,12 @@ var (
 	maxAgeRE = regexp.MustCompile(`^max_age[` + pySpaceClass + `]*=[` + pySpaceClass + `]*([0-9]+)$`)
 )
 
-// LoadConf reads and validates accounts.conf. examplePath is the commented example shipped next
-// to hive; a missing config names it in the refusal when it exists. A missing config is Code 2,
-// a broken or unreadable one Code 1.
-func LoadConf(path, examplePath string) (*Conf, error) {
+// LoadConf reads and validates accounts.conf. A missing config is Code 2, whose message has the format, a broken
+// or unreadable one Code 1.
+func LoadConf(path string) (*Conf, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		start := "Create it, "
-		if fi, e := os.Stat(examplePath); examplePath != "" && e == nil && fi.Mode().IsRegular() {
-			start = "Start from the commented example:\n\n  cp " + shlexQuote(examplePath) + " " +
-				shlexQuote(path) + "\n\nThe format: "
-		}
-		return nil, fail(2, "no config at %s — without it a drone stays on the default account.\n%s%s", path, start, Format)
+		return nil, fail(2, "no config at %s — without it a drone stays on the default account.\nCreate it, %s", path, Format)
 	}
 	if err != nil {
 		return nil, fail(1, "%s cannot be read: %s", path, readError(err))
@@ -218,7 +210,7 @@ func parseConf(text, path, home string) (*Conf, error) {
 			}
 		}
 		// A Claude Code account's directory follows from its name (~/.claude-<name>); dir= is a
-		// codex home only, and it has to be absolute: a relative one would depend on where hive runs.
+		// codex home only, and it has to be absolute: a relative one would depend on where hc-hive runs.
 		switch {
 		case dirNo != "" && acc.Engine != EngineCodex:
 			errs = append(errs, fmt.Sprintf("line %d: %s needs engine=codex — a Claude Code account lives in ~/.claude-<name>", no, pyRepr(dirNo)))

@@ -170,7 +170,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		}
 		var fresh []mail.Entry
 		told := toldIn(box) // each time: codexLine.ended takes letters off it
-		for _, en := range mail.Classify(mail.List(box), false) {
+		for _, en := range mail.Classify(mail.List(box)) {
 			if en.Loud && !told[filepath.Base(en.Path)] {
 				fresh = append(fresh, en)
 			}
@@ -181,7 +181,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 			toldMu.Lock()
 			fresh, told = fresh[:0], toldIn(box)
 			var keep []string
-			for _, en := range mail.Classify(mail.List(box), false) {
+			for _, en := range mail.Classify(mail.List(box)) {
 				b := filepath.Base(en.Path)
 				keep = append(keep, b) // only letters still in the box stay in the told list
 				if en.Loud && !told[b] {
@@ -217,7 +217,7 @@ func (e *Env) unreadLine(box string) string {
 		return ""
 	}
 	n, oldest := 0, now
-	for _, en := range mail.Classify(mail.List(box), false) {
+	for _, en := range mail.Classify(mail.List(box)) {
 		if fi, err := os.Stat(en.Path); en.Loud && err == nil {
 			n++
 			if fi.ModTime().Before(oldest) {
@@ -453,7 +453,7 @@ func (e *Env) withPluginNotes(name, subject string) string {
 
 // withContextNote names the context limit in a turn letter once the guard has warned: the held
 // turn's handoff ("context limit 600k (context ~612k): handoff (report: BLOCKED)"), or beside the
-// report of a drone that had reported before the limit. As today's hive's drone letters say it.
+// report of a drone that had reported before the limit.
 func withContextNote(dir, subject string) string {
 	var st struct {
 		Tokens   int64 `json:"tokens"`

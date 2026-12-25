@@ -1,5 +1,5 @@
 // Package shquote quotes a word for a POSIX shell the way bash's printf %q does, for the command
-// line hive hands to a remote shell over ssh.
+// line hc-hive hands to a remote shell over ssh.
 package shquote
 
 import (

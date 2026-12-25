@@ -9,7 +9,7 @@ import (
 )
 
 // Text slots: files under $HIVE_DIR/text/ that a machine sets to change what drones are told,
-// without patching hive. Plugins contribute to the same slots (internal/plugin).
+// without patching hc-hive. Plugins contribute to the same slots (internal/plugin).
 const (
 	// SlotSystemPrompt is appended to the drone's swarm protocol (its system prompt).
 	SlotSystemPrompt = "drone.system_prompt"
@@ -28,34 +28,6 @@ func Slot(hiveDir, name string) (string, bool) {
 		return "", false
 	}
 	return strings.TrimRight(string(b), "\n"), true
-}
-
-// DroneProtocol is the swarm protocol a drone gets as its system prompt, multi-line; an engine
-// that passes it on the command line flattens it. front is the front's name, "" for the default
-// front. extra (the drone.system_prompt slot) follows after a blank line.
-func DroneProtocol(name, droneDir, front, extra string) string {
-	fronted := ""
-	if front != "" {
-		fronted = " You belong to front '" + front + "': 'coord' is that front's coordinator. Other fronts have coordinators of their own, reachable as '<front>:coord' — write to them only when your brief says so."
-	}
-	s := "You are drone '" + name + "' in a swarm of agents run by a coordinator (another Claude Code)." + fronted + `
-The human does NOT read your terminal — only what you write to files and send counts.
-
-Task report: write it to ` + droneDir + `/report.md (the brief gives the format). Without a report the task does not count.
-
-Swarm mail (the 'hive' command, it is in PATH):
-- send: hive send <recipient> '<subject>' --body '<text>'   (recipient: coord | drone name | all)
-- read: hive inbox        (your mailbox; consumes messages)
-- swarm: hive status      (who is alive and what they are working on)
-When you see 'HIVE-MAIL' in your prompt — immediately run 'hive inbox' and handle its contents.
-To talk to another drone use ONLY 'hive send'. Do not use 'hive say' or 'herdr' —
-those are coordinator channels and you would corrupt the queue with them.
-
-Report questions and blockers via 'hive send coord' — do not wait idly, nobody watches your panel.`
-	if extra != "" {
-		s += "\n\n" + extra
-	}
-	return s
 }
 
 // ReportProtocol is the block appended to every brief, after a blank line: where the report goes
@@ -112,7 +84,7 @@ func ContextLine(brief []byte) (string, bool) {
 	return "", false
 }
 
-// CtxTokens is a context limit as hive stores it: "off", or a token count from 600000, 600k or 1m.
+// CtxTokens is a context limit as hc-hive stores it: "off", or a token count from 600000, 600k or 1m.
 func CtxTokens(v string) (string, bool) {
 	v = strings.ToLower(v)
 	if v == "off" {

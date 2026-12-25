@@ -66,13 +66,13 @@ type syncRun struct {
 // only when something needs a person: no section, no task, a task that does not exist, a status its
 // list does not have, a done status lowered for want of a '## Prod' section, or ClickUp failing
 // (that one once; the report is retried on every run). A report refused that way waits in
-// clickup/sync.failed for 'hive ct ack <drone> --manual <reason>'. Every outcome is a line in
+// clickup/sync.failed for 'hc-hive ct ack <drone> --manual <reason>'. Every outcome is a line in
 // clickup/sync.log and, for the turn letter, in the drone's .clickup-sync file. First run (no
 // state): reports older than HIVE_CLICKUP_SYNC_SINCE seconds (default 24 h) are recorded without a
 // word, and so is every report in the format from before this sync (an 'applied:' line). Reports of
 // drones without a ClickUp task in their meta.json and of muted drones are skipped. Before the
 // reports it refreshes the whole task cache when that is RegistryTTL old and replays the start
-// writes hive task could not make (clickup/starts). After them, with decision_status_info set, it
+// writes hc-hive task could not make (clickup/starts). After them, with decision_status_info set, it
 // tells a front's coordinator, once, of each of its decisions the owner set to that status.
 //
 // It does nothing without the config; an error only when the config is broken. One sync at a
@@ -173,7 +173,6 @@ func (s *syncRun) log(format string, a ...any) {
 
 // letter mails the coordinator of the report's front.
 func (s *syncRun) letter(front, subject, body string) bool {
-	body = commands(body)
 	if s.dry != nil {
 		s.letters++
 		fmt.Fprintf(s.dry, "letter to coord of front %s: %s\n", front, subject)
@@ -259,7 +258,7 @@ func hiddenComponent(rel string) bool {
 	return false
 }
 
-// replayStarts takes up the start records whose hive task died while making them, then makes the
+// replayStarts takes up the start records whose hc-hive task died while making them, then makes the
 // queued start writes, oldest first, before the reports: a start never lands after the report that
 // ends the work. The first record ClickUp fails on stops the replay; it and the rest wait for the
 // next run.
@@ -286,7 +285,7 @@ func (s *syncRun) replayStarts() {
 			continue
 		}
 		if os.Rename(path, filepath.Join(dir, queued)) == nil {
-			s.log("start record %s taken up: its 'hive task' died", queued)
+			s.log("start record %s taken up: its 'hc-hive task' died", queued)
 		}
 	}
 	paths := map[string]string{} // queued name -> the file to replay
@@ -396,7 +395,7 @@ func (s *syncRun) oneReport(report string, first bool, since int64) {
 		if !hasLine(s.retry, s.key) {
 			if s.letter(s.front, "CLICKUP ✗ "+s.drone+prefixed(s.task)+": ClickUp unavailable", "report: "+report+`
 The sync retries on every run (hook and timer). If it keeps failing, apply the section by hand with
-hive ct set, then: hive ct ack `+s.drone+` --manual "<what you did>"`) {
+hc-hive ct set, then: hc-hive ct ack `+s.drone+` --manual "<what you did>"`) {
 				s.add(s.retry, s.key)
 			}
 		}
@@ -442,7 +441,7 @@ func prefixed(task string) string {
 // refuse hands the report to the coordinator: Refused, or 5 when the letter failed.
 func (s *syncRun) refuse(reason, todo string) int {
 	s.outcome = "✗ " + reason
-	if s.letter(s.front, "CLICKUP ✗ "+s.drone+prefixed(s.task)+": "+reason, "report: "+s.report+"\n"+todo+"\nThen: hive ct ack "+s.drone+` --manual "<what you did>"`) {
+	if s.letter(s.front, "CLICKUP ✗ "+s.drone+prefixed(s.task)+": "+reason, "report: "+s.report+"\n"+todo+"\nThen: hc-hive ct ack "+s.drone+` --manual "<what you did>"`) {
 		return Refused
 	}
 	return 5
@@ -500,7 +499,7 @@ func (s *syncRun) syncReport() int {
 	s.section = reportSection(s.text, "ClickUp")
 	s.task, s.outcome = "", ""
 	if s.section == "" {
-		return s.refuse("no ClickUp section", "Apply it by hand: hive ct set <id> --status <s> --comment @<file>")
+		return s.refuse("no ClickUp section", "Apply it by hand: hc-hive ct set <id> --status <s> --comment @<file>")
 	}
 	if firstOf(sectionFields(s.section, "applied", false)) != "" {
 		return 6
@@ -520,7 +519,7 @@ func (s *syncRun) syncReport() int {
 	switch strings.ToLower(task) {
 	case "", "none", "?":
 		s.task = ""
-		return s.refuse("the report names no task", "Find or create it (hive ct find / hive ct new) and apply the section: hive ct set <id> --status <s> --comment @<file>")
+		return s.refuse("the report names no task", "Find or create it (hc-hive ct find / hc-hive ct new) and apply the section: hc-hive ct set <id> --status <s> --comment @<file>")
 	}
 	c, cfg := s.c, s.cfg
 	if c.Ready() != nil {
@@ -530,7 +529,7 @@ func (s *syncRun) syncReport() int {
 	switch Code(err) {
 	case OK:
 	case NotFound:
-		return s.refuse("task "+task+" does not exist", "Find the right one (hive ct find <words>) and apply the section with hive ct set")
+		return s.refuse("task "+task+" does not exist", "Find the right one (hc-hive ct find <words>) and apply the section with hc-hive ct set")
 	default:
 		return Unavailable
 	}
@@ -584,14 +583,14 @@ func (s *syncRun) syncReport() int {
 	}
 	s.log("%s", msg)
 	if want != "" && setto == "" && want != now && !cfg.StatusIs(now, "closed") {
-		return s.refuse(fmt.Sprintf("status '%s' does not exist for %s", want, task), "The comment is on the task. Set the status by hand: hive ct set "+task+" --status <s>")
+		return s.refuse(fmt.Sprintf("status '%s' does not exist for %s", want, task), "The comment is on the task. Set the status by hand: hc-hive ct set "+task+" --status <s>")
 	}
 	s.outcome = task + " → " + shown + " ✓"
 	if lowered {
 		s.outcome = task + " → " + shown + " ✓ (no ## Prod)"
 		s.letter(s.front, "CLICKUP "+s.drone+" "+task+": "+doneSt+" lowered to "+unverified, "report: "+s.report+`
 The report proposes '`+doneSt+`' without a '## Prod' section (what was checked in production after the deploy).
-Once production is checked: hive ct set `+task+` --status `+doneSt+` --comment "<what was checked>"`)
+Once production is checked: hc-hive ct set `+task+` --status `+doneSt+` --comment "<what was checked>"`)
 	}
 	return OK
 }
@@ -720,8 +719,8 @@ func (s *syncRun) decisionInfo() {
 		if num != "" {
 			numSp = num + " "
 		}
-		body := numSp + "https://app.clickup.com/t/" + t.ID + "\nQuestion: " + q + "\nThe owner set it to '" + info + "': describe it better (what is asked, the options, what each one costs), then:\nhive ct decision info " + ref +
-			" --add @FILE (appended to the description as a section; --desc FILE rewrites it whole)\nThe owner may answer it right away all the same: hive ct decision answer " + ref + ` --comment "the answer"`
+		body := numSp + "https://app.clickup.com/t/" + t.ID + "\nQuestion: " + q + "\nThe owner set it to '" + info + "': describe it better (what is asked, the options, what each one costs), then:\nhc-hive ct decision info " + ref +
+			" --add @FILE (appended to the description as a section; --desc FILE rewrites it whole)\nThe owner may answer it right away all the same: hc-hive ct decision answer " + ref + ` --comment "the answer"`
 		if s.letter(front, "DECISION "+ref+" needs more info: "+q, body) {
 			keep = append(keep, t.ID)
 			s.log("decision %s %s needs more info: coordinator told", front, ref)

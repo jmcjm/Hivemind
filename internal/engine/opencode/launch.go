@@ -2,7 +2,6 @@ package opencode
 
 import (
 	"bytes"
-	"context"
 	"encoding/json/jsontext"
 	"fmt"
 	"os"
@@ -12,14 +11,14 @@ import (
 	"github.com/jmcjm/Hivemind/internal/engine"
 )
 
-// ProtocolFile is the drone's swarm protocol, written by Prepare and listed first in the
-// instructions opencode loads into the system prompt.
+// ProtocolFile is the agent's swarm protocol in its directory, listed first in the instructions opencode loads
+// into the system prompt.
 const ProtocolFile = "protocol.md"
 
-// PluginDir is where hive install puts the hive-drone plugin, under HIVE_DIR.
+// PluginDir is where the hive-drone plugin is put, under HIVE_DIR.
 const PluginDir = "engines/opencode/hive-drone"
 
-// CoordPluginDir is where hc-hive puts its coordinator's plugin, under HIVE_DIR.
+// CoordPluginDir is the place of the coordinator's plugin, under HIVE_DIR.
 const CoordPluginDir = "engines/opencode/hc-hive-coord"
 
 // DefaultDeny are the shell commands an opencode drone is refused outright, a seatbelt under the
@@ -83,33 +82,12 @@ var toolKeys = map[string]string{
 	"browser": "browser", "apply_patch": "apply_patch",
 }
 
-// Prepare writes the swarm protocol to <drone dir>/protocol.md. It is rewritten on every spawn,
-// revive and move, so a moved drone's protocol names its new front. It also stages herdr's
-// opencode TUI plugin unless the user installed the integration; a drone starts without it when
-// that fails, and Warnings says so.
-func (Engine) Prepare(ctx context.Context, s engine.LaunchSpec) error {
-	if !globalTUI(s.Home) {
-		stageTUI(ctx, s.HiveDir)
-	}
-	p := filepath.Join(s.DroneDir, ProtocolFile)
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, []byte(s.SystemPrompt+"\n"), 0o644); err != nil {
-		return fmt.Errorf("cannot write %s", p)
-	}
-	if err := os.Rename(tmp, p); err != nil {
-		os.Remove(tmp)
-		return fmt.Errorf("cannot write %s", p)
-	}
-	return nil
-}
-
-// Launch is `opencode --standalone --auto [--session <id>]` and the pane's environment.
+// Launch is `opencode --standalone --auto [--session <id>]` and its environment.
 //
 //   - --standalone: a private server per drone. Without it opencode attaches to the user's
 //     background service, which carries neither the drone's environment nor its config.
 //   - --auto approves what is not explicitly denied; the deny rules of the config still hold.
-//   - --session resumes the drone's session on revive and move. A new drone starts without it:
-//     opencode makes the session at the first prompt, and the plugin reports its id.
+//   - --session goes on in a session opencode has. A new drone starts without it.
 //
 // The drone's config goes through OPENCODE_CONFIG_CONTENT, layered over the user's own (their
 // providers, credentials and MCP servers stay). opencode's implicit load of ~/.claude/CLAUDE.md
@@ -136,18 +114,9 @@ func (Engine) Launch(s engine.LaunchSpec) (engine.Launch, error) {
 	if !s.Coordinator { // the hooks take whoever has it for a drone
 		env["HIVE_DRONE"] = s.Drone
 	}
-	// The plugin calls hive back by path: the pane's PATH is the herdr server's.
+	// The plugin calls hc-hive back by path.
 	if s.HiveBin != "" {
 		env["HIVE_BIN"] = s.HiveBin
-	}
-	if s.CoordPane != "" {
-		env["HIVE_COORD_PANE"] = s.CoordPane
-	}
-	if c := cliConfig(s); c != "" {
-		env["OPENCODE_CLI_CONFIG_CONTENT"] = c
-	}
-	if s.TmpDir != "" {
-		env["TMPDIR"] = s.TmpDir
 	}
 	argv := []string{"--standalone", "--auto"}
 	if s.SessionID != "" {

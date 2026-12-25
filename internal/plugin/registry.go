@@ -51,20 +51,19 @@ func (p Problem) Error() string { return "plugin " + p.Name + ": " + p.Err.Error
 // so a command that never reaches a plugin runs no plugin process. The zero of a nil *Registry
 // is a machine without plugins.
 type Registry struct {
-	cfg  *config.Config
-	host Host
-	// hiveBin is the hive binary a plugin calls back (HIVE_BIN).
+	cfg *config.Config
+	// hiveBin is the hc-hive binary a plugin calls back (HIVE_BIN).
 	hiveBin string
 
 	once     sync.Once
-	plugins  []Plugin
+	plugins  []*Plugin
 	problems []Problem
 }
 
 // Load prepares the registry of the plugins HIVE_PLUGINS names (comma or space separated).
 // Nothing is run until the registry is used.
-func Load(cfg *config.Config, host Host, hiveBin string) *Registry {
-	return &Registry{cfg: cfg, host: host, hiveBin: hiveBin}
+func Load(cfg *config.Config, hiveBin string) *Registry {
+	return &Registry{cfg: cfg, hiveBin: hiveBin}
 }
 
 // Names are the plugins HIVE_PLUGINS names, in its order, without repeats.
@@ -76,14 +75,6 @@ func Names(cfg *config.Config) []string {
 		}
 	}
 	return out
-}
-
-// Host is the registry's host.
-func (r *Registry) Host() Host {
-	if r == nil {
-		return nil
-	}
-	return r.host
 }
 
 // BinDir is where a machine keeps its plugin executables: $HIVE_DIR/plugins/bin.
@@ -122,7 +113,7 @@ func validName(n string) bool {
 	return true
 }
 
-// Env is what every plugin process gets on top of hive's environment.
+// Env is what every plugin process gets on top of hc-hive's environment.
 func (r *Registry) env(name string) []string {
 	return []string{"HIVE_DIR=" + r.cfg.Dir, "HIVE_BIN=" + r.hiveBin, "HIVE_PLUGIN=" + name,
 		fmt.Sprintf("HIVE_PLUGIN_PROTOCOL=%d", hiveplugin.Protocol)}
@@ -131,11 +122,7 @@ func (r *Registry) env(name string) []string {
 func (r *Registry) load() {
 	r.once.Do(func() {
 		for _, n := range Names(r.cfg) {
-			if b, ok := builtins[n]; ok {
-				r.plugins = append(r.plugins, b)
-				continue
-			}
-			x, err := r.Exec(n)
+			x, err := r.read(n)
 			if err != nil {
 				r.problems = append(r.problems, Problem{Name: n, Err: err})
 				continue
@@ -145,33 +132,19 @@ func (r *Registry) load() {
 	})
 }
 
-// Exec loads the external plugin name: its executable and its manifest (from the cache when the
-// executable has not changed since).
-func (r *Registry) Exec(name string) (*Exec, error) {
+// read loads plugin name: its executable and its manifest (from the cache when the executable has not changed
+// since).
+func (r *Registry) read(name string) (*Plugin, error) {
 	path, ok := Find(r.cfg.Dir, name)
 	if !ok {
-		return nil, fmt.Errorf("no compiled-in plugin and no executable hive-%s in %s or on PATH", name, BinDir(r.cfg.Dir))
+		return nil, fmt.Errorf("no executable hive-%s in %s or on PATH", name, BinDir(r.cfg.Dir))
 	}
 	env := r.env(name)
 	m, err := r.cachedManifest(name, path, env)
 	if err != nil {
 		return nil, err
 	}
-	return &Exec{name: name, path: path, manifest: m, env: env}, nil
-}
-
-// FreshManifest asks the plugin for its manifest, past the cache, and refreshes the cache.
-func (r *Registry) FreshManifest(name string) (Manifest, string, error) {
-	if b, ok := builtins[name]; ok {
-		return b.Manifest(), "", nil
-	}
-	path, ok := Find(r.cfg.Dir, name)
-	if !ok {
-		return Manifest{}, "", fmt.Errorf("no compiled-in plugin and no executable hive-%s in %s or on PATH", name, BinDir(r.cfg.Dir))
-	}
-	os.Remove(r.cacheFile(name))
-	m, err := r.cachedManifest(name, path, r.env(name))
-	return m, path, err
+	return &Plugin{name: name, path: path, manifest: m, env: env}, nil
 }
 
 // cacheEntry is $HIVE_DIR/plugins/cache/<name>.json: the manifest of the executable it names,
@@ -213,7 +186,7 @@ func (r *Registry) cachedManifest(name, path string, env []string) (Manifest, er
 }
 
 // Plugins are the enabled plugins that loaded, in HIVE_PLUGINS order.
-func (r *Registry) Plugins() []Plugin {
+func (r *Registry) Plugins() []*Plugin {
 	if r == nil {
 		return nil
 	}
@@ -231,7 +204,7 @@ func (r *Registry) Problems() []Problem {
 }
 
 // Get is the enabled plugin called name.
-func (r *Registry) Get(name string) (Plugin, bool) {
+func (r *Registry) Get(name string) (*Plugin, bool) {
 	for _, p := range r.Plugins() {
 		if p.Name() == name {
 			return p, true
@@ -240,47 +213,12 @@ func (r *Registry) Get(name string) (Plugin, bool) {
 	return nil, false
 }
 
-// Enabled reports whether HIVE_PLUGINS names name.
-func (r *Registry) Enabled(name string) bool {
-	return r != nil && slices.Contains(Names(r.cfg), name)
-}
-
 // Subscribed reports whether an enabled plugin wants event ev.
 func (r *Registry) Subscribed(ev string) bool {
 	for _, p := range r.Plugins() {
-		if _, ok := p.(EventSink); ok && p.Manifest().Wants(ev) {
+		if p.Manifest().Wants(ev) {
 			return true
 		}
 	}
 	return false
-}
-
-// Strays are the executables hive-<x> in $HIVE_DIR/plugins/bin and on PATH, by name, the first
-// found winning: each is the command `hive x`.
-func Strays(hiveDir string) map[string]string {
-	out := map[string]string{}
-	dirs := append([]string{BinDir(hiveDir)}, filepath.SplitList(os.Getenv("PATH"))...)
-	for _, d := range dirs {
-		if d == "" {
-			continue
-		}
-		entries, err := os.ReadDir(d)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			n, ok := strings.CutPrefix(e.Name(), "hive-")
-			if !ok || !validName(n) {
-				continue
-			}
-			if _, seen := out[n]; seen {
-				continue
-			}
-			p := filepath.Join(d, e.Name())
-			if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode()&0o111 != 0 {
-				out[n] = p
-			}
-		}
-	}
-	return out
 }

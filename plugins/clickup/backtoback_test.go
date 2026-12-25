@@ -12,7 +12,7 @@ import (
 )
 
 // assign runs a brief through the gate and, once it passed, the task.assigned event: what
-// 'hive task' does. It returns the gate's verdict.
+// 'hc-hive task' does. It returns the gate's verdict.
 func (w *followWorld) assign(t *testing.T, drone, brief string) hiveplugin.BriefVerdict {
 	t.Helper()
 	v, err := w.p.CheckBrief(context.Background(), hiveplugin.BriefCheck{Drone: drone, Front: "default", Brief: brief})

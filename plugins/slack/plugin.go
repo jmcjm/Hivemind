@@ -1,4 +1,4 @@
-// Package slack is hive's Slack watch as an external plugin (exec protocol v1): a periodic job that
+// Package slack is hc-hive's Slack watch as an external plugin (exec protocol v1): a periodic job that
 // tells the coordinators about new Slack messages they wait on, in direct messages and channels
 // named in $HIVE_DIR/slack-watch.conf and in threads the coordinators list in
 // $HIVE_DIR/slack-watch-last.txt. The messages are read by a Reader, today a headless Claude Code
@@ -29,7 +29,7 @@ type Plugin struct {
 	Stdout  io.Writer
 	Stderr  io.Writer
 	Getenv  func(string) string
-	// Send mails through hive send; an error means the letter was not delivered.
+	// Send mails through hc-hive send; an error means the letter was not delivered.
 	Send func(ctx context.Context, from, front, to, subject, body string) error
 	// Now is the clock (tests).
 	Now func() time.Time
@@ -37,11 +37,11 @@ type Plugin struct {
 	NewReader func(s *Settings) Reader
 }
 
-// New is the plugin as hive runs it.
+// New is the plugin as hc-hive runs it.
 func New() *Plugin {
 	dir := os.Getenv("HIVE_DIR")
 	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".herdr-hive")
+		dir = filepath.Join(os.Getenv("HOME"), ".hc-hive")
 	}
 	return &Plugin{HiveDir: dir, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv, Send: hiveplugin.Send}
 }
@@ -75,9 +75,8 @@ func Manifest() hiveplugin.Manifest {
 		Version:      Version,
 		Capabilities: []string{hiveplugin.CapCommand, hiveplugin.CapJob, hiveplugin.CapText},
 		// The reads have 300 s with a 20 s grace for a reader that ignores SIGTERM: well inside.
-		Jobs:       []hiveplugin.Job{{Name: JobWatch, Calendar: DefaultCalendar, Timeout: "6m"}},
-		TextSlots:  []string{hiveplugin.SlotCreed, hiveplugin.SlotSkillDoc},
-		MailLabels: map[string]string{"SLACK:": "SLACK", "SLACK WATCH": "SLACK"},
+		Jobs:      []hiveplugin.Job{{Name: JobWatch, Calendar: DefaultCalendar, Timeout: "6m"}},
+		TextSlots: []string{hiveplugin.SlotCreed, hiveplugin.SlotSkillDoc},
 	}
 }
 
@@ -94,26 +93,13 @@ func (p *Plugin) RunJob(ctx context.Context, job string) error {
 	return p.Watch(ctx, false)
 }
 
-const usage = `usage: %s slack watch [--dry-run]
+const usage = `usage: hc-hive slack watch [--dry-run]
   watch            read Slack now and mail what is new, as the job does
   watch --dry-run  print the letters instead; no marker or counter moves
 `
 
-// Command is hive slack.
+// Command is hc-hive slack.
 func (p *Plugin) Command(ctx context.Context, args []string) int {
-	if len(args) > 0 && strings.HasPrefix(args[0], "__complete") {
-		words := args[1:]
-		switch len(words) {
-		case 1:
-			fmt.Fprintln(p.Stdout, "watch")
-		case 2:
-			if words[0] == "watch" {
-				fmt.Fprintln(p.Stdout, "--dry-run")
-			}
-		}
-		fmt.Fprintln(p.Stdout, ":4")
-		return 0
-	}
 	switch {
 	case len(args) == 1 && args[0] == "watch", len(args) == 2 && args[0] == "watch" && args[1] == "--dry-run":
 		if err := p.Watch(ctx, len(args) == 2); err != nil {
@@ -124,15 +110,15 @@ func (p *Plugin) Command(ctx context.Context, args []string) int {
 		}
 		return 0
 	case len(args) == 1 && (args[0] == "help" || args[0] == "-h" || args[0] == "--help"):
-		fmt.Fprintf(p.Stdout, usage, hiveplugin.Program())
+		fmt.Fprint(p.Stdout, usage)
 		return 0
 	}
-	fmt.Fprintf(p.Stderr, usage, hiveplugin.Program())
+	fmt.Fprint(p.Stderr, usage)
 	return 2
 }
 
-// Text is what the coordinator must know about the watch's letters, for its rules and for the
-// skill's local notes. Nothing while the machine has no slack-watch.conf.
+// Text is what the coordinator must know about the watch's letters, for its rules and for
+// hc-hive guide. Nothing while the machine has no slack-watch.conf.
 func (p *Plugin) Text(_ context.Context, in hiveplugin.TextRequest) (string, error) {
 	conf := p.getenv("HIVE_SLACK_CONF")
 	if conf == "" {

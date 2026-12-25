@@ -10,7 +10,7 @@ import (
 )
 
 // testdata/expand-bash.json holds what the bash hive's rules_expand did with each brief: the
-// upstream expander and the fkwt variant (the 'Granice:' vocabulary its hive.patch added). The Go
+// upstream expander and the fkwt variant (the 'Granice:' vocabulary its patch added). The Go
 // expander must give the same exit, messages and expanded brief.
 type expandCase struct {
 	Name    string            `json:"name"`

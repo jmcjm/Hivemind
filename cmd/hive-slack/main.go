@@ -1,6 +1,6 @@
-// hive-slack is hive's Slack watch as an external plugin (exec protocol v1): the job watch, which
-// mails the coordinators about new Slack messages they wait on, the command hive slack, and the
-// text the coordinator needs about those letters. It is built and released apart from hive and
+// hive-slack is hc-hive's Slack watch as an external plugin (exec protocol v1): the job watch, which
+// mails the coordinators about new Slack messages they wait on, the command hc-hive slack, and the
+// text the coordinator needs about those letters. It is built and released apart from hc-hive and
 // never linked into it. Enable it per machine with HIVE_PLUGINS=slack in $HIVE_DIR/hive.conf; the
 // watch reads what $HIVE_DIR/slack-watch.conf names. docs/slack-plugin.md is the reference.
 package main

@@ -12,9 +12,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/pytext"
 )
 
-// KindLabel is how a letter's kind is shown in the watcher line and the inbox: DECISION,
-// finished, PEER (mail from another machine's coordinator), receipt, or message for any other
-// kind (a kind that is not a string included).
+// KindLabel is how a letter's kind is shown in the line an ear says and in the inbox: DECISION,
+// finished, or message for any other kind (a kind that is not a string included).
 func KindLabel(kind *pyjson.Value, ok bool) string {
 	if ok && kind.Kind == pyjson.String {
 		switch kind.Str {
@@ -22,23 +21,12 @@ func KindLabel(kind *pyjson.Value, ok bool) string {
 			return "DECISION"
 		case "done":
 			return "finished"
-		case KindPeer:
-			return "PEER"
-		case KindReceipt:
-			return "receipt"
 		}
 	}
 	return "message"
 }
 
-// Kinds of the letters the peers plugin delivers: mail from another machine's coordinator, and
-// the quiet acknowledgement that a peer read a letter.
-const (
-	KindPeer    = "peer"
-	KindReceipt = "receipt"
-)
-
-// Entry is one letter as the watcher sees it.
+// Entry is one letter as an ear sees it.
 type Entry struct {
 	Path string
 	// Loud letters wake the coordinator. Quiet ones wait in the mailbox for the next inbox.
@@ -60,10 +48,9 @@ func Flat(v *pyjson.Value, ok bool) string {
 }
 
 // Classify reads the letters at paths in order. A letter that is gone is skipped. One that cannot
-// be read is loud, so the watcher, the backstop, the sweep and the reminder never all miss it.
-// Quiet is a turn a drone ended without a report: kind "done" and a subject holding
-// "(report: no report" as a whole word, and a receipt (kind "receipt"). With every set (HIVE_WATCH_ALL=1) all letters are loud.
-func Classify(paths []string, every bool) []Entry {
+// be read is loud, so nobody misses it. Quiet is a turn a drone ended without a report: kind "done" and a
+// subject holding "(report: no report" as a whole word.
+func Classify(paths []string) []Entry {
 	var out []Entry
 	for _, p := range paths {
 		e, err := Read(p)
@@ -76,8 +63,7 @@ func Classify(paths []string, every bool) []Entry {
 		}
 		subject := Flat(e.Get("subject"))
 		kind, kok := e.Get("kind")
-		quiet := !every && kok && kind.Kind == pyjson.String &&
-			(kind.Str == "done" && noReport(subject) || kind.Str == KindReceipt)
+		quiet := kok && kind.Kind == pyjson.String && kind.Str == "done" && noReport(subject)
 		from := Flat(e.Get("from"))
 		if from == "" {
 			from = "?"
@@ -102,15 +88,4 @@ func noReport(subject string) bool {
 		}
 		i = i + j + 1
 	}
-}
-
-// Loud returns the loud letters of a mailbox directory, oldest first.
-func Loud(box string, every bool) []string {
-	var out []string
-	for _, e := range Classify(List(box), every) {
-		if e.Loud {
-			out = append(out, e.Path)
-		}
-	}
-	return out
 }

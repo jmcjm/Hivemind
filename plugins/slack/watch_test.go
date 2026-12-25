@@ -216,7 +216,7 @@ func TestNothingToWatch(t *testing.T) {
 	e.eq(fi.Mode().Perm(), os.FileMode(0o700), "state directory mode")
 }
 
-// The plugin as hive runs it: the manifest, the job, the command and the text, through the exec
+// The plugin as hc-hive runs it: the manifest, the job, the command and the text, through the exec
 // protocol.
 func TestExecProtocol(t *testing.T) {
 	e := newEnv(t)
@@ -231,7 +231,7 @@ func TestExecProtocol(t *testing.T) {
 	var m hiveplugin.Manifest
 	must(t, json.Unmarshal([]byte(out), &m))
 	j, ok := m.Job(JobWatch)
-	if rc != 0 || m.Name != "slack" || !ok || j.Timeout != "6m" || !m.Has(hiveplugin.CapText) || m.CommandNames()[0] != "slack" || m.MailLabels["SLACK:"] != "SLACK" {
+	if rc != 0 || m.Name != "slack" || !ok || j.Timeout != "6m" || !m.Has(hiveplugin.CapText) || m.CommandNames()[0] != "slack" {
 		t.Fatalf("manifest: rc %d %s", rc, out)
 	}
 	e.watched()
@@ -251,13 +251,10 @@ func TestExecProtocol(t *testing.T) {
 	}
 	e.replay(`{"results":[{"key":"D1","ok":true,"messages":[{"user":"U2","ts":"` + e.ts(-5) + `","text":"hi"}]}]}`)
 	if rc, out, _ := serve("watch", "--dry-run"); rc != 0 || out != "SLACK: Bob hi\n["+localMinute(fts(e.ts(-5)))+"] U2 — channel D1, ts "+e.ts(-5)+"\nhi\n---\n" {
-		t.Fatalf("hive slack watch --dry-run: rc %d %q", rc, out)
+		t.Fatalf("hc-hive slack watch --dry-run: rc %d %q", rc, out)
 	}
 	if rc, _, _ := serve("bogus"); rc != 2 {
 		t.Fatalf("unknown command: rc %d", rc)
-	}
-	if rc, out, _ := serve("__completeNoDesc", "watch", ""); rc != 0 || out != "--dry-run\n:4\n" {
-		t.Fatalf("completion: %q", out)
 	}
 	os.Remove(filepath.Join(e.hive, confName))
 	if _, out, _ := serve("hive-plugin", "text", hiveplugin.SlotCreed); out != "" {

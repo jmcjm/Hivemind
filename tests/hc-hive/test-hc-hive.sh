@@ -23,7 +23,7 @@
 #      lists only its own
 #      terminals, drone names are unique across fronts, and a letter crosses fronts as
 #      <front>:coord.
-#   5. plugins: today's ClickUp plugin, unchanged, against hc-hive and a fake ClickUp: its brief
+#   5. plugins: the ClickUp plugin against a fake ClickUp: its brief
 #      gate, the start writes (task.assigned), its note in the turn letter (drone.turn_ended), its
 #      sync job reading hc-hive's state, and its ct command. The Slack plugin's watch. move takes a drone
 #      to another front and back, in its conversation, with its ClickUp task (drone.moved).
@@ -43,17 +43,16 @@
 #      shell) coord-start resumes the coordinator's conversation, with a coordinator's settings and
 #      the options it was started with; a program run in that shell is named, not taken for the
 #      coordinator. A resume that Claude Code refused does not cost the conversation.
-#   9. accounts and gate, shared with today's hive: a new drone lands on the account with room in
+#   9. accounts and gate: a new drone lands on the account with room in
 #      accounts.conf, or on the one --account names; only a named account puts CLAUDE_CONFIG_DIR
-#      into its environment; a full account is refused. A gate window held by a drone of today's
-#      hive blocks an hc-hive drone and the reverse; a drone name today's hive uses is refused; a
+#      into its environment; a full account is refused. A gate window that a program of a classic hive
+#      opened in the same log blocks a drone; a drone name of the classic hive is refused; a
 #      start the core refuses leaves no drone directory; a caller's or a core's CLAUDE_CONFIG_DIR
 #      never reaches a default-account drone.
 #   8. the coordinator: its settings (auto-compaction, window, idle floor, context guard, PreCompact
 #      brief), the creed in its system prompt, the board after a compaction and for a new session beside
 #      drones in flight, rules changed since the start, the guide, the owner's style card and reminder lines;
-#      today's global coord-start-alarm stays silent in hc-hive sessions, and today's hive run in
-#      the coordinator's environment refuses hc-hive's HIVE_DIR.
+#      a classic hive's directory named as HIVE_DIR is not marked as hc-hive's.
 #  10. guards: a drone killed mid-turn sends the coordinator a 'died' letter and reads as killed in
 #      state; revive brings it back in its conversation; a lone SIGKILL of its Claude Code is
 #      revived by itself, once: dying again right after, it is reported instead, also with
@@ -134,8 +133,8 @@ wait_for() {
 "$HERE/fetch.sh" "$CACHE" || { echo "cannot fetch the pinned hc and Claude Code" >&2; exit 2; }
 BUILD=$(mktemp -d)
 (cd "$ROOT" && CGO_ENABLED=0 go build -o "$BUILD/hc-hive" ./cmd/hc-hive && CGO_ENABLED=0 go build -o "$BUILD/hive-clickup" ./cmd/hive-clickup && CGO_ENABLED=0 go build -o "$BUILD/hive-slack" ./cmd/hive-slack &&
-  CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu && CGO_ENABLED=0 go build -o "$BUILD/hive" ./cmd/hive) ||
-  { echo "cannot build hc-hive, hive-clickup, hive-slack, fakecu or hive" >&2; exit 2; }
+  CGO_ENABLED=0 go build -o "$BUILD/fakecu" ./tests/clickup/fakecu) ||
+  { echo "cannot build hc-hive, hive-clickup, hive-slack or fakecu" >&2; exit 2; }
 unshare -rn true 2>/dev/null || { echo "unprivileged user and network namespaces are unavailable" >&2; exit 2; }
 
 source "$HERE/sandbox.sh"
@@ -148,15 +147,13 @@ cleanup() {
 trap cleanup EXIT
 sb_up "$CACHE/bin" "$BUILD/hc-hive" || { echo "the sandbox does not come up" >&2; exit 2; }
 H=$SB/hc-hive
-# Today's hive's global SessionStart hook, as an install puts it into ~/.claude/settings.json, with
-# its output kept; and the environment the hooks of front par's coordinator get (section 8).
-python3 -I - "$SB/claude/settings.json" "$BUILD/hive" "$SB" <<'PYEOF'
+# A SessionStart hook of the person's own keeps the environment the hooks of front par's coordinator get (section 8).
+python3 -I - "$SB/claude/settings.json" "$SB" <<'PYEOF'
 import json, shlex, sys
-path, hive, sb = sys.argv[1:]
+path, sb = sys.argv[1:]
 d = json.load(open(path))
-cmds = [shlex.quote(hive) + " hook coord-start-alarm >>" + shlex.quote(sb + "/alarm.log"),
-        '[ "$HIVE_FRONT" != par ] || env >' + shlex.quote(sb + "/par-env.txt")]
-d["hooks"] = {"SessionStart": [{"matcher": "*", "hooks": [{"type": "command", "command": c, "timeout": 10} for c in cmds]}]}
+d["hooks"] = {"SessionStart": [{"matcher": "*", "hooks": [{"type": "command", "timeout": 10,
+    "command": '[ "$HIVE_FRONT" != par ] || env >' + shlex.quote(sb + "/par-env.txt")}]}]}
 json.dump(d, open(path, "w"))
 PYEOF
 
@@ -483,7 +480,7 @@ for t in hive-coord hive-coord-web w1; do wait_for 60 idle "$t"; done
 untyped "the web coordinator" "$W/coord.json"
 untyped w1 "$W/drones/w1/meta.json"
 
-echo "=== 5. plugins: today's ClickUp plugin, unchanged, against hc-hive"
+echo "=== 5. plugins: ClickUp and Slack"
 CU=$H/clickup FAKE_CU=$SB/cu
 mkdir -p "$H/plugins/bin" "$CU" "$FAKE_CU/tasks" "$FAKE_CU/comments"
 cp "$BUILD/hive-clickup" "$H/plugins/bin/"
@@ -589,6 +586,9 @@ check "  does not apply p1's report again from its new place" test "$(task_statu
 check "and back" cu hc-hive move p1 web
 check "a drone that does not run is only moved" grep -q 'd3 does not run' <<<"$(cu hc-hive move d3 web)"
 check "with its files" test -s "$W/drones/d3/report.md" -a ! -e "$H/drones/d3"
+wait_for 90 idle p1; wait_for 60 mailbox_empty_in "$W" p1
+check "a task without tracking, on purpose" cu env HIVE_NO_CLICKUP=1 hc-hive --front web task p1 "$SB/work/p0.md"
+check "is not reported to the task before it" test "$(json "$W/drones/p1/meta.json" 'd["clickup_task"], d["modules"]')" = "('', '')"
 for t in p1 hive-coord hive-coord-web; do wait_for 90 idle "$t"; done
 # The Slack plugin's job, with the reader's answer from a file: one new message in a conversation of front web.
 cp "$BUILD/hive-slack" "$H/plugins/bin/"
@@ -839,7 +839,7 @@ fi # part 3
 
 if part 4; then
 check "a coordinator comes up" coord_up
-echo "=== 9. accounts and gate, shared with today's hive"
+echo "=== 9. accounts and gate"
 S=$SB/herdr-hive
 sb_account alt
 sb_account spare
@@ -887,11 +887,8 @@ gate_rc() { # gate_rc <want> <command...>: the command's exit code is <want>
   "$@" >/dev/null 2>&1; [ "$?" = "$want" ]
 }
 printf 'HIVE_GATE_CAPACITY=1\n' >"$S/hive.conf"
-# tui_hive [VAR=value...] hive <args...>: today's hive on the shared dir. It wants herdr on PATH but
-# its gate never calls it, so a stub that fails stands in, on a PATH only these calls get.
-mkdir -p "$SB/tui-bin" && printf '#!/bin/sh\nexit 1\n' >"$SB/tui-bin/herdr" && chmod +x "$SB/tui-bin/herdr" && ln -s "$BUILD/hive" "$SB/tui-bin/hive"
-tui_hive() { sb env "HIVE_DIR=$S" "PATH=$SB/tui-bin:$SB/bin:/usr/bin:/bin" "$@"; }
-check "a drone of today's hive enters the gate" gate_rc 0 tui_hive HIVE_DRONE=tui1 hive gate enter 'tui build, ~1 min'
+logged() { printf '%s %s\n' "$(date +%Y-%m-%dT%H:%M:%S%:z)" "$*" >>"$S/gate.log"; } # as a program of a classic hive writes it
+logged tui1 ENTER 'tui build, ~1 min'
 cat >"$SB/work/dg.md" <<EOF
 # Brief dg
 Rules: sandbox
@@ -899,21 +896,20 @@ Rules: sandbox
 FAKE-RUN: hc-hive gate enter 'dg build, ~1 min'; printf 'STATUS: DONE\\n## Result\\ngate=%s\\n' "\$?" > $H/drones/dg/report.md
 EOF
 check "task dg" sb hc-hive task dg "$SB/work/dg.md"
-check "the hc-hive drone is refused while today's drone holds the window" wait_for 90 grep -qx 'gate=3' "$H/drones/dg/report.md"
-check "today's drone releases" gate_rc 0 tui_hive HIVE_DRONE=tui1 hive gate release
-check "an hc-hive drone enters" gate_rc 0 sb env HIVE_DRONE=dg hc-hive gate enter 'dg build, ~1 min'
-check "today's drone is refused while the hc-hive drone holds the window" gate_rc 3 tui_hive HIVE_DRONE=tui1 hive gate enter 'tui build, ~1 min'
-check "today's gate status names the hc-hive drone" grep -q ' dg ENTER ' <<<"$(tui_hive hive gate status 2>&1)"
-check "the hc-hive drone releases" gate_rc 0 sb env HIVE_DRONE=dg hc-hive gate release
-check "today's coordinator enters" gate_rc 0 tui_hive hive gate enter 'coord proof, ~1 min'
+check "a drone is refused while another program's window is open" wait_for 90 grep -qx 'gate=3' "$H/drones/dg/report.md"
+logged tui1 RELEASE
+check "it enters once that is released" gate_rc 0 sb env HIVE_DRONE=dg hc-hive gate enter 'dg build, ~1 min'
+check "the log says so to everybody" grep -q ' dg ENTER dg build, ~1 min$' "$S/gate.log"
+check "it releases" gate_rc 0 sb env HIVE_DRONE=dg hc-hive gate release
+logged coord ENTER 'coord proof, ~1 min'
 sb hc-hive gate release >/dev/null 2>&1
-check "the hc-hive coordinator's release leaves today's coordinator's window open" gate_rc 3 tui_hive hive gate status
-tui_hive hive gate release >/dev/null 2>&1
+check "the coordinator's release leaves the window of a classic coordinator open" gate_rc 3 sb hc-hive gate status
+logged coord RELEASE
 
 mkdir -p "$S/drones/tuidrone"
 brief tuidrone "never" "$SB/work/tuidrone.md"
-name_refused() { ! sb hc-hive task tuidrone "$SB/work/tuidrone.md" 2>"$SB/refusal.txt" && grep -q "taken by today's hive" "$SB/refusal.txt"; }
-check "a drone name today's hive uses is refused" name_refused
+name_refused() { ! sb hc-hive task tuidrone "$SB/work/tuidrone.md" 2>"$SB/refusal.txt" && grep -q "drone name tuidrone is taken by the classic hive ($S/drones/tuidrone)" "$SB/refusal.txt"; }
+check "a drone name of the classic hive is refused" name_refused
 check "nothing was started for it" test ! -e "$H/drones/tuidrone/meta.json"
 
 # A start the core refuses leaves no drone behind: a terminal that is no drone holds the name.
@@ -940,12 +936,12 @@ envbrief df "$SB/work/df.md"
 check "task df --account default" sb hc-hive task df "$SB/work/df.md" --account default
 check "df runs with no CLAUDE_CONFIG_DIR, whatever the core carries" wait_for 90 grep -qx 'cfg=unset' "$H/drones/df/report.md"
 
-echo "=== 8. the coordinator's settings, style and reminders; today's hive stays out"
+echo "=== 8. the coordinator's settings, style and reminders"
 P=$H/fronts/par
 mkdir -p "$S/coord" "$H/coord"
-printf 'STYLE-CARD line one\nSTYLE-CARD-RULE on a later line\n' >"$S/coord/style.md" # today's home: the shared fallback
+printf 'STYLE-CARD line one\nSTYLE-CARD-RULE on a later line\n' >"$S/coord/style.md" # the classic hive's place for it: the fallback
 printf '  PROMPT-REMINDER-LINE keep it short  \nsecond line is ignored\n' >"$H/coord/prompt-reminder.txt"
-mkdir -p "$S/coord/par" && printf 'MAIL-REMINDER-LINE\n' >"$S/coord/par/mail-reminder.txt" # today's home of front par
+mkdir -p "$S/coord/par" && printf 'MAIL-REMINDER-LINE\n' >"$S/coord/par/mail-reminder.txt" # there too
 printf 'MAIL-REMINDER-COMMON\n' >"$S/coord/mail-reminder.txt"
 check "coord-start --front par" sb hc-hive --front par coord-start
 check "the par coordinator settles" wait_for 60 idle hive-coord-par
@@ -960,7 +956,7 @@ check "  with the idle-compaction floor" grep -qx 'CLAUDE_CODE_IDLE_COMPACT_MIN_
 check "  and with hc-hive's marker" grep -qx 'HC_HIVE_ROLE=coordinator' "$SB/par-env.txt"
 # style_in_prompt: the system prompt file its argv names ends with the style card, lines intact.
 style_in_prompt() { term hive-coord-par 'open(d["argv"][d["argv"].index("--append-system-prompt-file")+1]).read().endswith("STYLE-CARD line one\nSTYLE-CARD-RULE on a later line\n") and not any("\n" in a for a in d["argv"])'; }
-check "the style card from today's coordinator home is in its system prompt file, lines intact" test "$(style_in_prompt)" = True
+check "the style card from the classic hive's directory is in its system prompt file, lines intact" test "$(style_in_prompt)" = True
 # in_coord <text>: the par coordinator's transcript holds text (the stand-in API's log cuts long texts).
 in_coord() {
   local f
@@ -974,23 +970,13 @@ check "the prompt reminder rode along with it, trimmed, first line only" in_coor
 tp=$(turn hive-coord-par)
 check "a letter to the par coordinator" sb env HIVE_DRONE=px HIVE_FRONT=par hc-hive send coord 'hello par' --body x
 check "the coordinator is woken" wait_for 60 turn_above hive-coord-par "$tp"
-check "its HIVE-MAIL line carries the mail reminder of its own front in today's hive" in_coord 'hello par — run: hc-hive inbox — MAIL-REMINDER-LINE'
-check "today's coord-start-alarm stayed silent in every hc-hive session of this suite" test ! -s "$SB/alarm.log"
-[ -s "$SB/alarm.log" ] && sed 's/^/      /' "$SB/alarm.log"
-# Today's hive run in the coordinator's terminal: its environment, today's hive on PATH.
+check "its HIVE-MAIL line carries the mail reminder of its own front from there" in_coord 'hello par — run: hc-hive inbox — MAIL-REMINDER-LINE'
 coord_env() { grep -E '^(HOME|HIVE_DIR|HIVE_FRONT|HC_HIVE_ROLE|HIVE_SHARED_DIR)=' "$SB/par-env.txt"; }
-hive_in_coord() { local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" "PATH=$SB/tui-bin:$SB/bin:/usr/bin:/bin" hive status; }
-refused_in_coord() { ! hive_in_coord >"$SB/hs.out" 2>&1 && grep -q "is hc-hive's data directory" "$SB/hs.out"; }
-check "today's 'hive status' in the coordinator's environment refuses hc-hive's HIVE_DIR" refused_in_coord
-check "  and lists none of hc-hive's drones" test "$(grep -cw 'da\|db\|dg' "$SB/hs.out")" = 0
-check "  while today's hive works on its own HIVE_DIR" gate_rc 0 tui_hive hive gate status
-# HIVE_DIR exported for a hive of today's kept elsewhere: hc-hive run in that shell leaves it usable.
+# HIVE_DIR exported for a classic hive kept elsewhere: hc-hive run in that shell leaves it usable.
 T=$SB/tui-elsewhere
 mkdir -p "$T/drones/tp" && printf '{"name": "tp", "pane_id": "w1:p1"}\n' >"$T/drones/tp/meta.json"
-check "hc-hive runs with HIVE_DIR on a directory of today's hive" gate_rc 0 sb env "HIVE_DIR=$T" hc-hive state --json
-check "  and today's hive still works there" gate_rc 0 tui_hive "HIVE_DIR=$T" hive gate queue
-: >"$T/.hc-hive-dir"
-check "  and names the marker to remove when an older hc-hive left one" grep -q "remove $T/.hc-hive-dir" <<<"$(tui_hive "HIVE_DIR=$T" hive gate queue 2>&1)"
+check "hc-hive runs with HIVE_DIR on a classic hive's directory" gate_rc 0 sb env "HIVE_DIR=$T" hc-hive state --json
+check "  and does not mark it as its own" test ! -e "$T/.hc-hive-dir" -a -e "$H/.hc-hive-dir"
 rm -rf "$T"
 coord_hook() { # coord_hook <hook> <payload>: an hc-hive hook as the par coordinator runs it
   local -a e; mapfile -t e < <(coord_env); sb env "${e[@]}" hc-hive hook "$1" <<<"$2"
@@ -1091,6 +1077,7 @@ refused() { # refused <text> <hc-hive args...>
 }
 check "a revive onto an account that does not see the session is refused" refused 'does not see session' revive dr --account alt
 check "a revive onto a full account is refused" refused 'has no room' revive dr --account spare
+check "a revive onto an account that is not there is refused" refused 'no config dir' revive dr --account nosuch
 check "the refusals left dr running where it was" same "$(term dr 'd["address"]')" "$dr_t"
 check "revive dr --account default" sb hc-hive revive dr --account default
 check "dr resumes its session on the default account" wait_for 90 back dr

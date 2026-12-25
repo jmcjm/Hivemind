@@ -223,7 +223,7 @@ func (e *Env) diedAlone(name string, d *Session, t core.Terminal) {
 	}
 	note := "it reported before, nothing is lost."
 	if !reported(e.Front.DroneDir(name)) {
-		note = "it has no report for its brief yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
+		note = "it has not reported yet: the turn it was in is over, tell it to carry on (hc-hive send " + name + " …)."
 	}
 	if d.waitsForBrief() {
 		note = "it had not confirmed its brief, which is handed over again; a brief it has already is not repeated. Should it sit idle without a report, tell it to carry on (hc-hive send " + name + " …)."
@@ -245,7 +245,10 @@ func (e *Env) reviveAgain() time.Duration {
 
 // died is the letter of a drone that ended without a report for its brief.
 func (e *Env) died(name, why, extra string) {
-	body := "Its brief: " + filepath.Join(e.Front.DroneDir(name), "brief.md") + "\n"
+	body := ""
+	if f := filepath.Join(e.Front.DroneDir(name), "brief.md"); regularFile(f) { // an adopted one has none at first
+		body = "Its brief: " + f + "\n"
+	}
 	if extra != "" {
 		body += extra
 	} else {
@@ -303,7 +306,7 @@ func (e *Env) end(ctx context.Context, name, terminal string) error {
 }
 
 // watchSince is when the front was first watched (unix ms): a drone that ended before that, on a
-// hive from before the watch, is old news and sends no letter.
+// hc-hive from before the watch, is old news and sends no letter.
 func (e *Env) watchSince() int64 {
 	p := filepath.Join(e.Front.Dir, ".watch-since")
 	if n, err := strconv.ParseInt(strings.TrimSpace(string(mustRead(p))), 10, 64); err == nil {
@@ -328,7 +331,7 @@ func (e *Env) strandedMail() {
 			told[l] = l != ""
 		}
 		var keep, items []string
-		for _, en := range mail.Classify(mail.List(box), false) {
+		for _, en := range mail.Classify(mail.List(box)) {
 			b := filepath.Base(en.Path)
 			fi, err := os.Stat(en.Path)
 			if err != nil {

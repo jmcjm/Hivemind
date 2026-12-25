@@ -26,7 +26,7 @@ func TestSetMetaConcurrentKeysAllLand(t *testing.T) {
 		t.Fatal(err)
 	}
 	for i := range 40 {
-		if !m.Has(fmt.Sprintf("k%d", i)) {
+		if _, ok := m.v.Get(fmt.Sprintf("k%d", i)); !ok {
 			t.Errorf("k%d lost", i)
 		}
 	}

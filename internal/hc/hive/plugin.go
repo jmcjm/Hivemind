@@ -4,31 +4,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/jmcjm/Hivemind/internal/brief"
-	"github.com/jmcjm/Hivemind/internal/config"
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
-	"github.com/jmcjm/Hivemind/internal/paths"
 	"github.com/jmcjm/Hivemind/internal/plugin"
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// The plugins are today's: external hive-<name> executables speaking pkg/hiveplugin, enabled by
-// HIVE_PLUGINS in $HIVE_DIR/hive.conf. hc-hive runs them through the shared registry with
-// HIVE_DIR=~/.hc-hive and HIVE_BIN=hc-hive, so their callbacks (`$HIVE_BIN state --json`,
-// `$HIVE_BIN --front F send …`) reach hc-hive, and they need no change.
+// The plugins are executables called hive-<name> that speak pkg/hiveplugin, enabled by HIVE_PLUGINS in
+// $HIVE_DIR/hive.conf. They call back with `$HIVE_BIN state --json` and `$HIVE_BIN --front F send …`.
 
 // Plugins is the registry of the enabled plugins, loaded on first use.
 func (e *Env) Plugins() *plugin.Registry {
 	if e.plugins == nil {
-		e.plugins = plugin.Load(e.Cfg, &host{e}, e.Exe)
+		e.plugins = plugin.Load(e.Cfg, e.Exe)
 	}
 	return e.plugins
 }
@@ -61,63 +55,14 @@ func (e *Env) pluginText(name, drone string) []string {
 	return e.Plugins().Text(ctx, plugin.TextCtx{Slot: name, Drone: drone, Front: e.Front.Label()})
 }
 
-// ownKeys are the meta.json keys hc-hive writes and reads besides today's hive's (plugin.CoreKey):
+// ownKeys are the meta.json keys hc-hive writes and reads besides those of plugin.CoreKey:
 // a plugin setting "terminal" would send every later task to another terminal.
 var ownKeys = map[string]bool{"role": true, "terminal": true, "core_id": true, "argv": true, "started": true, "task": true, "prompt": true,
 	"settings": true, "prompt_id": true, "briefed": true, "machine": true, "machine_id": true, "start_id": true, "revived": true, "former": true}
 
 func coreKey(k string) bool { return ownKeys[k] || plugin.CoreKey(k) }
 
-// host is what hc-hive offers a compiled-in plugin; the external ones call hc-hive back instead.
-type host struct{ e *Env }
-
-var _ plugin.Host = (*host)(nil)
-
-func (h *host) Paths() paths.Machine           { return h.e.Machine }
-func (h *host) Setting(key, def string) string { return h.e.Cfg.String(key, def) }
-func (h *host) Log() *slog.Logger              { return slog.New(slog.NewTextHandler(os.Stderr, nil)) }
-
-func (h *host) Send(ctx context.Context, m plugin.Mail) error {
-	e := *h.e
-	e.Out, e.Err = io.Discard, io.Discard
-	if err := e.UseFront(paths.Label(m.Front), true, false); err != nil {
-		return err
-	}
-	return e.send(m.From, m.To, m.Subject, m.Body, m.Kind)
-}
-
-func (h *host) State(ctx context.Context) (plugin.Swarm, error) { return h.e.State(ctx), nil }
-
-func (h *host) MetaSet(front, name string, kv map[string]string) error {
-	f := h.e.Machine.Front(front)
-	if !drone.ValidName(name) || !drone.Exists(f, name) {
-		return errors.New("unknown drone " + name)
-	}
-	var flat []string
-	for k, v := range kv {
-		if coreKey(k) {
-			return errors.New("meta key " + k + " belongs to hc-hive")
-		}
-		flat = append(flat, k, v)
-	}
-	return drone.SetMeta(drone.MetaPath(f, name), flat...)
-}
-
-func (h *host) Config(section string) (map[string]string, error) {
-	if section == "" || strings.ContainsAny(section, "/.") {
-		return nil, errors.New("config section " + section + " rejected")
-	}
-	b, err := os.ReadFile(filepath.Join(h.e.Machine.Dir, section, "config"))
-	if errors.Is(err, os.ErrNotExist) {
-		return map[string]string{}, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return config.Parse(b, h.e.Machine.Home), nil
-}
-
-// State is the swarm as `hive state --json` gives it, filled from the core: a drone's status is
+// State is the swarm as `hc-hive state --json` gives it, filled from the core: a drone's status is
 // the state its Claude Code reports (idle, working, blocked, done), dead when its terminal does
 // not run, unknown when it is on a machine that does not answer. HerdrReachable keeps its name from the protocol and means "the core answered": when it
 // did not, every drone reads as dead and a plugin must not act on that.
@@ -193,7 +138,7 @@ func state(t core.Terminal) string {
 	return t.Status.State
 }
 
-// followUpLimit bounds the plugins' handling of one event, as today's hive does.
+// followUpLimit bounds the plugins' handling of one event.
 const followUpLimit = 120 * time.Second
 
 func firstLine(p string) string {

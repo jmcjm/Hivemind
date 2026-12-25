@@ -144,7 +144,7 @@ func (claudeEngine) revive(e *Env, d *Session, o ReviveOptions) (launch, error) 
 	case o.Account != "":
 		label = accounts.Label(normalAccount(o.Account))
 		if !o.Force && acc.Exists() {
-			if _, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil {
+			if _, err := accounts.LoadConf(acc.Conf); err == nil {
 				if err := acc.RefreshFor(false, accounts.EngineClaude); err != nil {
 					fmt.Fprintln(e.Err, "hc-hive: accounts: checking on the measurements already stored")
 				}

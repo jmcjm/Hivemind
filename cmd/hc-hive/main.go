@@ -21,7 +21,6 @@ import (
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
 	"github.com/jmcjm/Hivemind/internal/install"
 	"github.com/jmcjm/Hivemind/internal/plugin"
-	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // Set by a release build: -ldflags "-X main.version=<tag>".
@@ -258,9 +257,9 @@ func newRoot() *cobra.Command {
 		Short: "make a drone of a Claude Code somebody started in a terminal of this core",
 		Long: "Make a drone of a Claude Code somebody started in a terminal of this core (hc ls).\n\n" +
 			"The session is ended and goes on at once in its conversation, in a new terminal under the coordinator,\n" +
-			"with a drone's hooks, mail and report. It keeps its account, directory and model, and runs without\n" +
-			"permission prompts from then on. Text typed into its prompt but not sent is lost. In a shell somebody\n" +
-			"typed claude into, only Claude Code is ended.",
+			"with a drone's hooks, mail and report. It keeps its account, its directory and the model that answered\n" +
+			"last, and runs without permission prompts from then on. Text typed into its prompt but not sent is\n" +
+			"lost. In a shell somebody typed claude into, only Claude Code is ended.",
 		Args: cobra.ExactArgs(2),
 		RunE: func(c *cobra.Command, args []string) error {
 			e, err := env(c, false)
@@ -276,7 +275,7 @@ func newRoot() *cobra.Command {
 		Use:    "hook <coord-ear|coord-session|drone-ear|drone-stop|drone-event|drone-deny|resume>",
 		Short:  "a hook of the settings files and plugins hc-hive writes",
 		Hidden: true,
-		// The opencode plugin and codex's hooks are today's hive's too: they name their --engine.
+		// The opencode plugin and codex's hooks name their --engine.
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlags: true},
 		Args:               cobra.MinimumNArgs(1),
 		RunE: func(c *cobra.Command, args []string) error {
@@ -315,9 +314,9 @@ func newRoot() *cobra.Command {
 
 	gateCmd := &cobra.Command{
 		Use:   "gate enter|release|status|queue|force-release [description]",
-		Short: "the machine window for full gates, one queue with today's hive",
-		Long: "The machine gate shared with today's hive (its gate.log, queue and HIVE_GATE_CAPACITY): a window held by\n" +
-			"a drone of either hive counts for both. enter '<what, ~N min>' (exit 3 at capacity), release, status\n" +
+		Short: "the machine window for full gates, for every swarm of this machine",
+		Long: "The machine's gate, one for the drones of every coordinator, those on other machines included (HIVE_GATE_CAPACITY\n" +
+			"windows, default 2). enter '<what, ~N min>' (exit 3 at capacity), release, status\n" +
 			"(0 when enter would let you in, 3 when not), queue [list|set <names…>|pop|clear], force-release <drone> '<reason>'.",
 		Args: cobra.ArbitraryArgs,
 		RunE: func(c *cobra.Command, args []string) error {
@@ -406,7 +405,7 @@ func newRoot() *cobra.Command {
 	var asJSON bool
 	state := &cobra.Command{
 		Use:   "state [--json]",
-		Short: "every front, drone, live status and report as JSON (what plugins read, as from hive state --json)",
+		Short: "every front, drone, live status and report as JSON (what plugins read)",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, args []string) error {
 			e, err := env(c, false)
@@ -437,7 +436,7 @@ func newRoot() *cobra.Command {
 			return e.RunJob(args[0], args[1])
 		},
 	}
-	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (today's hive plugins, unchanged)", Args: cobra.NoArgs}
+	pluginCmd := &cobra.Command{Use: "plugin <run>", Short: "the machine's plugins (HIVE_PLUGINS)", Args: cobra.NoArgs}
 	pluginCmd.AddCommand(pluginRun)
 
 	var clean hive.CleanOptions
@@ -508,11 +507,7 @@ func addPluginCommands(root *cobra.Command, args []string) []string {
 	os.Setenv("HIVE_FRONT", e.Front.Label())
 	reg := e.Plugins()
 	for _, p := range reg.Plugins() {
-		cm, ok := p.(plugin.Commander)
-		if !ok || !p.Manifest().Has(hiveplugin.CapCommand) {
-			continue
-		}
-		for _, c := range cm.Commands(reg.Host()) {
+		for _, c := range p.Commands() {
 			if c.Name() == w {
 				root.AddCommand(c)
 				return args[at:]

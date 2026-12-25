@@ -1,8 +1,6 @@
 package accounts
 
 import (
-	"bytes"
-	"encoding/json/jsontext"
 	"regexp"
 	"strconv"
 	"strings"
@@ -296,33 +294,4 @@ func (p *Panel) Entry() Entry {
 	return Entry{Measured: true, MeasuredAt: Int(p.MeasuredAt), fresh: true,
 		SessionPct: ip(p.SessionPct), SessionReset: ep(p.SessionReset), SessionText: p.SessionText,
 		WeekPct: ip(&p.WeekPct), WeekReset: ep(p.WeekReset), WeekText: p.WeekText, Models: p.Models}
-}
-
-// JSON is the panel as `hive _usage-parse` prints it: Python's json.dumps(indent=1), field order
-// included, ASCII only, followed by a newline.
-func (p *Panel) JSON() []byte {
-	var b bytes.Buffer
-	enc := jsontext.NewEncoder(&b, jsontext.Multiline(true), jsontext.WithIndent(" "), jsontext.SpaceAfterColon(true))
-	w := &writer{enc: enc}
-	e := p.Entry()
-	str := func(s *string) string {
-		if s == nil {
-			return "null"
-		}
-		return jsonString(*s, true)
-	}
-	w.tok(jsontext.BeginObject)
-	w.field("session_pct", numLit(e.SessionPct))
-	w.field("session_reset", numLit(e.SessionReset))
-	w.field("session_reset_text", str(e.SessionText))
-	w.field("week_pct", numLit(e.WeekPct))
-	w.field("week_reset", numLit(e.WeekReset))
-	w.field("week_reset_text", str(e.WeekText))
-	w.field("measured_at", strconv.FormatInt(p.MeasuredAt, 10))
-	if len(p.Models) > 0 { // after the fields the bash parser prints, and only when there are any
-		w.tok(jsontext.String("model_weeks"))
-		writeModels(w, p.Models, true)
-	}
-	w.tok(jsontext.EndObject)
-	return b.Bytes()
 }

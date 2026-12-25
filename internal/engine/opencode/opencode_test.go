@@ -1,47 +1,46 @@
 package opencode
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
 
-	"github.com/jmcjm/Hivemind/internal/drone"
+	"github.com/jmcjm/Hivemind/internal/engine"
 )
 
-// What revive and move accept to resume an opencode drone from; every refusal comes before
-// anything is closed, so a shape let through here is a drone lost.
-func TestValidateMeta(t *testing.T) {
-	cases := []struct {
-		meta string
-		err  string // substring; "" = accepted
-	}{
-		{`{"engine":"opencode","session_id":"ses_0123456789abcdef0123456789abcdef","model":"groq/openai/gpt-oss-20b"}`, ""},
-		{`{"engine":"opencode","session_id":"ses_d749cbda4ffek4cAv0F5Qh08bv","model":"anthropic/claude-x"}`, ""},
-		{`{"engine":"opencode","session_id":"ses_1","model":"openrouter/anthropic/claude-x#high"}`, ""},
-		{`{"engine":"opencode","session_id":"ses_1","model":"my-prov.v2/m"}`, ""},
-		{`{"session_id":"ses_1","model":"a/b"}`, "runs engine 'claude', not opencode"},
-		{`{"engine":"codex","session_id":"ses_1","model":"a/b"}`, "runs engine 'codex', not opencode"},
-		{`{"engine":"opencode","session_id":"0b6f8a3e-uuid","model":"a/b"}`, "opencode takes only ids starting with 'ses'"},
-		{`{"engine":"opencode","model":"a/b"}`, ""}, // no session yet: a new drone
-		{`{"engine":"opencode","session_id":"ses_1; rm -rf /","model":"a/b"}`, "opencode takes only ids starting with 'ses'"},
-		{`{"engine":"opencode","session_id":"ses_1"}`, "has no model"},
-		{`{"engine":"opencode","session_id":"ses_1","model":"gpt-4"}`, "opencode takes <provider>/<model>"},
-		{`{"engine":"opencode","session_id":"ses_1","model":"/gpt-4"}`, "opencode takes <provider>/<model>"},
-		{`{"engine":"opencode","session_id":"ses_1","model":"a/"}`, "opencode takes <provider>/<model>"},
-		{`{"engine":"opencode","session_id":"ses_1","model":"a/b c"}`, "opencode takes <provider>/<model>"},
-	}
-	for _, c := range cases {
-		m, err := drone.ParseMeta([]byte(c.meta))
-		if err != nil {
-			t.Fatal(err)
+func TestValidModel(t *testing.T) {
+	for m, want := range map[string]bool{
+		"groq/openai/gpt-oss-20b": true, "openrouter/anthropic/claude-x#high": true, "my-prov.v2/m": true,
+		"gpt-4": false, "/gpt-4": false, "a/": false, "a/b c": false, "": false,
+	} {
+		if ValidModel(m) != want {
+			t.Errorf("%q: %v", m, !want)
 		}
-		err = Engine{}.ValidateMeta(m)
-		switch {
-		case c.err == "" && err != nil:
-			t.Errorf("%s: refused: %s", c.meta, err)
-		case c.err != "" && (err == nil || !strings.Contains(err.Error(), c.err)):
-			t.Errorf("%s: got %v, want %q", c.meta, err, c.err)
+	}
+}
+
+// What an opencode drone's config takes from the settings: the owner's rules in their order, without a file that is
+// not there, and the tools it runs without, by opencode's names.
+func TestLaunchConfig(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.md", "b.md", "CLAUDE.md"} {
+		os.WriteFile(filepath.Join(dir, f), []byte(f), 0o644)
+	}
+	conf := map[string]string{"HIVE_OPENCODE_RULES": dir + "/b.md, " + dir + "/gone.md," + dir + "/a.md", "HIVE_OPENCODE_DENY": "npm publish*"}
+	l, err := Engine{}.Launch(engine.LaunchSpec{Drone: "d1", HiveDir: dir, DroneDir: "/d1", Cwd: dir, Home: "/nosuch", Model: "p/m",
+		DisallowedTools: []string{"Agent", "Task", "WebFetch", "PushNotification"},
+		Conf:            func(k string) (string, bool) { v, ok := conf[k]; return v, ok }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.ReplaceAll(l.Env["OPENCODE_CONFIG_CONTENT"], dir, "DIR")
+	for _, want := range []string{`"instructions":["/d1/protocol.md","DIR/b.md","DIR/a.md","DIR/CLAUDE.md"]`,
+		`"npm publish*":"deny"`, `},"question":"deny","task":"deny","webfetch":"deny"}`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in\n%s", want, got)
 		}
 	}
 }

@@ -7,7 +7,7 @@ package clickup
 // decision_status_info names the status the owner sets to have a decision described better. The
 // list stays out of the cache, so decisions never show up in 'ct find', duplicates or collisions.
 //
-// A decision's number is hive's, never a person's: 'D-<n> ' in front of the question, one counter
+// A decision's number is hc-hive's, never a person's: 'D-<n> ' in front of the question, one counter
 // for the whole list (every front, open and closed) and clickup/decision.last, the highest number
 // this machine gave, so the number of a deleted or archived decision does not come back either. A
 // number goes to decision.last before the POST or PUT that gives it: a write that fails leaves a
@@ -38,7 +38,7 @@ import (
 
 func init() { ctCommands["decision"] = ctDecision }
 
-const decisionUsage = `usage: hive ct decision new --name "<the question>" [--task ID] [--desc FILE] [--front F] | answer <D-n|id> --comment TEXT|@FILE | info <D-n|id> [--add TEXT|@FILE] [--desc FILE] | list [--front F|--all] [--open|--info] | number [--yes]`
+const decisionUsage = `usage: hc-hive ct decision new --name "<the question>" [--task ID] [--desc FILE] [--front F] | answer <D-n|id> --comment TEXT|@FILE | info <D-n|id> [--add TEXT|@FILE] [--desc FILE] | list [--front F|--all] [--open|--info] | number [--yes]`
 
 // decisionInfoHeading opens the section 'decision info' appends; a section under it, at any date,
 // is how a second run recognises an addition made already.
@@ -386,13 +386,13 @@ func decisionNew(e *ctEnv, args []string) error {
 		i++
 	}
 	if name == "" {
-		return e.die(`usage: hive ct decision new --name "<the question>" [--task ID] [--desc FILE] [--front F]`)
+		return e.die(`usage: hc-hive ct decision new --name "<the question>" [--task ID] [--desc FILE] [--front F]`)
 	}
 	if strings.Contains(name, "\n") {
 		return e.die("the name is the question in one line; the rest goes to --desc")
 	}
 	if m := decisionOwnNumberRE.FindStringSubmatch(name); m != nil {
-		return e.die("'%s' in front of the question: the number is hive's (D-<n>), give only the question", m[1])
+		return e.die("'%s' in front of the question: the number is hc-hive's (D-<n>), give only the question", m[1])
 	}
 	if desc != "" && !decisionReadable(desc) {
 		return e.die("cannot read %s", desc)
@@ -442,7 +442,7 @@ func decisionNew(e *ctEnv, args []string) error {
 		return e.die("cannot read the decision list — not creating")
 	}
 	if id, ok := decisionMatch(e.cfg, list, name, front); ok {
-		return e.die("decision %s already waits with this question — hive ct show %s", id, id)
+		return e.die("decision %s already waits with this question — hc-hive ct show %s", id, id)
 	}
 	n := decisionHighest(e.cfg, list) + 1
 	if err := decisionMark(e.cfg, n); err != nil {
@@ -535,7 +535,7 @@ func decisionAnswer(e *ctEnv, args []string) error {
 		return err
 	}
 	if id == "" || comment == "" {
-		return e.die(`usage: hive ct decision answer <D-n|id> --comment "<the answer>"|@FILE`)
+		return e.die(`usage: hc-hive ct decision answer <D-n|id> --comment "<the answer>"|@FILE`)
 	}
 	if err := decisionNeed(e); err != nil {
 		return err
@@ -598,7 +598,7 @@ func decisionInfoMarker(descBytes []byte, add string) string {
 
 var decisionSectionRE = regexp.MustCompile(`(?:^|\n)## ` + regexp.QuoteMeta(decisionInfoHeading) + ` \([0-9-]+\)[ \t]*\n`)
 
-// decisionPresent reports whether md has a section under hive's heading (any date) that holds just
+// decisionPresent reports whether md has a section under hc-hive's heading (any date) that holds just
 // add: after the heading only white space, add, then only white space up to the end of md or a
 // heading of level one or two. md is the description as the bash version fed it to jq, with the
 // newline of its here-string after it.
@@ -666,7 +666,7 @@ func decisionInfoCmd(e *ctEnv, args []string) error {
 		return err
 	}
 	if id == "" || add == "" && desc == "" {
-		return e.die(`usage: hive ct decision info <D-n|id> --add "<what is added>"|@FILE [--desc FILE]`)
+		return e.die(`usage: hc-hive ct decision info <D-n|id> --add "<what is added>"|@FILE [--desc FILE]`)
 	}
 	if desc != "" && !decisionReadable(desc) {
 		return e.die("cannot read %s", desc)
@@ -716,11 +716,11 @@ func decisionInfoCmd(e *ctEnv, args []string) error {
 		if err != nil {
 			return e.die("cannot read the comments of %s", id)
 		}
-		return e.die("%s waits ('%s'): the owner asked for nothing more. 'info' is for a decision in '%s' — hive ct decision list --info", id, waiting, info)
+		return e.die("%s waits ('%s'): the owner asked for nothing more. 'info' is for a decision in '%s' — hc-hive ct decision list --info", id, waiting, info)
 	case "answered":
-		return e.die("%s is answered already — hive ct show %s", id, id)
+		return e.die("%s is answered already — hc-hive ct show %s", id, id)
 	default:
-		return e.die("%s is in '%s', not in '%s' — hive ct show %s", id, role, info, id)
+		return e.die("%s is in '%s', not in '%s' — hc-hive ct show %s", id, role, info, id)
 	}
 	var md string
 	switch {
@@ -899,7 +899,7 @@ func decisionNumber(e *ctEnv, args []string) error {
 			yes = true
 		case "":
 		default:
-			return e.die("usage: hive ct decision number [--yes]")
+			return e.die("usage: hc-hive ct decision number [--yes]")
 		}
 	}
 	if err := decisionNeed(e); err != nil {

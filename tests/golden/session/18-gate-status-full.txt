@@ -1,8 +1,0 @@
-$ hive gate status
---- stdout
-queue: empty
-gate: FULL (2 of 2 windows):
-  <TIME> kafka ENTER full suite, ~5 min
-  <TIME> sql ENTER browser proofs
---- stderr
---- exit 3

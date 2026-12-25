@@ -2,43 +2,14 @@ package codex
 
 import (
 	"bytes"
-	"context"
 	"encoding/json/v2"
-	"fmt"
 	"io"
 	"os"
 
-	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
 )
 
-var (
-	_ engine.ContextReader = Engine{}
-	_ engine.TurnHolder    = Engine{}
-)
-
-// ContextTokens is the size of the drone's context, read from its rollout: the one meta.json
-// names (transcript_path, recorded by the SessionStart hook), else the rollout of its thread in
-// its account.
-func (Engine) ContextTokens(_ context.Context, m *drone.Meta) (int, error) {
-	path := m.Get("transcript_path")
-	if fi, err := os.Stat(path); path == "" || err != nil || !fi.Mode().IsRegular() {
-		dir, err := Engine{}.AccountDir(homeDir(), m.Get("account"))
-		if err != nil {
-			return 0, err
-		}
-		p, ok := Rollout(dir, m.Get("session_id"))
-		if !ok {
-			return 0, fmt.Errorf("drone %s has no codex rollout to read", m.Get("name"))
-		}
-		path = p
-	}
-	n, ok := RolloutContext(path)
-	if !ok {
-		return 0, fmt.Errorf("rollout %s holds no token count", path)
-	}
-	return n, nil
-}
+var _ engine.TurnHolder = Engine{}
 
 // RolloutContext is the context size of a codex thread: the last token_count event of its
 // rollout, last_token_usage.input_tokens + output_tokens. That is the figure /status shows as

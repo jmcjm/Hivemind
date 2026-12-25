@@ -15,7 +15,7 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// JobError is a job run that did not succeed; Code is the exit status hive plugin run ends with.
+// JobError is a job run that did not succeed; Code is the exit status hc-hive plugin run ends with.
 type JobError struct {
 	Code int
 	Msg  string
@@ -46,8 +46,7 @@ func (r *Registry) RunJob(ctx context.Context, name, job string) error {
 	}
 	m := p.Manifest()
 	j, ok := m.Job(job)
-	jr, isRunner := p.(JobRunner)
-	if !ok || !m.Has(hiveplugin.CapJob) || !isRunner {
+	if !ok || !m.Has(hiveplugin.CapJob) {
 		return &JobError{Code: 1, Msg: fmt.Sprintf("plugin %s has no job %s", name, job)}
 	}
 	dir := filepath.Join(r.cfg.Dir, name)
@@ -65,7 +64,7 @@ func (r *Registry) RunJob(ctx context.Context, name, job string) error {
 	limit := timeoutOf(j.Timeout, jobTimeout, 24*time.Hour)
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
-	err = jr.RunJob(ctx, r.host, job)
+	err = p.RunJob(ctx, job)
 	switch {
 	case err == nil:
 		return nil
@@ -93,9 +92,6 @@ type UnitStyle struct {
 	Env    string // its Environment= lines
 }
 
-// UnitPrefix is the Mark of today's hive's units.
-const UnitPrefix = "# hive plugin job "
-
 // CalendarKey is the setting that overrides a job's calendar: HIVE_JOB_<PLUGIN>_<JOB>_CALENDAR,
 // upper case, '-' as '_'.
 func CalendarKey(plugin, job string) string {
@@ -108,7 +104,7 @@ func (r *Registry) JobUnits(st UnitStyle) []Unit {
 	var out []Unit
 	for _, p := range r.Plugins() {
 		m := p.Manifest()
-		if _, ok := p.(JobRunner); !ok || !m.Has(hiveplugin.CapJob) {
+		if !m.Has(hiveplugin.CapJob) {
 			continue
 		}
 		jobs := append([]hiveplugin.Job(nil), m.Jobs...)
@@ -131,10 +127,10 @@ func (r *Registry) JobUnits(st UnitStyle) []Unit {
 			}
 			unit := st.Prefix + p.Name() + "-" + j.Name
 			head := st.Mark + p.Name() + " " + j.Name + "\n"
-			svc := head + "[Unit]\nDescription=hive plugin " + p.Name() + ": job " + j.Name + "\n\n" +
+			svc := head + "[Unit]\nDescription=hc-hive plugin " + p.Name() + ": job " + j.Name + "\n\n" +
 				"[Service]\nType=oneshot\n" + st.Env +
 				"ExecStart=" + st.Exe + " plugin run " + p.Name() + " " + j.Name + "\n"
-			tmr := head + "[Unit]\nDescription=hive plugin " + p.Name() + ": job " + j.Name + " on its calendar\n\n[Timer]\n"
+			tmr := head + "[Unit]\nDescription=hc-hive plugin " + p.Name() + ": job " + j.Name + " on its calendar\n\n[Timer]\n"
 			for _, c := range cal {
 				tmr += "OnCalendar=" + c + "\n"
 			}

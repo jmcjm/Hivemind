@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// The fixtures in testdata were written by the bash hive, before it left this repository: meta.json as
-// its spawn wrote it (Python, indent=1, ASCII), and the same files after its meta_set (jq).
+// The fixtures in testdata were written by the first hive, a bash program: a meta.json, and what jq made of it when
+// it set members.
 
 func read(t *testing.T, name string) []byte {
 	t.Helper()
@@ -18,19 +18,6 @@ func read(t *testing.T, name string) []byte {
 		t.Fatal(err)
 	}
 	return b
-}
-
-func TestMetaAsSpawnWroteIt(t *testing.T) {
-	for _, name := range []string{"spawn-tab.json", "spawn-workspace.json"} {
-		want := read(t, name)
-		m, err := ParseMeta(want)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		if got := m.Python(); !bytes.Equal(got, want) {
-			t.Errorf("%s: Go writes\n%s\nbash wrote\n%s", name, got, want)
-		}
-	}
 }
 
 func TestSetMetaAsMetaSetWroteIt(t *testing.T) {
@@ -56,19 +43,6 @@ func TestSetMetaAsMetaSetWroteIt(t *testing.T) {
 		}
 		if left, _ := filepath.Glob(p + ".*"); len(left) > 0 {
 			t.Errorf("temporary files left: %v", left)
-		}
-	}
-}
-
-// meta_get printed str() of a member: what the callers compare against.
-func TestMetaGetLikeMetaGet(t *testing.T) {
-	m, err := ParseMeta(read(t, "unknown.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for key, want := range map[string]string{"adopted": "True", "name": "kafka", "missing": "", "n": "-0.0", "big": "123456789012345678901"} {
-		if got := m.Get(key); got != want {
-			t.Errorf("Get(%q) = %q, want %q", key, got, want)
 		}
 	}
 }

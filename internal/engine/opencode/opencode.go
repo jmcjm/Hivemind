@@ -1,6 +1,6 @@
-// Package opencode is the opencode engine: a drone that runs `opencode --standalone --auto` in its
-// pane, with its configuration, rules and permissions handed over per drone through the
-// environment, never through the user's opencode config.
+// Package opencode is what an opencode agent is run with: `opencode --standalone --auto` with its
+// configuration, rules and permissions handed over through the environment, never through the user's opencode
+// config, and the plugin that reports its events.
 package opencode
 
 import (
@@ -9,16 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
-	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/engine"
-	"github.com/jmcjm/Hivemind/internal/herdr"
 )
 
 // Engine is opencode.
@@ -28,14 +25,7 @@ func init() { engine.Register(Engine{}) }
 
 var _ engine.Engine = Engine{}
 
-func (Engine) Name() string      { return "opencode" }
-func (Engine) HerdrKind() string { return "opencode" }
-
-// Caps: no hive accounts (credentials live in opencode's own store), signals through a plugin, and
-// models named <providerID>/<modelID>.
-func (Engine) Caps() engine.Caps {
-	return engine.Caps{Accounts: false, NativeHooks: false, ModelSyntax: "provider/model", ResumeNeedsSession: true}
-}
+func (Engine) Name() string { return "opencode" }
 
 // MinVersion is the oldest opencode a drone runs on: the version the engine, its plugin and its
 // screen reader were verified live on. --standalone, --auto and a --session that creates a
@@ -50,9 +40,7 @@ var LatestVerified = [2]int{2, 5}
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// Check needs opencode on PATH in a version that has the flags the launch uses, and the hive-drone
-// plugin installed in the version this hive ships: without the plugin a drone runs but never
-// mails the coordinator.
+// Check needs opencode on PATH in a version that has the flags the launch uses.
 func (Engine) Check(ctx context.Context) error {
 	v, text, err := version(ctx)
 	if err != nil {
@@ -61,16 +49,7 @@ func (Engine) Check(ctx context.Context) error {
 	if cmp(v, MinVersion) < 0 {
 		return fmt.Errorf("opencode %s is too old for a drone — %d.%d.%d or newer is needed", text, MinVersion[0], MinVersion[1], MinVersion[2])
 	}
-	return checkPlugin(hiveDir())
-}
-
-// hiveDir is HIVE_DIR as the hive config reads it: the environment's value, or $HOME/.herdr-hive.
-func hiveDir() string {
-	if d := os.Getenv("HIVE_DIR"); d != "" {
-		return d
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".herdr-hive")
+	return nil
 }
 
 // version is `opencode --version` as numbers and as printed.
@@ -113,32 +92,8 @@ func newerWarning(ctx context.Context) string {
 	if err != nil || cmp(v, [3]int{LatestVerified[0], LatestVerified[1], 1 << 30}) <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("opencode %s is newer than the %d.%d line hive was verified on — if the drone sends no letters or hive says it to a half-typed prompt, its events or input box changed", text, LatestVerified[0], LatestVerified[1])
+	return fmt.Sprintf("opencode %s is newer than the %d.%d line hc-hive was verified on — if the drone sends no letters, its events changed", text, LatestVerified[0], LatestVerified[1])
 }
-
-// NewSessionID is "": opencode makes the session at the drone's first prompt, and the hive-drone
-// plugin reports its id (session-start), which the core records in meta.json. hive does not make
-// opencode's ids itself: their format is opencode's own business (it encodes the creation time,
-// and its free models refuse a session whose id does not).
-func (Engine) NewSessionID() (string, error) { return "", nil }
-
-// DiscoverSession is the session id of a drone whose plugin has not recorded it: the one herdr's
-// opencode integration reports for the pane. opencode's session list is not asked: it holds
-// every session of the machine's opencode, and nothing in it tells the drone's from another in
-// the same directory.
-func (Engine) DiscoverSession(_ context.Context, p herdr.Pane, m *drone.Meta) (string, error) {
-	if sid := m.Get("session_id"); sid != "" {
-		return sid, nil
-	}
-	if p.AgentSession != nil && sessionRE.MatchString(p.AgentSession.Value) {
-		return p.AgentSession.Value, nil
-	}
-	return "", nil
-}
-
-// sessionRE is the shape of opencode's session ids: opencode's own (ses_d749cbda4ffek4cAv0F5Qh08bv)
-// and the ses_<32 hex> earlier hives made.
-var sessionRE = regexp.MustCompile(`^ses[A-Za-z0-9_]+$`)
 
 // modelRE is <providerID>/<modelID>, split at the first '/': the model id may hold more of them
 // (openrouter/anthropic/claude-x) and a #variant.
@@ -147,29 +102,15 @@ var modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*/[^\s/][^\s]*$`)
 // ValidModel reports whether m is a model opencode can be given: <providerID>/<modelID>.
 func ValidModel(m string) bool { return modelRE.MatchString(m) }
 
-// ValidateMeta checks what an opencode drone is started or resumed from: the engine, a session id
-// opencode accepts (or none), and the model.
-func (Engine) ValidateMeta(m *drone.Meta) error {
-	name := m.Get("name")
-	if e := m.Get("engine"); e != "opencode" {
-		if e == "" {
-			e = "claude"
-		}
-		return fmt.Errorf("drone %s runs engine '%s', not opencode", name, e)
+// Warnings are what an agent starts without, and an opencode newer than the line verified.
+func (Engine) Warnings(s engine.LaunchSpec) []string {
+	var out []string
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if w := newerWarning(ctx); w != "" {
+		out = append(out, w)
 	}
-	// No session is a drone opencode has not made one for yet: spawn starts it so, and revive and
-	// move refuse it (Caps.ResumeNeedsSession).
-	if sid := m.Get("session_id"); sid != "" && !sessionRE.MatchString(sid) {
-		return fmt.Errorf("drone %s has session id '%s' — opencode takes only ids starting with 'ses'", name, sid)
-	}
-	// hive has no default model: one the user's opencode would pick could be any provider's.
-	switch mod := m.Get("model"); {
-	case mod == "":
-		return fmt.Errorf("drone %s has no model — an opencode drone needs --model <provider>/<model> (or HIVE_OPENCODE_MODEL)", name)
-	case !ValidModel(mod):
-		return fmt.Errorf("drone %s has model '%s' — opencode takes <provider>/<model>", name, mod)
-	}
-	return nil
+	return append(out, engine.RuleWarnings(s, "HIVE_OPENCODE_RULES")...)
 }
 
 // ParseEvent reads the payload the hive-drone plugin sends with each signal:
@@ -200,7 +141,7 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 			return engine.DroneEvent{}, false, err
 		}
 	}
-	ev := engine.DroneEvent{Message: p.Message, SessionID: p.SessionID, Subagent: p.Subagent,
+	ev := engine.DroneEvent{Message: p.Message, SessionID: p.SessionID,
 		Tokens: p.Tokens.Input + p.Tokens.Cache.Read + p.Tokens.Cache.Write}
 	switch k {
 	case engine.HookTurn:
@@ -215,5 +156,5 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 	default:
 		return ev, false, fmt.Errorf("unknown hook kind '%s'", k)
 	}
-	return ev, !ev.Subagent, nil
+	return ev, !p.Subagent, nil
 }

@@ -11,7 +11,7 @@ import (
 	"time"
 )
 
-// The bash hive locks with flock(1). These tests run the real flock(1) against this package,
+// Scripts lock with flock(1). These tests run the real flock(1) against this package,
 // both ways, on the same file.
 
 func needFlock(t *testing.T) string {

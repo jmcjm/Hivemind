@@ -10,7 +10,7 @@
 # Go tests (plugins/clickup/*_test.go).
 #
 # The sections are split into PARTS that need nothing from each other and run side by side, each
-# with a ClickUp and a hive of its own; '--part N' runs one of them.
+# with a ClickUp and a swarm of its own; '--part N' runs one of them.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -20,9 +20,9 @@ if [ "${1:-}" != --part ]; then
   . "$ROOT/tests/lib/parallel.sh"
   BIN="$(mktemp -d)" || exit 2
   trap 'rm -rf "$BIN"' EXIT
-  # Built once for all the parts. The stand-in is called hive: the plugin names that program in its texts.
+  # Built once for all the parts.
   (cd "$ROOT" && export CGO_ENABLED=0 && go build -o "$BIN/hive-clickup" ./cmd/hive-clickup &&
-    go build -o "$BIN/fakecu" ./tests/clickup/fakecu && go build -o "$BIN/hive" ./tests/clickup/host) || { echo "cannot build the plugin and its stand-ins" >&2; exit 2; }
+    go build -o "$BIN/fakecu" ./tests/clickup/fakecu && go build -o "$BIN/hc-hive" ./tests/clickup/host) || { echo "cannot build the plugin and its stand-ins" >&2; exit 2; }
   [ -z "${HIVE_CLICKUP_BIN:-}" ] || cp "$HIVE_CLICKUP_BIN" "$BIN/hive-clickup" || exit 2
   one() { bash "$HERE/test-clickup.sh" --part "$1" "$BIN"; }
   parallel "$PARTS" one $(seq "$PARTS")
@@ -44,12 +44,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-HIVE="$BIN/hive" CU_BIN="$BIN/hive-clickup" CU_FAKE="$BIN/fakecu"
+HIVE="$BIN/hc-hive" CU_BIN="$BIN/hive-clickup" CU_FAKE="$BIN/fakecu"
 
 export TZ=UTC
 export HOME="$T/home" HIVE_DIR="$T/hive" TMPDIR="$T/tmp" FAKE_CU="$T/cu" FAKE_PANES="$T/panes"
 export HIVE_RULES_DIR="$T/rules"
-unset HIVE_DRONE HIVE_FRONT HERDR_PANE_ID HIVE_ACCOUNT CLAUDE_CONFIG_DIR FAKE_CURRENT_PANE HIVE_NO_CLICKUP HIVE_NO_RULES HIVE_WATCH_ALL KIND
 mkdir -p "$HOME" "$HIVE_DIR/drones" "$HIVE_DIR/fronts/web/drones" "$TMPDIR" "$FAKE_CU/tasks" "$FAKE_CU/comments" "$FAKE_PANES" "$HIVE_RULES_DIR"
 touch "$FAKE_CU/requests.log"
 CU="$HIVE_DIR/clickup"
@@ -122,7 +121,7 @@ sync_now() {  # one run of the sync
   "$HIVE" plugin run clickup sync
 }
 wait_subject() {  # wait_subject <pattern> — up to 10 s for a coordinator letter whose subject matches
-  # Go sends the turn letter from a detached 'hive hook _drone-turn', a moment after the hook returns.
+  # Go sends the turn letter from a detached 'hc-hive hook _drone-turn', a moment after the hook returns.
   for _ in $(seq 50); do subjects | grep -q -- "$1" && return 0; sleep 0.2; done
   return 1
 }
@@ -146,7 +145,7 @@ eq "a brief without a ClickUp line is accepted" 0 "$RC"
 hasnt "and its protocol has no ClickUp section" "## ClickUp" "$(cat "$HIVE_DIR/drones/d0/brief.md")"
 eq "no ClickUp call" 0 "$(nrequests)"
 run "$HIVE" ct find something
-eq "'hive ct' says tracking is off" 1 "$RC"
+eq "'hc-hive ct' says tracking is off" 1 "$RC"
 has "and why" "ClickUp tracking is off" "$ERR"
 run sync_now
 eq "clickup-sync is a no-op" "0 0" "$RC $(nrequests)"
@@ -298,7 +297,7 @@ eq "--not-dup creates it" 0 "$RC"
 NEW=$(sed -n 's/^new: \([^ ]*\).*/\1/p' <<<"$OUT")
 eq "with the caller's front, the area and the modules" "area-billing,front-default,mod-api,mod-db" "$(tags_of "$NEW")"
 has "the checked ids go into a comment" "not duplicates of this task: tref001, told001" "$(comments_of "$NEW")"
-has "the area's epic is suggested" "hive ct set $NEW --parent epbill1" "$OUT"
+has "the area's epic is suggested" "hc-hive ct set $NEW --parent epbill1" "$OUT"
 run env HIVE_FRONT=web "$HIVE" ct new --area search --module web --name "Search: typo tolerance" --desc-text "$DESC" --type analysis --status ready
 NEWW=$(sed -n 's/^new: \([^ ]*\).*/\1/p' <<<"$OUT")
 eq "a coordinator of front web creates in front web, with a type and a status" "area-search,front-web,mod-web,type-analysis ready" "$(tags_of "$NEWW") $(task_field "$NEWW" .status.status)"
@@ -508,7 +507,7 @@ hasnt "not for information" "for information" "$OUT"
 restatus tinf001 done
 
 # =============================================================================
-section "hive task: the gate"
+section "hc-hive task: the gate"
 mkdrone d1 p1 working
 brief "$T/b1" "# Fix refunds" "Do it."
 run "$HIVE" task d1 "$T/b1"
@@ -530,7 +529,7 @@ run "$HIVE" task d1 "$T/b1"
 has "a closed task" "is closed (done)" "$ERR"
 brief "$T/b1" "# Fix refunds" "ClickUp: tsrch01" "Modules: infra" "Impact: none"
 run "$HIVE" task d1 "$T/b1"
-has "a task of another front, with the way to take it over" "hive ct set tsrch01 --front default" "$ERR"
+has "a task of another front, with the way to take it over" "hc-hive ct set tsrch01 --front default" "$ERR"
 brief "$T/b1" "# Fix refunds" "ClickUp: ttwo001" "Modules: infra" "Impact: none"
 run "$HIVE" task d1 "$T/b1"
 has "a task with two areas" "has 2 areas" "$ERR"
@@ -577,9 +576,9 @@ eq "meta.json holds the task, modules and impact" "tref001 api -" "$(meta_of d1 
 B=$(cat "$HIVE_DIR/drones/d1/brief.md")
 has "the protocol asks for the ClickUp section" "task: tref001" "$B"
 has "with '## Prod' for status done" "status: done>" "$B"
-has "the task's history first" "hive ct show tref001" "$B"
+has "the task's history first" "hc-hive ct show tref001" "$B"
 has "the branch name" "tref001-<short-slug>" "$B"
-has "and a check before leaving its modules" "hive ct check --module <module> --task tref001" "$B"
+has "and a check before leaving its modules" "hc-hive ct check --module <module> --task tref001" "$B"
 mkdrone d2 p2 working
 brief "$T/b2" "# Analysis" "ClickUp: tana001" "Modules: infra, db" "Impact: none"
 run "$HIVE" task d2 "$T/b2"
@@ -605,7 +604,7 @@ run "$HIVE" task d4 "$T/b4r"
 eq "ClickUp refusing the task (a 4xx) refuses the brief" 1 "$RC"
 has "with ClickUp's word" "HTTP 400 (Bad request INPUT_002)" "$ERR"
 rm -f "$FAKE_PANES/p4.status"
-section "hive task: a read-only brief"
+section "hc-hive task: a read-only brief"
 for b in repo review analysis; do echo "- $b only" > "$HIVE_RULES_DIR/$b.md"; done
 ro_key() { grep -v '^read_only_rules' "$T/config.good" > "$CU/config"; [ "$#" = 0 ] || echo "read_only_rules = $1" >> "$CU/config"; }
 ro_brief() { local f=$1; shift; printf '%s\n' "$@" > "$f"; }   # its boundaries come from the 'Rules:' lines
@@ -653,12 +652,12 @@ run "$HIVE" task d5 "$T/b5r"
 eq "the config's block names are matched in any case" 0 "$RC"
 ro_brief "$T/b5r" "# Review refunds" "ClickUp: tsrch01" "Modules: api" "Impact: none" "Rules: review"
 run "$HIVE" task d5 "$T/b5r"
-has "the rest of the gate still holds: a task of another front" "hive ct set tsrch01 --front default" "$ERR"
+has "the rest of the gate still holds: a task of another front" "hc-hive ct set tsrch01 --front default" "$ERR"
 ro_brief "$T/b5r" "# Review refunds" "ClickUp: trdo001" "Impact: none" "Rules: review"
 run "$HIVE" task d5 "$T/b5r"
 has "and the brief's header" "no 'Modules:" "$ERR"
 cp "$T/config.good" "$CU/config"; rm -f "$FAKE_PANES/p5.status"
-section "hive task: ClickUp down"
+section "hc-hive task: ClickUp down"
 mkdrone d3 p3 working
 touch "$FAKE_CU/down"
 brief "$T/b3" "# Down" "ClickUp: thold01" "Modules: api" "Impact: none"
@@ -692,7 +691,7 @@ if [ "$PART" != 1 ]; then  # what the later parts take from part 1: a task in re
   "$HIVE" ct sync >/dev/null 2>&1
 fi
 if part 2; then
-section "hive task: a network that drops packets"
+section "hc-hive task: a network that drops packets"
 touch "$FAKE_CU/hang"
 mkdrone d5 p5 working
 brief "$T/b5" "# Hang" "ClickUp: tana001" "Modules: docs" "Impact: none" "Collision checked: trev001 — other pages"
@@ -702,7 +701,7 @@ eq "within its budget, not minutes" yes "$([ "$took" -le 15 ] && echo yes || ech
 has "with the warning" "ClickUp unreachable" "$ERR"
 rm -f "$FAKE_CU/hang" "$CU"/starts/*.json "$FAKE_PANES/p5.status"
 # The connect timeout of every call lives in the client's Transport (plugins/clickup/api.go NewClient).
-section "hive task: the task answers, the writes hang"
+section "hc-hive task: the task answers, the writes hang"
 touch "$FAKE_CU/hangwrites"
 mkdrone q1 pq1 working
 brief "$T/bq1" "# Hanging writes" "ClickUp: tana001" "Modules: docs" "Impact: none" "Collision checked: trev001 — other pages"
@@ -719,7 +718,7 @@ sync_now
 has "clickup-sync makes them" "hive-start:q1:" "$(comments_of tana001)"
 eq "and empties the queue" 0 "$(nstarts)"
 rm -f "$FAKE_PANES/pq1.status"
-section "hive task: a sync while the start writes are made"
+section "hc-hive task: a sync while the start writes are made"
 mkdrone q2 pq2 working
 brief "$T/bq2" "# Race" "ClickUp: tana001" "Modules: docs" "Impact: none" "Collision checked: trev001 — other pages"
 echo 1 > "$FAKE_CU/slow"
@@ -732,7 +731,7 @@ eq "one start comment, however the syncs fall" 1 "$(comments_of tana001 | grep -
 eq "one collision comment" 1 "$(comments_of trev001 | grep -c 'drone q2 (front default) on tana001')"
 eq "and nothing left in the queue" "0 0" "$(nstarts) $(find "$CU/starts" -name '.*' | wc -l)"
 rm -f "$FAKE_PANES/pq2.status"
-section "hive task: more collisions than the budget has room for"
+section "hc-hive task: more collisions than the budget has room for"
 lines=("Collision checked: trev001 — other pages")
 for i in 1 2 3 4 5 6; do
   mktask "tmany0$i" "in progress" "front-default,area-other,mod-docs" "Docs: page $i"
@@ -762,7 +761,7 @@ rm -f "$FAKE_CU"/tasks/tmany0?.json
 "$HIVE" ct sync >/dev/null 2>&1
 fi # part 2
 if part 3; then
-section "hive task: the budget runs out while a note is looked for"
+section "hc-hive task: the budget runs out while a note is looked for"
 mkdrone q6 pq6 working
 brief "$T/bq6" "# Late look" "ClickUp: tana001" "Modules: docs" "Impact: none" "Collision checked: trev001 — other pages"
 echo "11 GET /task/trev001/comment" > "$FAKE_CU/stall"
@@ -774,7 +773,7 @@ hasnt "the look that took the budget is not followed by a post it has no time fo
 sync_now
 eq "clickup-sync makes the note, once" 1 "$(comments_of trev001 | grep -c "hive-collision:q6:tana001")"
 rm -f "$FAKE_PANES/pq6.status"
-section "hive task: a token_cmd that hangs"
+section "hc-hive task: a token_cmd that hangs"
 cp "$CU/config" "$T/config.ok"
 sed -i "s|^token_cmd = .*|token_cmd = sleep 30; cat $T/token|" "$CU/config"
 mkdrone q3 pq3 working
@@ -813,7 +812,7 @@ echo 'not json' > "$CU/starts/4001.test.json"
 n=$(ncomments tq103); sync_now
 eq "a record without its time or not JSON is dropped" "0 $n" "$(nstarts) $(ncomments tq103)"
 eq "saying the record is unreadable, not the task" 2 "$(grep -c 'dropped (record unreadable)' "$CU/sync.log")"
-section "hive task: the cache catches up"
+section "hc-hive task: the cache catches up"
 touched() { jq --arg n "$(( $(date +%s) * 1000 ))" '.date_updated = $n' "$FAKE_CU/tasks/$1.json" > "$T/u" && mv "$T/u" "$FAKE_CU/tasks/$1.json"; }
 closed_now() { jq '.status = {status: "done", type: "closed"}' "$FAKE_CU/tasks/$1.json" > "$T/u" && mv "$T/u" "$FAKE_CU/tasks/$1.json"; }
 mktask tcu000 backlog "front-default,area-other" "Cache: the gate's own task"
@@ -884,15 +883,15 @@ eq "clickup-sync refreshes the whole cache once its last full refresh is 10 minu
   "$(grep -c '^tcu007' "$CU/registry.tsv") $([ $(( $(date +%s) - $(stat -c %Y "$CU/registry.full") )) -lt 60 ] && echo yes || echo no)"
 # A catch-up overlapping a slow full refresh: Go test TestParityCatchupOverlappingSlowFullRefresh
 # (plugins/clickup/parity_catchup_test.go).
-section "hive task: stopped while making the start writes"
+section "hc-hive task: stopped while making the start writes"
 for sig in HUP TERM INT; do
   mkdrone "k${sig,,}" "pk$sig" working
   touch "$FAKE_CU/hangwrites"
   # Job control on: a background job of a script otherwise ignores SIGINT, and no trap could catch it.
   set -m; "$HIVE" task "k${sig,,}" "$T/be1" >/dev/null 2>&1 & bg=$!; set +m
-  # The start writes run in the hive-clickup child of 'hive task' (event task.assigned), in a
+  # The start writes run in the hive-clickup child of 'hc-hive task' (event task.assigned), in a
   # process group of its own (internal/plugin/exec.go), and it is the one that catches the signal
-  # (cmd/hive-clickup/main.go): it is signalled, not hive. fakecu answers no write under
+  # (cmd/hive-clickup/main.go): it is signalled, not the stand-in. fakecu answers no write under
   # 'hangwrites' and logs none, so the write is taken to be under way a moment after the record
   # appears under its dot name.
   who=""
@@ -918,7 +917,7 @@ mkdrone kk pkk working
 echo 1 > "$FAKE_CU/slow"
 "$HIVE" task kk "$T/bk" >/dev/null 2>&1 & bg=$!
 for i in $(seq 300); do comments_of tcu000 | grep -q 'hive-start:kk:' && break; sleep 0.1; done
-# Killed outright is the process making the start writes, hive-clickup; 'hive task' waits for it.
+# Killed outright is the process making the start writes, hive-clickup; 'hc-hive task' waits for it.
 kill -KILL "$(plugin_pid 'hive-plugin event')"; wait "$bg" 2>/dev/null
 rm -f "$FAKE_CU/slow"; sleep 1.5
 rm -rf "${TMPDIR:?}"/hive-cu.*   # a killed process leaves its private directory: not what the token section counts
@@ -929,7 +928,7 @@ sync_now
 eq "an old one clickup-sync takes up and makes" "0 0" "$(nstarts) $(find "$CU/starts" -name '.*' | wc -l)"
 eq "without doubling the start comment made before the kill" 1 "$(comments_of tcu000 | grep -c 'hive-start:kk:')"
 eq "and with the collision, in the start comment and on the other task" "1 1" "$(comments_of tcu000 | grep -c 'collisions checked: 1 task (modules') $(comments_of tcu008 | grep -c 'drone kk (front default) on tcu000')"
-has "saying so" "taken up: its 'hive task' died" "$(cat "$CU/sync.log")"
+has "saying so" "taken up: its 'hc-hive task' died" "$(cat "$CU/sync.log")"
 rm -f "$FAKE_PANES/pkk.status"
 mkdrone kj pkj working
 # Go writes the record itself, no jq: the queue directory it cannot write to stands for the jq
@@ -944,7 +943,7 @@ rm -f "$FAKE_PANES/pkj.status" "$FAKE_PANES/pe1.status"
 # The retry guard: Go test TestParityRetryGuard (plugins/clickup/parity_retryguard_test.go).
 fi # part 3
 if part 4; then
-section "hive task: HIVE_NO_CLICKUP"
+section "hc-hive task: HIVE_NO_CLICKUP"
 n=$(nrequests)
 brief "$T/b4" "# Helper" "Look around."
 run env HIVE_NO_CLICKUP=1 "$HIVE" task d3 "$T/b4"
@@ -1066,13 +1065,13 @@ for _ in $(seq 1 50); do subjects | grep -q 'p-1\|ClickUp thold01' && break; sle
 has "ClickUp <id> → <status> ✓" "turn ended (report: DONE, ClickUp thold01 → in review ✓)" "$(subjects)"
 
 # =============================================================================
-section "hive move: the task goes along"
+section "hc-hive move: the task goes along"
 mkdrone mv1 pm1 dead
 jq '. + {clickup_task: "tinv002", modules: "db", impact: ""}' "$HIVE_DIR/drones/mv1/meta.json" > "$T/m" && mv "$T/m" "$HIVE_DIR/drones/mv1/meta.json"
 run "$HIVE" move mv1 web
 eq "the move succeeds" 0 "$RC"
 has "the task's front follows the drone" "front-web" "$(tags_of tinv002)"
-has "with a comment" "hive move mv1 (front default -> web)" "$(comments_of tinv002)"
+has "with a comment" "hc-hive move mv1 (front default -> web)" "$(comments_of tinv002)"
 
 # A sync that runs before the event of a move: the report is in a place it does not know.
 mktask tmove01 "in progress" "front-default,area-other,mod-docs" "Moved"
@@ -1183,7 +1182,7 @@ echo "GET /task/st13/comment st13 .date_updated = \"$(( $(date +%s) * 1000 ))\""
 run "$HIVE" ct stale --yes
 eq "--yes exits 0" 0 "$RC"
 eq "rule 1 applied" done "$(task_field st01 .status.status)"
-has "with a comment" "🤖 hive ct stale, rule 1: 'testing' with no movement since" "$(comments_of st01)"
+has "with a comment" "🤖 hc-hive ct stale, rule 1: 'testing' with no movement since" "$(comments_of st01)"
 eq "rule 2 applied" "cancelled cancelled" "$(task_field st16 .status.status) $(task_field st08 .status.status)"
 has "with a comment saying no brief names it" "named by no drone's brief → 'cancelled'." "$(comments_of st16)"
 eq "a person's tasks keep their status" "backlog on hold on hold" "$(task_field st05 .status.status) $(task_field st06 .status.status) $(task_field st04 .status.status)"
@@ -1196,26 +1195,26 @@ w1=$(writes)
 run "$HIVE" ct stale --yes
 has "a second run changes nothing" "stale: 0 to change, 3 for a person to check, 0 skipped" "$OUT"
 eq "and writes nothing" "$w1" "$(writes)"
-eq "no comment is doubled" 1 "$(comments_of st01 | grep -c 'hive ct stale')"
+eq "no comment is doubled" 1 "$(comments_of st01 | grep -c 'hc-hive ct stale')"
 swarmtask st18 "on hold" "front-default,area-other,mod-docs" "Comment answer lost" 20
 echo 1 > "$FAKE_CU/lost"
 run "$HIVE" ct stale --yes
 eq "a stale comment whose answer was lost (500) is not posted again" "0 cancelled 1" \
-   "$RC $(task_field st18 .status.status) $(comments_of st18 | grep -c 'hive ct stale')"
+   "$RC $(task_field st18 .status.status) $(comments_of st18 | grep -c 'hc-hive ct stale')"
 hasnt "and is no failure" "FAILED st18" "$OUT"
 swarmtask st19 testing "front-default,area-other,mod-docs" "Comment already there" 10
-oldcomment st19 11 "🤖 hive ct stale, rule 1: 'testing' with no movement since $(date -d "@$(( $(date +%s) - 10 * DAY ))" +%F) (over 7 days) → 'done'."
+oldcomment st19 11 "🤖 hc-hive ct stale, rule 1: 'testing' with no movement since $(date -d "@$(( $(date +%s) - 10 * DAY ))" +%F) (over 7 days) → 'done'."
 run "$HIVE" ct stale --yes
 eq "a stale comment already on the task (another run) is not doubled" "done 1" \
-   "$(task_field st19 .status.status) $(comments_of st19 | grep -c 'hive ct stale')"
+   "$(task_field st19 .status.status) $(comments_of st19 | grep -c 'hc-hive ct stale')"
 swarmtask st20 "on hold" "front-default,area-other,mod-docs" "Comment refused" 20
 echo "400 1 POST /task/st20/comment" > "$FAKE_CU/fail"
 run "$HIVE" ct stale --yes
 eq "a comment that fails after the status was set" cancelled "$(task_field st20 .status.status)"
-has "is printed as the command that adds it" "FAILED st20 comment — add it with: hive ct set st20 --comment '" "$OUT"
-eval "set -- $(grep -o "hive ct set st20 --comment .*" <<<"$OUT")"; shift
+has "is printed as the command that adds it" "FAILED st20 comment — add it with: hc-hive ct set st20 --comment '" "$OUT"
+eval "set -- $(grep -o "hc-hive ct set st20 --comment .*" <<<"$OUT")"; shift
 run "$HIVE" "$@"
-eq "which adds it word for word" 1 "$(comments_of st20 | grep -cxF "🤖 hive ct stale, rule 2: 'on hold' with no movement since $(date -d "@$(( $(date +%s) - 20 * DAY ))" +%F) (over 14 days), named by no drone's brief → 'cancelled'.")"
+eq "which adds it word for word" 1 "$(comments_of st20 | grep -cxF "🤖 hc-hive ct stale, rule 2: 'on hold' with no movement since $(date -d "@$(( $(date +%s) - 20 * DAY ))" +%F) (over 14 days), named by no drone's brief → 'cancelled'.")"
 mktask st21 backlog "front-default,area-other,mod-docs" "Reported on, its drone pruned"; aged st21 20
 oldcomment st21 21 "🤖 report of sd-x: done, the marker is \`hive-start:<drone>:<time>\`
 
@@ -1288,7 +1287,7 @@ run "$HIVE" ct todo nosuch01 "anything"
 eq "an unknown task is refused" 1 "$RC"
 run "$HIVE" ct todo td01
 eq "an item is required" 1 "$RC"
-has "with the usage" 'usage: hive ct todo <id> "<item>"' "$ERR"
+has "with the usage" 'usage: hc-hive ct todo <id> "<item>"' "$ERR"
 
 # =============================================================================
 section "ct decision"
@@ -1343,9 +1342,9 @@ eq "an unknown front is refused" 1 "$RC"
 w=$(writes)
 run "$HIVE" ct decision new --name "[3b] Ship now?"
 eq "a number of one's own in brackets is refused" 1 "$RC"
-has "saying the number is hive's" "'[3b]' in front of the question: the number is hive's" "$ERR"
+has "saying the number is hc-hive's" "'[3b]' in front of the question: the number is hc-hive's" "$ERR"
 run "$HIVE" ct decision new --name "D-7 Ship now?"
-eq "and so is one in hive's form" 1 "$RC"
+eq "and so is one in hc-hive's form" 1 "$RC"
 has "naming it" "'D-7 ' in front of the question" "$ERR"
 run "$HIVE" ct decision new --name "d-7 Ship now?"
 eq "in lowercase too" 1 "$RC"
@@ -1556,7 +1555,7 @@ eq "every key set, each on the list" "0 2" "$RC $(grep -c '^D-3[01] ' <<<"$OUT")
 w=$(writes)
 run "$HIVE" ct decision info D-30 --comment "More."
 eq "info on a waiting decision is refused" "1 $w" "$RC $(writes)"
-has "with a hint" "the owner asked for nothing more. 'info' is for a decision in 'needs more info' — hive ct decision list --info" "$ERR"
+has "with a hint" "the owner asked for nothing more. 'info' is for a decision in 'needs more info' — hc-hive ct decision list --info" "$ERR"
 today=$(date +%F)
 mdesc() { jq -j .markdown_description "$FAKE_CU/tasks/$1.json" | paste -sd'|'; }
 # The owner's description, in markdown; the fake keeps a plain-text copy without the marks.
@@ -1643,7 +1642,7 @@ eq "and nobody else" 0 "$(ninfo "" D-37)"
 body=$(cat "$HIVE_DIR"/fronts/web/mail/coord/*.json | jq -r 'select(.subject | contains("D-37")) | .body')
 has "the letter names the question" "Question: Which host?" "$body"
 has "the link" "https://app.clickup.com/t/tni7" "$body"
-has "and what to run" "hive ct decision info D-37 --add @FILE" "$body"
+has "and what to run" "hc-hive ct decision info D-37 --add @FILE" "$body"
 eq "with one read of the decision list a run" "$((r + 1)) $s" "$(listreads) $(grep -c '^GET /list/9012345600 ' "$FAKE_CU/requests.log")"
 grep -qxF tni7 "$CU/decision-info.state"; eq "and remembers it in clickup/" 0 "$?"
 sync_now
@@ -1683,7 +1682,7 @@ eq "a 429 is waited out" 0 "$RC"
 # =============================================================================
 section "the token"
 # No curl: what a process shows of itself is the argv and environment of hive-clickup and of what
-# it runs (token_cmd), read from /proc once 'hive ct show' has the token and a slow ClickUp holds it.
+# it runs (token_cmd), read from /proc once 'hc-hive ct show' has the token and a slow ClickUp holds it.
 echo 0.5 > "$FAKE_CU/slow"; r0=$(nrequests)
 "$HIVE" ct show thold01 >/dev/null 2>&1 & bg=$!
 seen=""
