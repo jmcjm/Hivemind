@@ -6,7 +6,6 @@ import (
 	"encoding/json/v2"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -191,24 +190,37 @@ func (p *Plugin) Text(ctx context.Context, tc TextCtx) (string, error) {
 // RunJob runs the job op with the job's output going where hc-hive's goes (the journal, under
 // systemd). Its exit status is the job's result. The caller bounds ctx by the job's timeout.
 func (p *Plugin) RunJob(ctx context.Context, job string) error {
-	return p.runJob(ctx, job, os.Stdout, os.Stderr)
-}
-
-func (p *Plugin) runJob(ctx context.Context, job string, stdout, stderr io.Writer) error {
 	b, _ := json.Marshal(hiveplugin.JobRequest{Protocol: hiveplugin.Protocol, Job: job})
 	cmd := command(ctx, p.path, processEnv(append(p.env, "HIVE_JOB="+job)), "hive-plugin", hiveplugin.OpJob, job)
 	cmd.Stdin = bytes.NewReader(b)
-	cmd.Stdout, cmd.Stderr = stdout, stderr
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	return cmd.Run()
 }
 
-// Commands are the plugin's commands: each runs the executable with the arguments as typed,
-// stdio passed through, and exits with its status. Tab completion is forwarded as cobra's
-// __complete request.
+// Commands are the plugin's commands: each runs the executable with the arguments as typed, stdio passed
+// through, and exits with its status. A command that is not the plugin's own name comes in front of them.
 func (p *Plugin) Commands() []*cobra.Command {
 	var out []*cobra.Command
 	for _, name := range p.manifest.CommandNames() {
-		out = append(out, PassThrough(name, p.path, p.name, p.env, "plugin "+p.name))
+		out = append(out, &cobra.Command{
+			Use:                name,
+			Short:              "plugin " + p.name,
+			DisableFlagParsing: true,
+			RunE: func(cmd *cobra.Command, args []string) error {
+				if name != p.name {
+					args = append([]string{name}, args...)
+				}
+				c := exec.Command(p.path, args...)
+				c.Env = processEnv(p.env)
+				c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+				err := c.Run()
+				var ee *exec.ExitError
+				if errors.As(err, &ee) {
+					return ExitCode(ee.ExitCode())
+				}
+				return err
+			},
+		})
 	}
 	return out
 }
@@ -217,55 +229,3 @@ func (p *Plugin) Commands() []*cobra.Command {
 type ExitCode int
 
 func (e ExitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
-
-// PassThrough is the command `hc-hive <name> args…` that runs path: with args as they are when name
-// is the plugin's own name, with name in front of them otherwise.
-func PassThrough(name, path, plugin string, env []string, short string) *cobra.Command {
-	argv := func(args []string) []string {
-		if name == plugin {
-			return args
-		}
-		return append([]string{name}, args...)
-	}
-	return &cobra.Command{
-		Use:                name,
-		Short:              short,
-		DisableFlagParsing: true,
-		Annotations:        map[string]string{"hive/plugin": plugin},
-		RunE: func(cmd *cobra.Command, args []string) error {
-			c := exec.Command(path, argv(args)...)
-			c.Env = processEnv(env)
-			c.Stdin, c.Stdout, c.Stderr = cmd.InOrStdin(), cmd.OutOrStdout(), cmd.ErrOrStderr()
-			err := c.Run()
-			var ee *exec.ExitError
-			if errors.As(err, &ee) {
-				return ExitCode(ee.ExitCode())
-			}
-			return err
-		},
-		ValidArgsFunction: func(_ *cobra.Command, args []string, toComplete string) ([]cobra.Completion, cobra.ShellCompDirective) {
-			ctx, cancel := context.WithTimeout(context.Background(), opTimeout)
-			defer cancel()
-			c := command(ctx, path, processEnv(env), append([]string{cobra.ShellCompNoDescRequestCmd}, append(argv(args), toComplete)...)...)
-			out, err := c.Output()
-			if err != nil {
-				return nil, cobra.ShellCompDirectiveNoFileComp
-			}
-			var words []cobra.Completion
-			dir := cobra.ShellCompDirectiveNoFileComp
-			for _, l := range strings.Split(strings.TrimRight(string(out), "\n"), "\n") {
-				if strings.HasPrefix(l, ":") {
-					var d int
-					if _, err := fmt.Sscanf(l, ":%d", &d); err == nil {
-						dir = cobra.ShellCompDirective(d)
-					}
-					break
-				}
-				if l != "" {
-					words = append(words, l)
-				}
-			}
-			return words, dir
-		},
-	}
-}

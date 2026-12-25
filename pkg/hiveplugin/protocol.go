@@ -78,9 +78,6 @@ type Manifest struct {
 	Events []string `json:"events,omitempty"`
 	// TextSlots the plugin contributes to.
 	TextSlots []string `json:"text_slots,omitempty"`
-	// MailLabels map a subject prefix of the plugin's letters to the label the coordinator's
-	// doctrine knows it by ({"SLACK:":"SLACK"}).
-	MailLabels map[string]string `json:"mail_labels,omitempty"`
 	// Timeouts per op, as Go durations ("10s", "2m"); hc-hive caps them.
 	Timeouts Timeouts `json:"timeouts,omitzero"`
 	// GateFailure is what a brief check that fails (crash, timeout, unreadable reply) means:

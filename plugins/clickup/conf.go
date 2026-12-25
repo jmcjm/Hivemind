@@ -1,8 +1,6 @@
 // Package clickup is hc-hive's ClickUp task tracking, run as the external plugin hive-clickup
-// (cmd/hive-clickup, exec protocol v1). It is the Go form of the bash skill/clickup.sh and
-// skill/clickup-sync.sh, and it keeps their files: $HIVE_DIR/clickup/config, taxonomy.tsv,
-// registry.tsv, sync.state and the rest are read and written in the same formats, so the bash and
-// the Go version can take turns on one machine.
+// (cmd/hive-clickup, exec protocol v1). Its files in $HIVE_DIR/clickup (config,
+// taxonomy.tsv, registry.tsv, sync.state and the rest) keep their formats across versions.
 //
 // ClickUp is the source of truth. registry.tsv caches the space's open tasks and those closed in
 // the last 30 days: it is what 'ct find' searches and what collisions are counted on while ClickUp

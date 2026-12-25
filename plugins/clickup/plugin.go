@@ -68,7 +68,6 @@ func Manifest() hiveplugin.Manifest {
 		Jobs:         []hiveplugin.Job{{Name: "sync", Calendar: []string{"*:0/15"}, Timeout: "10m"}},
 		Events:       []string{hiveplugin.EventTaskAssigned, hiveplugin.EventTurnEnded, hiveplugin.EventDroneMoved, hiveplugin.EventDroneRenamed},
 		TextSlots:    []string{hiveplugin.SlotCreed},
-		MailLabels:   map[string]string{"CLICKUP": "CLICKUP", "DECISION": "DECISION"},
 		// The gate has GateBudget for ClickUp and a moment for the token and hc-hive state; a turn's
 		// sync waits for the lock the way drone-ping's timeout 120 let it.
 		Timeouts: hiveplugin.Timeouts{Gate: "15s", Event: "120s"},

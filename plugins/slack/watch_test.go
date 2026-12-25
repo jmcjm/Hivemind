@@ -231,7 +231,7 @@ func TestExecProtocol(t *testing.T) {
 	var m hiveplugin.Manifest
 	must(t, json.Unmarshal([]byte(out), &m))
 	j, ok := m.Job(JobWatch)
-	if rc != 0 || m.Name != "slack" || !ok || j.Timeout != "6m" || !m.Has(hiveplugin.CapText) || m.CommandNames()[0] != "slack" || m.MailLabels["SLACK:"] != "SLACK" {
+	if rc != 0 || m.Name != "slack" || !ok || j.Timeout != "6m" || !m.Has(hiveplugin.CapText) || m.CommandNames()[0] != "slack" {
 		t.Fatalf("manifest: rc %d %s", rc, out)
 	}
 	e.watched()
@@ -255,9 +255,6 @@ func TestExecProtocol(t *testing.T) {
 	}
 	if rc, _, _ := serve("bogus"); rc != 2 {
 		t.Fatalf("unknown command: rc %d", rc)
-	}
-	if rc, out, _ := serve("__completeNoDesc", "watch", ""); rc != 0 || out != "--dry-run\n:4\n" {
-		t.Fatalf("completion: %q", out)
 	}
 	os.Remove(filepath.Join(e.hive, confName))
 	if _, out, _ := serve("hive-plugin", "text", hiveplugin.SlotCreed); out != "" {

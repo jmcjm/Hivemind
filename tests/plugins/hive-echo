@@ -24,7 +24,6 @@ log=${ECHO_LOG:-/dev/null}
 
 if [ "${1:-}" != hive-plugin ]; then
   case "${1:-}" in
-    __complete|__completeNoDesc) printf 'alpha\nbeta\n:4\n'; exit 0 ;;
     fail) echo "$name: failing on purpose" >&2; exit 7 ;;
   esac
   printf '%s says: %s%s\n' "$name" "$*" "${HIVE_FRONT:+ front=$HIVE_FRONT}"
@@ -49,7 +48,6 @@ manifest)
          {"name":"sleepy","calendar":["daily"],"timeout":"1s"}],
  "events":["drone.spawned","task.assigned","drone.turn_ended","drone.moved","drone.renamed"],
  "text_slots":["drone.system_prompt","brief.report_protocol","brief.footer","coord.creed","coord.compact_brief","skill.doc"],
- "mail_labels":{"ECHO:":"ECHO"},
  "timeouts":{"gate":"${ECHO_GATE_TIMEOUT:-5s}","event":"5s","text":"2s"}$failure}
 EOF
   ;;

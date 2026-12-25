@@ -15,9 +15,7 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// The task subcommands of 'hc-hive ct', ported from skill/clickup.sh (ct_find … ct_ack). Output,
-// exit codes, the order of writes and the API calls follow the bash version: the test suite
-// counts requests and reads their bodies.
+// The task subcommands of 'hc-hive ct' (find … ack). The test suite counts their requests and reads the bodies.
 
 func init() {
 	ctCommands["find"] = ctFind
