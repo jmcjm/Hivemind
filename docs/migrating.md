@@ -21,12 +21,13 @@ Update `hc-hive` on every machine connected with `hc machine add` before you sta
    ```bash
    systemctl --user list-unit-files 'hive-*.timer'          # what there is
    systemctl --user disable --now hive-sweep.timer hive-clean.timer   # and every other one of them
-   rm ~/.config/systemd/user/hive-sweep.* ~/.config/systemd/user/hive-clean.*
+   rm -f ~/.config/systemd/user/hive-{sweep,clean,clickup-sync,slack-watch,peers-sync}.{service,timer}   # and every other one
    systemctl --user daemon-reload
    ```
 
    The jobs of plugins (`hive-clickup-sync`, `hive-slack-watch`) come back as `hc-hive-…` timers by themselves. A
-   `hive schedule` job does not: write it as a timer of your own that runs a script calling `hc-hive send coord`.
+   `hive schedule` job (`hive-schedule-…`) does not: write it as a timer of your own that runs a script calling
+   `hc-hive send coord`. While one of the old units is left, the install in step 3 takes no data over.
 2. Take the `hive hook …` lines out of `~/.claude/settings.json`, and out of the settings of your other accounts. Do this
    before the next step, or every Claude Code session calls a program that is gone. Take the Hivemind section out of
    `~/.claude/CLAUDE.md`.
@@ -47,8 +48,11 @@ what is new in it, names what differs, and renames it like the first one.
 
 ## 3. Install
 
+Download the current release and run its `install`, as in the [README](../README.md#install), also where `hc-hive` is
+installed already: that one would install itself again, and one of v0.1.13 or older takes nothing over.
+
 ```bash
-hc-hive install
+./hc-hive_linux_amd64 install
 ```
 
 It finds the classic hive gone and copies what it left in `~/.herdr-hive` to `~/.hc-hive`: `accounts.conf`, the rule blocks,

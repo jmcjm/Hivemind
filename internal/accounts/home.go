@@ -43,7 +43,7 @@ func ConfigFile(home, name string) string {
 // AccountDir returns the config dir of a named account, "" for the default one. It refuses an
 // account that is not logged in or never finished onboarding: a drone would hang on the login or
 // onboarding screen, which the startup bootstrap does not answer. The error's text is the
-// message bash printed after "hc-hive: ".
+// message printed after "hc-hive: ".
 func AccountDir(home, name string) (string, error) {
 	if IsDefault(name) {
 		return "", nil

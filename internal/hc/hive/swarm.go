@@ -130,7 +130,7 @@ func (e *Env) effort(key string) (string, error) {
 	return v, nil
 }
 
-// CoordStart starts the front's coordinator in a terminal of its own, placed in a "hc-hive" space of
+// CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of
 // the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
 // alone. One that was lost (its terminal fell back to a bare shell, because the core does not
 // resume a program lost within 10 s of its start, or ended other than by hc kill) comes back in

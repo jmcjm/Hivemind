@@ -33,7 +33,7 @@ type syncRun struct {
 	c   *Client
 
 	state, failed, retry, logPath string
-	archive                       string // HIVE_REPORT_ARCHIVE, a template with {hc-hive}, {front}, {drone}
+	archive                       string // HIVE_REPORT_ARCHIVE, a template with {hive}, {front}, {drone}
 
 	// the report at hand
 	report, drone, front, key, marker string

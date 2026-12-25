@@ -383,7 +383,7 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 	}
 }
 
-// keepReport copies drone name's report to the place HIVE_REPORT_ARCHIVE names ({hc-hive}, {front} and
+// keepReport copies drone name's report to the place HIVE_REPORT_ARCHIVE names ({hive}, {front} and
 // {drone} in it are filled in), where it outlives the drone's directory, and returns what the letter
 // about the report has to add: nothing, or why there is no copy.
 func (e *Env) keepReport(name string) string {

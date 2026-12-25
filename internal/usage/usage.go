@@ -221,8 +221,8 @@ var sweepRE = regexp.MustCompile(`^hive-usage-([0-9]+)(-[a-z0-9_-]+)?$`)
 // Sweep kills the measurement sessions of hc-hive processes that no longer exist. An hc-hive killed by
 // SIGKILL runs no clean-up, and its throwaway Claude Code sessions would sit in tmux for good. The
 // pid in the session name says whose it is; the session of a live process is a measurement in
-// progress. A name without an account is how hc-hive named its session before accounts
-// existed.
+// progress. A name without an account is how the classic hive named its session before
+// accounts existed.
 func Sweep() {
 	out, err := exec.Command("tmux", "list-sessions", "-F", "#{session_name}").Output()
 	if err != nil {

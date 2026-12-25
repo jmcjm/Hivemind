@@ -28,7 +28,8 @@ func (Engine) Name() string { return "codex" }
 
 // The versions the engine was verified on: the profile hooks, --dangerously-bypass-hook-trust,
 // the hook payloads and the screens. codex releases often; a newer minor is refused until it has
-// been checked (tests/live/codex-smoke.sh), unless HIVE_CODEX_VERSION_OK=1.
+// been checked (tests/hc-hive/codex.sh, with the codex that fetch.sh there pins), unless
+// HIVE_CODEX_VERSION_OK=1.
 var (
 	MinVersion = [3]int{0, 179, 0}
 	MaxMinor   = [2]int{0, 179}

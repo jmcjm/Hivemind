@@ -11,7 +11,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/clickupfake"
 )
 
-// The suite's section "hc-hive task: a catch-up overlapping a slow full refresh of clickup-sync"
+// The suite's section "hive task: a catch-up overlapping a slow full refresh of clickup-sync"
 // (test-clickup.sh, bash mode): the catch-up's cache is 50 s old and has the task in progress; a
 // full refresh of the sync began 200 s ago, when the task was still in the backlog, and writes its
 // cache, stamped then, while the catch-up lists the changes. Bash overrode cu_space_rows; here the

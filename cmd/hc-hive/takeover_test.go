@@ -102,7 +102,7 @@ func TestTakeOver(t *testing.T) {
 	_, out = run("", "accounts")
 	has("the owner's accounts", out, "alt ")
 
-	// Only a unit of hc-hive schedule is left, then nothing but a drone.
+	// Only a unit of the classic hive's schedule is left, then nothing but a drone.
 	os.Remove(at(".local/bin/hive"))
 	unit := ".config/systemd/user/hive-schedule-x.service"
 	put(unit, "[Service]\nExecStart=\""+at(".local/bin/hive")+"\" schedule run x\n", 0o644)
