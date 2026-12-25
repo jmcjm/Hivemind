@@ -4,7 +4,7 @@
 channels a machine names, in the threads a coordinator lists, and in the threads answered inside the
 watched conversations. It is a plugin executable speaking exec protocol v1
 (`docs/plugin-protocol.md`), built from `cmd/hive-slack` and released as its own artifact
-(`hive-slack_linux_amd64`); it is never linked into `hive`.
+(`hive-slack_linux_amd64`); it is never linked into `hc-hive`.
 
 It is the Go form of the shell watch `slack-watch.sh` and takes over that watch's configuration and
 state files unchanged. Everything particular to a site (people, channels, fronts, the model, the
@@ -12,7 +12,7 @@ account, the hours) lives in those files and in `hive.conf`, never in the code.
 
 ## Enabling it on a machine
 
-1. Put the binary where hive finds it: `$HIVE_DIR/plugins/bin/hive-slack`, or `hive-slack` on `PATH`.
+1. Put the binary where hc-hive finds it: `$HIVE_DIR/plugins/bin/hive-slack`, or `hive-slack` on `PATH`.
 2. Name it in `$HIVE_DIR/hive.conf`: `HIVE_PLUGINS=slack` (with other plugins: comma separated).
 3. Write `$HIVE_DIR/slack-watch.conf` (below). Without it every run says `nothing to watch` and the
    plugin adds no text to the coordinator's rules.
@@ -22,13 +22,13 @@ account, the hours) lives in those files and in `hive.conf`, never in the code.
    ```
    HIVE_JOB_SLACK_WATCH_CALENDAR=Mon..Fri *-*-* 07..15:00/10:00;Mon..Fri *-*-* 16:00:00
    ```
-5. `hive install` renders `hive-slack-watch.service` and `.timer` from the plugin's manifest and
-   enables the timer. The service runs `hive plugin run slack watch`: one run at a time, ended after
+5. `hc-hive install` renders `hc-hive-slack-watch.service` and `.timer` from the plugin's manifest and
+   enables the timer. The service runs `hc-hive plugin run slack watch`: one run at a time, ended after
    6 minutes.
 6. Log the reader's account into the Slack plugin of Claude Code (`/mcp` in an interactive session
-   on that account). `hive slack watch --dry-run` then shows what a run would mail.
+   on that account). `hc-hive slack watch --dry-run` then shows what a run would mail.
 
-`hive slack watch` runs the watch once by hand, exactly as the job does; `--dry-run` prints the
+`hc-hive slack watch` runs the watch once by hand, exactly as the job does; `--dry-run` prints the
 letters instead of sending them and moves no marker and no counter.
 
 ## slack-watch.conf
@@ -68,7 +68,7 @@ conversation's `dm` line, else to the default front. It takes the line out when 
 
 ## What a run does
 
-1. **Lock.** One run at a time: `hive plugin run` holds `$HIVE_DIR/slack/.job-watch.lock`, and the
+1. **Lock.** One run at a time: `hc-hive plugin run` holds `$HIVE_DIR/slack/.job-watch.lock`, and the
    watch itself `$HIVE_DIR/slack-watch/.lock`, the shell watch's lock, so the two never run on top of
    each other while a machine switches. A run that finds it held prints
    `slack-watch: previous run still going — skipped`.
@@ -104,7 +104,7 @@ conversation's `dm` line, else to the default front. It takes the line out when 
    first time only gets its marker. One letter per conversation and front; a thread reply also sent
    to the conversation is listed once. A message Slack's answer holds but the reader did not list
    gets a note without its text. Control characters other than newline and tab are taken out.
-8. **Mail.** Every letter goes through `hive send coord` as sender `slack-watch`, to its front.
+8. **Mail.** Every letter goes through `hc-hive send coord` as sender `slack-watch`, to its front.
 9. **Move the markers** only once every letter was delivered, merged into
    `slack-watch-last.txt` as it is now (a coordinator may have added or removed a thread meanwhile),
    only ever forward, never past now + 30 s; the thread state moves with them. A letter not delivered
@@ -125,8 +125,7 @@ conversation's `dm` line, else to the default front. It takes the line out when 
 
 Each body of a `SLACK:` letter holds, per message, `[<local time>] <author> — channel <id>, ts <ts>`
 (with `, thread <ts> ("<how the parent begins>")` for a reply) and the full text. The plugin's text
-slots `coord.creed` and `skill.doc` tell the coordinator what these letters mean; the manifest
-declares the labels `SLACK:` and `SLACK WATCH` as `SLACK`.
+slots `coord.creed` and `skill.doc` tell the coordinator what these letters mean.
 
 ## Files
 
@@ -157,28 +156,27 @@ The plugin reads the shell watch's files as they are: nothing is converted, and 
 back by re-enabling the old timer.
 
 1. Install the `hive-slack` binary (step 1 above) and check it reads what the shell watch reads:
-   `hive slack watch --dry-run`. Letters it prints are what the next real run would mail; no state
+   `hc-hive slack watch --dry-run`. Letters it prints are what the next real run would mail; no state
    moves.
 2. If the shell watch's timer ran in working hours, put that calendar in `hive.conf`
    (`HIVE_JOB_SLACK_WATCH_CALENDAR=…`, the timer's `OnCalendar=` lines joined by `;`).
 3. If the shell watch's units or script come from a dotfile manager, take them out of it first, or
    its next apply brings them back.
-4. Add `slack` to `HIVE_PLUGINS` in `hive.conf` and run `hive install`. It writes
-   `hive-slack-watch.service` and `.timer` in place of the shell watch's units of the same name,
-   then reloads systemd and enables the timer. A run of the shell watch still going finishes first:
+4. Add `slack` to `HIVE_PLUGINS` in `hive.conf` and run `hc-hive install`. It writes
+   `hc-hive-slack-watch.service` and `.timer` and enables the timer. Disable the shell watch's own timer, or both read Slack. A run of the shell watch still going finishes first:
    the plugin's run waits for nothing and skips while that lock is held.
-5. `systemctl --user list-timers hive-slack-watch.timer` shows the next run;
-   `journalctl --user -u hive-slack-watch` shows each run's log lines (`slack-watch: …`).
+5. `systemctl --user list-timers hc-hive-slack-watch.timer` shows the next run;
+   `journalctl --user -u hc-hive-slack-watch` shows each run's log lines (`slack-watch: …`).
 6. Remove the shell script when the plugin has run for a while. Its state files stay: they are the
    plugin's.
 
-Going back: `HIVE_PLUGINS` without `slack`, `hive install` (it removes the plugin's units), and
+Going back: `HIVE_PLUGINS` without `slack`, `hc-hive install` (it removes the plugin's units), and
 restore the shell watch's units.
 
 ## Behaviour that differs from the shell watch
 
-- The job runs through `hive plugin run`: the core's lock and 6-minute limit around the watch's own,
-  and the timer is rendered by `hive install` (`AccuracySec=1min`, `Persistent=true`: a run missed
+- The job runs through `hc-hive plugin run`: the core's lock and 6-minute limit around the watch's own,
+  and the timer is rendered by `hc-hive install` (`AccuracySec=1min`, `Persistent=true`: a run missed
   while the machine was off happens once at boot).
 - The default calendar is every ten minutes; working hours are set per machine.
 - New conf keys: `command`, `account`, `fail_limit`, `ok_limit`, `read_timeout`, `kill_after`. With an
@@ -194,7 +192,7 @@ restore the shell watch's units.
 `plugins/slack` runs the watch as the job does, on a scratch `HIVE_DIR`, with the reader's answers from
 a replay file (`HIVE_SLACK_REPLAY`, one file answering both reads) or from recorded sessions played by
 `testdata/fake-claude`, which exercises the real reader's command line, environment, exit codes and
-timeouts. No Slack, no Claude, no real hive directory.
+timeouts. No Slack, no Claude, no real data directory.
 
 - `cases_test.go`: every case of the shell watch's own suite, one subtest each, under the shell
   case's name without its `t_` prefix.

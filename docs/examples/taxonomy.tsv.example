@@ -1,7 +1,7 @@
-# ~/.herdr-hive/clickup/taxonomy.tsv — the tags hive accepts, one taxonomy for every front.
+# ~/.hc-hive/clickup/taxonomy.tsv — the tags hc-hive accepts, one taxonomy for every front.
 # Tab-separated: kind, tag, definition, epic (area only: the epic 'ct new' suggests as parent), default front.
 # kind: front (exactly one per task), module (at least one), area (exactly one), type (at most one).
-# A new module or area is one line here; 'hive ct sync' creates the tags missing from the space.
+# A new module or area is one line here; 'hc-hive ct sync' creates the tags missing from the space.
 kind	tag	definition	epic	default front
 front	front-default	Tasks the default front's coordinator leads.		default
 front	front-web	Tasks the web front's coordinator leads.		web

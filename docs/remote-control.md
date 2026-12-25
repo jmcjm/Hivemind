@@ -1,7 +1,7 @@
 # Remote Control: the coordinator from your phone, and from another computer
 
-`hive coord-start` and `hc-hive coord-start` turn on Claude Code's
-[Remote Control](https://code.claude.com/docs/en/remote-control) (since v0.1.10). It does two things:
+`hc-hive coord-start` turns on Claude Code's
+[Remote Control](https://code.claude.com/docs/en/remote-control). It does two things:
 
 - You can talk to the coordinator from a phone or a browser.
 - Coordinators on different computers can write to each other directly, with nobody copying text
@@ -84,15 +84,13 @@ decision goes to the owner, in the coordinator's own session.
 
 | From the coordinator to | Use |
 |---|---|
-| its drones | swarm mail: `hive send` or `hc-hive send` |
-| another front on the same computer | swarm mail: `hive send <front>:coord` or `hc-hive send <front>:coord` |
+| its drones | swarm mail: `hc-hive send` |
+| another front on the same computer | swarm mail: `hc-hive send <front>:coord` |
 | a coordinator on another computer, same Claude account, both running | `SendMessage` |
-| a coordinator on another computer that may be off, or is on another account | `hive` only: the [peers plugin](peers.md) |
+| a coordinator on another computer that is off, or on another account | nothing: tell the owner |
 
 Swarm mail is a file in a mailbox: it waits until the recipient reads it. `SendMessage` has no
-mailbox, no `inbox` and no history in hive, so it does not replace swarm mail.
+mailbox, no `inbox` and no history in `hc-hive`, so it does not replace swarm mail.
 
-`hive coord --remote <ssh-host>` is something else. It is for **one** coordinator with drones on a
-second computer: the drones' letters to `coord` travel over ssh into the coordinator's mailbox. It
-needs no Remote Control and connects no two coordinators. See
-[Remote fleet](../skill/SKILL.md#remote-fleet--drones-on-another-machine).
+For **one** coordinator with drones on a second computer, see [remote-drones.md](remote-drones.md). That
+needs no Remote Control and connects no two coordinators.

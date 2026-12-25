@@ -1,14 +1,14 @@
 # accounts.conf — the accounts drones may run on, and how far each may be used.
 #
-# Copy to ~/.herdr-hive/accounts.conf ($HIVE_DIR/accounts.conf) and edit; 'hive accounts' shows the
-# result. Without that file hive never picks an account: a drone runs on the default one unless
+# Copy to ~/.hc-hive/accounts.conf and edit; 'hc-hive accounts' shows the
+# result. Without that file hc-hive never picks an account: a drone runs on the default one unless
 # --account or HIVE_ACCOUNT names another.
 #
 #   account <name> [prio=<n>] [week_threshold=<1-100>] [session_threshold=<1-100>] [hard] [disabled]
 #           [engine=claude|codex] [dir=<path>]
 #
 #   <name>             "default" is ~/.claude; any other name is ~/.claude-<name>, logged in and
-#                      onboarded ("Several Claude Code accounts" in SKILL.md shows how to make one)
+#                      onboarded (docs/accounts.md shows how to make one)
 #   prio               lower = preferred; left out, it is the line's position among the accounts
 #   week_threshold     percent of the WEEKLY limit up to which the account is used (default 90)
 #   session_threshold  the same for the 5-hour session limit (default 100: only a full session blocks).
@@ -23,7 +23,6 @@
 #                      ~/.codex for "default" and ~/.codex-<name> otherwise. Log in once with
 #                      CODEX_HOME=<dir> codex login. A codex account's limits come from codex itself
 #                      (no /usage session); its week is the limit window of seven days or more.
-#                      The Go hive only: the bash hive refuses engine= and dir=.
 #
 # The accounts below are examples — replace them with your own.
 

@@ -1,14 +1,9 @@
 # Engines
 
-A drone runs Claude Code unless `--engine` (or `HIVE_ENGINE`) says otherwise. The swarm around it
-stays the same for every engine: the tab, `brief.md` and `report.md`, mail, `hive status`,
-`hive wait`, `revive`, `move` and `kill`. An engine other than Claude Code needs a model:
-`--model`, or `HIVE_<ENGINE>_MODEL` in `hive.conf`.
-
-In `hc-hive` the coordinator can run on them too: [on codex](#a-coordinator-on-codex),
+A drone runs Claude Code unless `--engine` (or `HIVE_ENGINE`) says otherwise. The swarm around it stays the same for every
+engine: `brief.md` and `report.md`, mail, `hc ls`, `revive`, `move`, `rename` and
+[drones on another machine](remote-drones.md). The coordinator can run on them too: [on codex](#a-coordinator-on-codex),
 [on opencode](#a-coordinator-on-opencode).
-
-In `hc-hive` a drone on any engine can also run on another machine: [remote-drones.md](remote-drones.md).
 
 opencode and codex drones get the swarm protocol, your rules and the project's `CLAUDE.md` files
 as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULES` or
@@ -17,7 +12,7 @@ as instructions. Your rules are `~/.claude/CLAUDE.md` unless `HIVE_OPENCODE_RULE
 `HIVE_CODEX_DENY` add glob patterns. The deny list is a safety net. The brief's boundaries still
 apply.
 
-In `hc-hive`, `HIVE_DRONE_DISALLOWED_TOOLS` works for Claude Code drones as in hive: a comma list,
+`HIVE_DRONE_DISALLOWED_TOOLS` is a comma list of tools a drone runs without; for Claude Code it is
 passed as `--disallowedTools`. Unset it is `PushNotification`; an empty value in `hive.conf` removes
 no tool. The list is recorded with the drone. `hc-hive revive` keeps it and adds the current one when
 that differs, so a tool comes back only with a new start (`hc kill`, then `task`). A
@@ -26,29 +21,15 @@ that differs, so a tool comes back only with a new start (`hc kill`, then `task`
 ## opencode
 
 ```bash
-hive spawn review --engine opencode --model opencode/deepseek-v4.1-flash-free   # <provider>/<model>
-```
-
-- `opencode` 2.5.1 or newer on PATH. 2.5.x is the verified line, and a newer one runs with a
-  warning.
-- `hive install` writes the hive-drone plugin to `$HIVE_DIR/engines/opencode/hive-drone`. spawn
-  refuses to start when the plugin is missing or comes from another hive version.
-- The drone uses your opencode providers and credentials, layered under a per-drone config. Your
-  opencode config is never written.
-- No accounts, no `adopt`, nothing for `unblock` to answer, and no context guard yet. Don't pile
-  task after task on one opencode drone.
-
-Details and traps:
-[SKILL.md, opencode drones](../skill/SKILL.md#opencode-drones--a-second-engine).
-
-### In hc-hive
-
-```bash
 hc-hive task review brief.md --engine opencode --model <provider>/<model>
 ```
 
-`HIVE_ENGINE` and `HIVE_OPENCODE_MODEL` in hc-hive's own `hive.conf` set the defaults, and
-`HIVE_OPENCODE_RULES`, `HIVE_OPENCODE_DENY` and `HIVE_DRONE_DISALLOWED_TOOLS` work as above. Without
+- `opencode` 2.5.1 or newer on PATH. 2.5.x is the verified line, and a newer one runs with a warning.
+- The drone uses your opencode providers and credentials, layered under a per-drone config. Your
+  opencode config is never written.
+- No accounts, no `adopt`, and no context guard yet. Don't pile task after task on one opencode drone.
+
+`HIVE_ENGINE` and `HIVE_OPENCODE_MODEL` set the defaults. Without
 a model nothing starts. A model opencode does not know is reported to the coordinator, and the brief
 does not run on another one.
 
@@ -56,12 +37,12 @@ does not run on another one.
   status itself, and it comes back in its conversation after a core restart, a crash or
   `hc-hive revive`. A turn that was cut short does not go on by itself: tell the drone to carry on.
   The coordinator gets a letter for a turn's end, for a failed turn (with the reason) and for a
-  drone that ended without a report for its brief, or [is stuck](design.md#stuck-drones-in-hc-hive).
+  drone that ended without a report for its brief, or [is stuck](design.md#stuck-drones).
 - Nothing is typed into its prompt. A plugin in the drone's opencode hands over the brief, once,
   whatever restarts in between. It announces loud letters in the session with a message of its own,
   also in the middle of a turn: one line for all that arrived together, and possibly a second time
   after a crash. Quiet letters wait in the mailbox, as for a Claude Code drone.
-- `hc-hive task` records the three settings above with the drone, from its environment or
+- `hc-hive task` records `HIVE_OPENCODE_RULES`, `HIVE_OPENCODE_DENY` and `HIVE_DRONE_DISALLOWED_TOOLS` with the drone, from its environment or
   `hive.conf`, and they hold for every later start of it. opencode takes them only at its start: a
   task that finds them changed while the drone runs is refused. `hc kill` the drone, then give the
   task again. Lists are compared by their entries; order counts only for the rules. A setting that
@@ -121,7 +102,7 @@ What it lacks beside the coordinator on Claude Code:
 ## codex
 
 ```bash
-hive spawn review --engine codex --model <codex model slug>
+hc-hive task review brief.md --engine codex [--model <codex model slug>] [--account <name>]
 ```
 
 - `codex` 0.179.x on PATH, with `--dangerously-bypass-hook-trust`. Without that flag codex skips
@@ -129,34 +110,16 @@ hive spawn review --engine codex --model <codex model slug>
   refused until it has been checked. `HIVE_CODEX_VERSION_OK=1` in the environment (not in
   `hive.conf`) overrides that.
 - The drone runs in YOLO mode (`--dangerously-bypass-approvals-and-sandbox`), codex's counterpart
-  to skipped permissions. Everything hive adds goes into a profile of its own,
-  `$CODEX_HOME/hive-<drone>.config.toml`, selected with `-p` and removed at `kill`. Your
-  `config.toml` is never written.
-- The profile carries the instructions, folder trust for the drone's directory, codex's
-  notifications turned off, and the hooks. The hooks record the thread id, mail the end of a turn
-  or a needed decision, and apply the deny list.
+  to skipped permissions. Your `config.toml` is never written.
 - Accounts are codex homes: `~/.codex` for the default account, `~/.codex-<name>` for
-  `--account <name>`. In `accounts.conf`, mark them with `engine=codex`. Their limits come from
+  `--account <name>`. In [`accounts.conf`](accounts.md), mark them with `engine=codex`. Their limits come from
   codex's app-server, so measuring them needs no tmux.
-- `HIVE_CODEX_EFFORT` sets `model_reasoning_effort`. `hive ctx` and the soft context limit read
-  the context from codex's rollout. `revive` resumes the thread. `adopt` takes a codex started
-  outside hive, given `--account` when it runs on a named one.
-
-### In hc-hive
-
-```bash
-hc-hive task review brief.md --engine codex [--model <codex model slug>] [--account <name>]
-```
-
-`HIVE_ENGINE`, `HIVE_CODEX_MODEL` and `HIVE_CODEX_ACCOUNT` set the defaults (in
-`~/.hc-hive/hive.conf`). `HIVE_CODEX_EFFORT`, `HIVE_CODEX_RULES`,
-`HIVE_CODEX_DENY`, the version check and the accounts work as above. Without a model the drone runs on
-the account's own default.
-
+- `HIVE_ENGINE`, `HIVE_CODEX_MODEL` and `HIVE_CODEX_ACCOUNT` set the defaults. Without a model the drone runs on
+  the account's own default. `HIVE_CODEX_EFFORT` sets `model_reasoning_effort`.
 - The drone behaves like a Claude Code drone: it nests under the coordinator, codex reports its status
   itself, and it comes back on its thread after a core restart, a crash or `hc-hive revive`. The
   coordinator gets a letter for every turn's end, a failed turn (with the reason), a drone that died and one that
-  [is stuck](design.md#stuck-drones-in-hc-hive).
+  [is stuck](design.md#stuck-drones).
   The soft context limit works as for a Claude Code drone.
 - Nothing is typed into its prompt. The drone's terminal runs `hc-hive drone-run`, which starts a codex
   app-server for this drone alone and codex's TUI on it (`--remote unix://…`). Letters go to the

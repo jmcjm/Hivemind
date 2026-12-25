@@ -1,7 +1,11 @@
-# From hive to hc-hive
+# From the classic hive to hc-hive
 
-`hc-hive` runs the swarm in herdr-core (`hc`) and the Herdr app. It works beside the classic `hive`, so you can try it
-first: [README](../README.md#hc-hive). This page moves a machine over for good.
+The classic `hive` ran the swarm in the herdr TUI. `hc-hive` runs it in herdr-core (`hc`) and the Herdr app, and is the only
+program of this repository now. **v0.1.14 is the last release with both**: `hive_linux_amd64` is there, and so is the `peers`
+plugin, which has no successor.
+
+`hc-hive` works beside a classic hive that is still installed, so you can try it first: [README](../README.md#install). This
+page moves a machine over for good.
 
 Update `hc-hive` on every machine connected with `hc machine add` before you start.
 
@@ -104,7 +108,11 @@ Look with `gate status`, and close it with `gate force-release <drone> '<reason>
 | `front add` | `hc-hive --front <name> coord-start` makes the front |
 | `front describe` | write the one line into `~/.hc-hive/fronts/<name>/description` |
 | `front rm` | `hc kill` its drones and coordinator, then delete `~/.hc-hive/fronts/<name>` |
+| `peer …` | nothing: coordinators on two computers write to each other through [Remote Control](remote-control.md) |
 | `ct`, `slack`, `gate`, `inbox`, `revive`, `accounts`, `coord-start` | the same |
+
+What replaces the skill in `~/.claude/skills/hivemind`: the coordinator has its rules in its system prompt, and the longer text
+is `hc-hive guide`.
 
 Settings with the same name and meaning: the rule blocks (`HIVE_RULES_*`), `HIVE_DRONE_DISALLOWED_TOOLS`, `HIVE_GATE_CAPACITY`,
 `HIVE_ACCOUNT`, `HIVE_REPORT_ARCHIVE` (the copy is made as the drone reports, not as it is killed), `HIVE_CREED_MODE` and

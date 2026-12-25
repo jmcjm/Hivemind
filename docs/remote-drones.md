@@ -1,6 +1,6 @@
 # Drones on another machine
 
-A coordinator on `hc-hive` can run drones on another machine and work with them as with its own:
+A coordinator can run drones on another machine and work with them as with its own:
 briefs, letters, reports, revives, the tree in `hc ls` and the app. They run on Claude Code, opencode
 or codex.
 
