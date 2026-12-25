@@ -14,7 +14,7 @@ import (
 // second install changes nothing, a plugin that breaks keeps its timers, a disabled one loses them,
 // and no file hc-hive did not write is touched. Where the user's systemd does not read this HOME's
 // units, or there is none, nothing is written or switched.
-func TestHCUnits(t *testing.T) {
+func TestUnits(t *testing.T) {
 	b := newBox(t)
 	hd := filepath.Join(b.home, ".hc-hive")
 	const units = ".config/systemd/user/"
@@ -53,7 +53,7 @@ esac`)
 		env := map[string]string{"HOME": b.home, "HIVE_DIR": hd, "PATH": b.bin + ":/usr/bin:/bin"}
 		os.WriteFile(filepath.Join(hd, "hive.conf"), []byte(conf), 0o644)
 		cfg, _ := config.LoadEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
-		err := RunHC(t.Context(), Options{Home: b.home, HCDir: swarm, Exe: b.hive,
+		err := Run(t.Context(), Options{Home: b.home, HiveDir: swarm, Exe: b.hive,
 			Completion: map[string][]byte{"bash": nil, "zsh": nil}, Plugins: plugin.Load(cfg, "hc-hive"),
 			Systemctl: filepath.Join(b.bin, "systemctl"), Zsh: filepath.Join(b.bin, "no-zsh"),
 			Getenv: func(k string) string { return env[k] }, Out: &b.out, Err: &b.err})

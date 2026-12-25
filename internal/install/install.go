@@ -1,5 +1,5 @@
-// Package install puts hc-hive on a machine: `hc-hive install` (RunHC), with the takeover of what a classic
-// hc-hive left there (TakeOver).
+// Package install puts hc-hive on a machine: `hc-hive install` (Run), with the takeover of what a classic
+// hive left there (TakeOver).
 //
 // Every write goes through a temporary file and a rename and happens only when the content differs, so a
 // second run changes nothing.
@@ -8,177 +8,227 @@ package install
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
-	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
-	"github.com/jmcjm/Hivemind/internal/plugin"
+	hivemind "github.com/jmcjm/Hivemind"
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
 
-// Options says what to install where.
-type Options struct {
-	Home    string // $HOME
-	HiveDir string // what HIVE_SHARED_DIR names, "" when it is not set
-	HCDir   string // hc-hive's own directory (HIVE_DIR, default ~/.hc-hive)
-	Exe     string // the binary to install: normally the running one
+// testedHC is the hc release the sandbox suite runs against (tests/hc-hive/fetch.sh).
+const testedHC = "0.1.23"
 
-	// AfterBinary, when set, is called once the binary is in place, and sets what the rest needs.
-	AfterBinary func(*Options) error
+// panelRecord, in the panel's directory, holds the sha256 of every file install wrote there: a
+// file that no longer matches it was edited by the user. The app ignores hidden files.
+const panelRecord = ".hc-hive-install"
 
-	// Plugins are the machine's plugins, whose jobs get units; nil: none.
-	Plugins *plugin.Registry
-
-	// Completion holds the generated completion scripts, "bash" and "zsh".
-	Completion map[string][]byte
-
-	// Programs, found on PATH when empty.
-	Systemctl, Zsh string
-
-	// Getenv reads the environment (XDG_DATA_HOME, XDG_CONFIG_HOME, PATH, ...); os.Getenv when nil.
-	Getenv func(string) string
-
-	Out, Err io.Writer
-	Now      func() time.Time
-}
-
-func (o *Options) getenv(k string) string {
-	if o.Getenv != nil {
-		return o.Getenv(k)
+// Run is `hc-hive install`: the binary as ~/.local/bin/hc-hive, with the one it replaces kept as
+// hc-hive.prev, bash and zsh completion, the hive panel of the Herdr app where the app is set up,
+// ~/.hc-hive if there is none, and the systemd units (units.go). It reads Home, SharedDir, HiveDir,
+// Exe, AfterBinary, Plugins, Completion, Systemctl, Zsh, Getenv, Out and Err.
+//
+// The rest needs no install: hc-hive writes its settings files, prompts and directories itself
+// when it starts a coordinator or a drone, and its hooks ride in those settings files, so nothing
+// of the user's (or of a dotfile manager's) is edited.
+func Run(ctx context.Context, o Options) error {
+	if o.Home == "" {
+		return errors.New("no home directory")
 	}
-	return os.Getenv(k)
-}
-
-func prog(name, def string) string {
-	if name != "" {
-		return name
-	}
-	return def
-}
-
-// BinDir holds the binary.
-func (o *Options) BinDir() string { return filepath.Join(o.Home, ".local", "bin") }
-
-func (o *Options) dataHome() string {
-	if x := o.getenv("XDG_DATA_HOME"); x != "" {
-		return x
-	}
-	return filepath.Join(o.Home, ".local", "share")
-}
-
-func (o *Options) unitDir() string {
-	if x := o.getenv("XDG_CONFIG_HOME"); x != "" {
-		return filepath.Join(x, "systemd", "user")
-	}
-	return filepath.Join(o.Home, ".config", "systemd", "user")
-}
-
-type run struct {
-	*Options
-	ctx context.Context
-}
-
-func (r *run) ok(f string, a ...any)   { fmt.Fprintf(r.Out, "  ✓ "+f+"\n", a...) }
-func (r *run) warn(f string, a ...any) { fmt.Fprintf(r.Err, "  ! "+f+"\n", a...) }
-
-func (r *run) checkPath() {
-	if !strings.Contains(":"+r.getenv("PATH")+":", ":"+r.BinDir()+":") {
-		r.warn("%s is NOT in PATH — add to ~/.zshrc: export PATH=\"$HOME/.local/bin:$PATH\"", r.BinDir())
-	}
-}
-
-// completionOf writes the generated scripts of the command cmd where the shells look on their own:
-// bash-completion loads its user directory on the first Tab after the command, compinit autoloads every
-// _<command> on fpath. Both scripts only ask '<command> __complete' what to offer, so they never go stale when
-// the swarm changes. put writes a script.
-func (r *run) completionOf(cmd string, put func(path string, script []byte) error) error {
-	data := r.dataHome()
-	bashFile := filepath.Join(data, "bash-completion", "completions", cmd)
-	if err := os.MkdirAll(filepath.Dir(bashFile), 0o755); err != nil {
+	r := &run{Options: &o, ctx: ctx}
+	if err := r.binary(); err != nil {
 		return err
 	}
-	if err := put(bashFile, r.Completion["bash"]); err != nil {
-		return err
-	}
-	r.ok("bash completion in %s (needs the bash-completion package)", bashFile)
-
-	fnDir := filepath.Join(data, "zsh", "site-functions")
-	if err := os.MkdirAll(fnDir, 0o755); err != nil {
-		return err
-	}
-	zshScript := r.Completion["zsh"]
-	if err := put(filepath.Join(fnDir, "_"+cmd), zshScript); err != nil {
-		return err
-	}
-	zsh, err := exec.LookPath(prog(r.Zsh, "zsh"))
-	if err != nil {
-		r.ok("zsh completion in %s/_%s", fnDir, cmd)
-		return nil
-	}
-	p := askZsh(zsh, r.Home)
-	omzHome := p.omzHome
-	if omzHome == "" {
-		if omzHome = r.getenv("ZSH"); omzHome == "" {
-			omzHome = filepath.Join(r.Home, ".oh-my-zsh")
+	if o.AfterBinary != nil {
+		if err := o.AfterBinary(&o); err != nil {
+			return err
 		}
 	}
-	omzDst := filepath.Join(omzHome, "custom", "completions")
-	if p.custom != "" {
-		omzDst = filepath.Join(p.custom, "completions")
+	if err := r.completion(); err != nil {
+		return err
 	}
-	hint := fmt.Sprintf("add before compinit in ~/.zshrc: fpath=(\"%s\" $fpath)", fnDir)
-	// A copy an earlier install left in oh-my-zsh is refreshed every time, so it never goes stale.
-	if fi, err := os.Stat(filepath.Join(omzDst, "_"+cmd)); err == nil && fi.Mode().IsRegular() {
-		if err := put(filepath.Join(omzDst, "_"+cmd), zshScript); err != nil {
+	if err := r.panel(); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(r.Home, dirName), 0o755); err != nil { // the gate's, for one
+		return err
+	}
+	if err := r.units(); err != nil {
+		return err
+	}
+	r.requirements()
+	return nil
+}
+
+func (r *run) binary() error {
+	dst := filepath.Join(r.BinDir(), "hc-hive")
+	prev := dst + ".prev"
+	if err := os.MkdirAll(r.BinDir(), 0o755); err != nil {
+		return err
+	}
+	// One install at a time, so the temporary files found here are of one that was killed.
+	dir, err := os.Open(r.BinDir())
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX); err != nil {
+		return fmt.Errorf("cannot lock %s: %v", r.BinDir(), err)
+	}
+	orphans, _ := filepath.Glob(filepath.Join(r.BinDir(), ".hc-hive.*new-*"))
+	for _, f := range orphans {
+		os.Remove(f)
+	}
+
+	data, err := os.ReadFile(r.Exe)
+	if err != nil {
+		return err
+	}
+	cur, err := os.ReadFile(dst)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("cannot keep the installed binary: %v", err)
+	}
+	keep := err == nil && !bytes.Equal(cur, data)
+	// .prev is a copy, also of a binary behind a symlink. It is written before the swap, so an
+	// install killed between the two is finished by the next one; only a rollback, whose source
+	// is .prev itself, writes it after.
+	rollback := same(r.Exe, prev)
+	keepPrev := func() error {
+		if err := tmpfile.Write(prev, ".hc-hive.prev.new-", cur, 0o755); err != nil {
+			return fmt.Errorf("cannot keep the previous binary: %v", err)
+		}
+		return nil
+	}
+	if keep && !rollback {
+		if err := keepPrev(); err != nil {
+			return err
+		}
+	}
+	changed, err := ReplaceBinary(r.Exe, dst)
+	if err != nil {
+		return fmt.Errorf("cannot install the binary as %s: %v", dst, err)
+	}
+	if keep && rollback {
+		if err := keepPrev(); err != nil {
 			return err
 		}
 	}
 	switch {
-	case p.has(fnDir):
-		r.ok("zsh completion in %s/_%s", fnDir, cmd)
-	case isDir(omzHome):
-		if err := os.MkdirAll(omzDst, 0o755); err != nil {
-			return err
-		}
-		if err := put(filepath.Join(omzDst, "_"+cmd), zshScript); err != nil {
-			return err
-		}
-		if p.has(omzDst) {
-			r.ok("zsh completion in %s/_%s (oh-my-zsh; %s is not on fpath)", omzDst, cmd, fnDir)
-		} else {
-			r.warn("zsh completion is in %s/_%s and %s/_%s, but zsh's fpath has neither — %s", omzDst, cmd, fnDir, cmd, hint)
-		}
+	case keep:
+		r.ok("binary %s (the previous one is %s)", dst, prev)
+	case changed:
+		r.ok("binary %s", dst)
 	default:
-		r.warn("zsh completion is in %s/_%s, which is not on fpath — %s", fnDir, cmd, hint)
+		r.ok("binary %s (unchanged)", dst)
 	}
+	r.checkPath()
 	return nil
 }
 
-func (r *run) systemctl(args ...string) (string, error) {
-	out, err := exec.CommandContext(r.ctx, prog(r.Systemctl, "systemctl"), append([]string{"--user"}, args...)...).Output()
-	return strings.TrimSpace(string(out)), err
-}
-
-// putFile writes data to path, mode 0644, when path does not already hold exactly that (a regular file with
-// those bytes and that mode), through a temporary file and a rename. changed reports a write.
-func putFile(path string, data []byte) (changed bool, err error) {
-	fi, statErr := os.Lstat(path)
-	if statErr == nil && fi.Mode().IsRegular() {
-		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) && fi.Mode().Perm() == 0o644 {
-			return false, nil
+// panel writes app/hive into the app's mods. A file the user edited stays as it is.
+func (r *run) panel() error {
+	app := r.getenv("HERDR_APP_HOME")
+	if app == "" {
+		app = filepath.Join(r.Home, ".config", "herdr-app")
+	}
+	if !isDir(app) {
+		r.ok("no Herdr app here (%s): its hive panel is left out", app)
+		return nil
+	}
+	dir := filepath.Join(app, "mods", "hive")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	record, _ := os.ReadFile(filepath.Join(dir, panelRecord))
+	ours := map[string]string{}
+	for _, l := range strings.Split(string(record), "\n") {
+		if sum, name, ok := strings.Cut(l, "  "); ok {
+			ours[name] = sum
 		}
 	}
-	if err := tmpfile.Write(path, "."+filepath.Base(path)+".", data, 0o644); err != nil {
-		return false, err
+	files, err := fs.ReadDir(hivemind.PanelFiles, "app/hive")
+	if err != nil {
+		return err
 	}
-	return true, nil
+	var next bytes.Buffer
+	written := 0
+	for _, f := range files {
+		data, err := hivemind.PanelFiles.ReadFile("app/hive/" + f.Name())
+		if err != nil {
+			return err
+		}
+		path := filepath.Join(dir, f.Name())
+		cur, err := os.ReadFile(path)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		sum := fmt.Sprintf("%x", sha256.Sum256(data))
+		switch {
+		case err == nil && bytes.Equal(cur, data):
+		case err == nil && fmt.Sprintf("%x", sha256.Sum256(cur)) != ours[f.Name()]:
+			r.warn("%s is not as hc-hive installed it: left as it is (delete it and install again for the shipped one)", path)
+			sum = ours[f.Name()]
+		default:
+			if _, err := putFile(path, data); err != nil {
+				return err
+			}
+			written++
+		}
+		if sum != "" {
+			fmt.Fprintf(&next, "%s  %s\n", sum, f.Name())
+		}
+	}
+	if _, err := putFile(filepath.Join(dir, panelRecord), next.Bytes()); err != nil {
+		return err
+	}
+	r.ok("app panel in %s (%d file(s) written)", dir, written)
+	return nil
 }
 
-func isDir(p string) bool {
-	fi, err := os.Stat(p)
-	return err == nil && fi.IsDir()
+// requirements only warns: the files are in place whatever is installed after them.
+func (r *run) requirements() {
+	if _, err := exec.LookPath("claude"); err != nil {
+		r.warn("claude (Claude Code) is not in PATH: hc-hive starts its sessions with it")
+	}
+	hc, err := exec.LookPath("hc")
+	if err != nil {
+		r.warn("hc (herdr-core) is not in PATH: hc-hive needs it, %s or newer", testedHC)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.ctx, 10*time.Second)
+	defer cancel()
+	out, err := exec.CommandContext(ctx, hc, "--version").Output()
+	ver := strings.TrimPrefix(strings.TrimSpace(string(out)), "hc ")
+	switch {
+	case err != nil:
+		r.warn("hc --version failed: %v", err)
+	case olderVersion(ver, testedHC):
+		r.warn("hc %s is older than %s, the oldest hc-hive is tested with: update it", ver, testedHC)
+	default:
+		r.ok("hc %s", ver)
+	}
+}
+
+// olderVersion compares dotted versions number by number; what is no number counts as 0.
+func olderVersion(a, b string) bool {
+	as, bs := strings.Split(a, "."), strings.Split(b, ".")
+	for i := range bs {
+		x, y := 0, 0
+		if i < len(as) {
+			x, _ = strconv.Atoi(as[i])
+		}
+		y, _ = strconv.Atoi(bs[i])
+		if x != y {
+			return x < y
+		}
+	}
+	return false
 }

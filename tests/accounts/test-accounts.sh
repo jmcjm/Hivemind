@@ -181,7 +181,7 @@ rmdir "$HIVE_DIR/accounts.conf"
 
 # the shipped example must stay a config hc-hive accepts
 account_home alt alt@example.com
-cp "$ROOT/skill/accounts.conf.example" "$HIVE_DIR/accounts.conf"
+cp "$ROOT/docs/examples/accounts.conf.example" "$HIVE_DIR/accounts.conf"
 run "$HIVE" accounts
 eq "the shipped accounts.conf.example is accepted" 0 "$RC"
 like "the example: its first account, to 80% of its week" '^alt +claude +1 +week 80% +alt@' "$(row alt)"

@@ -30,7 +30,7 @@ import (
 
 // The two directories under the home directory.
 const (
-	hcDirName      = ".hc-hive"
+	dirName        = ".hc-hive"
 	classicDirName = ".herdr-hive"
 )
 
@@ -64,7 +64,7 @@ var (
 // classicDir is ~/.herdr-hive, when it is a directory hc-hive reads and could take over: not when
 // HIVE_SHARED_DIR names another place, or when a link makes it more than that. why says so.
 func (r *run) classicDir() (old, own string, ok bool, why string, err error) {
-	old, own = filepath.Join(r.Home, classicDirName), filepath.Join(r.Home, hcDirName)
+	old, own = filepath.Join(r.Home, classicDirName), filepath.Join(r.Home, dirName)
 	if r.getenv("HIVE_SHARED_DIR") != "" {
 		return old, own, false, "", nil // the owner named the place
 	}
@@ -487,7 +487,7 @@ func (t *taking) homes() []string { return []string{"~", "$HOME", "${HOME}", t.H
 // newPaths is b with the old directory's path changed to the new one's.
 func (t *taking) newPaths(b []byte) []byte {
 	for _, home := range t.homes() {
-		b = regexp.MustCompile(regexp.QuoteMeta(home+"/"+classicDirName)+"([/\\s\"'`,;:)]|$)").ReplaceAll(b, []byte(strings.ReplaceAll(home, "$", "$$")+"/"+hcDirName+"${1}"))
+		b = regexp.MustCompile(regexp.QuoteMeta(home+"/"+classicDirName)+"([/\\s\"'`,;:)]|$)").ReplaceAll(b, []byte(strings.ReplaceAll(home, "$", "$$")+"/"+dirName+"${1}"))
 	}
 	return b
 }

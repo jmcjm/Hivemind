@@ -82,7 +82,7 @@ type LaunchSpec struct {
 	HiveBin string
 	// Coordinator marks the start of a swarm's coordinator, not of a drone.
 	Coordinator bool
-	// Conf reads a hc-hive setting (hive.conf, environment wins); nil reads nothing.
+	// Conf reads an hc-hive setting (hive.conf, environment wins); nil reads nothing.
 	Conf func(key string) (string, bool)
 }
 

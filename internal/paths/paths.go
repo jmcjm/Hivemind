@@ -18,8 +18,8 @@ import (
 // DefaultLabel is how the default front is named on the command line and in output.
 const DefaultLabel = "default"
 
-// HCHiveMarker is the file hc-hive keeps in its data directory. hc-hive passes that directory to
-// its sessions as HIVE_DIR, so a hc-hive command run there would otherwise act on hc-hive's data.
+// HCHiveMarker is the file hc-hive keeps in its data directory. hc-hive passes that directory to its sessions as
+// HIVE_DIR, and a classic hive that still is on the machine refuses to act on a directory with it.
 const HCHiveMarker = ".hc-hive-dir"
 
 // HCHiveRoleEnv is set in every session hc-hive starts (coordinator or drone).

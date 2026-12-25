@@ -11,7 +11,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/install"
 )
 
-// installCmd is `hc-hive install`. See install.RunHC.
+// installCmd is `hc-hive install`. See install.Run.
 func installCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "install",
@@ -33,9 +33,9 @@ func installCmd() *cobra.Command {
 			if err := c.Root().GenZshCompletion(&zshC); err != nil {
 				return err
 			}
-			err := install.RunHC(context.Background(), install.Options{
+			err := install.Run(context.Background(), install.Options{
 				Home:       os.Getenv("HOME"),
-				HiveDir:    os.Getenv("HIVE_SHARED_DIR"),
+				SharedDir:  os.Getenv("HIVE_SHARED_DIR"),
 				Exe:        hive.SelfPath(),
 				Completion: map[string][]byte{"bash": bashC.Bytes(), "zsh": zshC.Bytes()},
 				Out:        c.OutOrStdout(),
@@ -50,7 +50,7 @@ func installCmd() *cobra.Command {
 					if err != nil {
 						return err
 					}
-					o.HCDir, o.Plugins = e.Machine.Dir, e.Plugins()
+					o.HiveDir, o.Plugins = e.Machine.Dir, e.Plugins()
 					return nil
 				},
 			})
