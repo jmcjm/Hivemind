@@ -1,11 +1,10 @@
-// Package mail is the swarm's mail: letters in mailbox directories, how a letter is classified
-// for the coordinator's watcher, the inbox listing, addresses across fronts, and delivery with
-// its wake-ups.
+// Package mail is the swarm's mail: letters in mailbox directories, how a letter is classified for the ear
+// that listens, the inbox listing, and addresses across fronts.
 //
 // A mailbox is a directory, F/mail/<who>/, holding one file per letter:
 // <unix-ns>-<from>.json, a JSON object {"ts","from","to","kind","subject","body"} written the way
 // Python's json.dump(indent=1, ensure_ascii=False) wrote it, to a .tmp.XXXXXX file in the same
-// directory and then renamed. Readers take what the bash hive took: any JSON object, with any
+// directory and then renamed. Readers take any JSON object, with any
 // member missing or of another type; anything else is an unreadable letter, shown, never skipped.
 package mail
 
@@ -29,12 +28,9 @@ type Letter struct {
 	TS      string // TSLayout; without the offset in a letter from before it
 	From    string
 	To      string
-	Kind    string // msg, done, decision, sweep, …
+	Kind    string // msg, done, decision, task, died, …
 	Subject string
 	Body    string
-	// Extra members follow body in the file, in this order: the peers plugin's "peer" object
-	// and "receipt". Readers that do not know a member ignore it.
-	Extra []pyjson.Member
 }
 
 // TSLayout is the layout of a letter's ts: the writer's time and its offset, for a reader on a machine
@@ -50,11 +46,6 @@ func (l Letter) Encode() []byte {
 	o := pyjson.NewObject()
 	for _, m := range [][2]string{{"ts", l.TS}, {"from", l.From}, {"to", l.To}, {"kind", l.Kind}, {"subject", l.Subject}, {"body", l.Body}} {
 		o.Set(m[0], pyjson.NewString(m[1]))
-	}
-	for _, m := range l.Extra {
-		if m.Value != nil {
-			o.Set(m.Name, m.Value)
-		}
 	}
 	return pyjson.Python(o, 1, false)
 }
@@ -99,7 +90,7 @@ func Put(box string, l Letter) (string, error) {
 			continue
 		}
 		if err != nil {
-			// A file system without hard links: rename, as the bash hive did.
+			// A file system without hard links.
 			err = os.Rename(tmp, dst)
 		}
 		os.Remove(tmp)

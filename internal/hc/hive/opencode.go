@@ -94,9 +94,7 @@ func (opencodeEngine) ready(e *Env, name string, o TaskOptions) error {
 		return Die("task: %v — nothing started", err)
 	}
 	for _, w := range (opencode.Engine{}).Warnings(spec) {
-		if !strings.HasPrefix(w, "herdr's opencode integration") { // the TUI hive's status source
-			fmt.Fprintf(e.Err, "task: warning — %s\n", w)
-		}
+		fmt.Fprintf(e.Err, "task: warning — %s\n", w)
 	}
 	return nil
 }

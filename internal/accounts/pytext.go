@@ -15,13 +15,12 @@ import (
 
 // The Python str helpers live in internal/pytext; these names keep the engine's code short.
 
-func isPySpace(r rune) bool          { return pytext.IsSpace(r) }
 func pyStrip(s string) string        { return pytext.Strip(s) }
 func pyRStrip(s string) string       { return pytext.RStrip(s) }
 func pyFields(s string) []string     { return pytext.Fields(s) }
 func pySplitLines(s string) []string { return pytext.SplitLines(s) }
 
-// pySpaceClass is isPySpace as a regexp character class body.
+// pySpaceClass is Python's white space as a regexp character class body.
 const pySpaceClass = pytext.SpaceClass
 
 // pyRepr is repr() of a str: single quotes unless the text holds a single quote and no double one.
@@ -85,9 +84,6 @@ func pyLJust(s string, width int) string {
 	}
 	return s
 }
-
-// Decode is the text of a captured panel: invalid UTF-8 bytes become U+FFFD.
-func Decode(b []byte) string { return pyDecode(b) }
 
 // pyDecode decodes bytes as Python's decode('utf-8', errors='replace') does for the common
 // cases: every byte that does not start a valid sequence becomes U+FFFD.

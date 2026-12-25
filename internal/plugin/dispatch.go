@@ -82,12 +82,11 @@ func (r *Registry) Gate(ctx context.Context, in BriefIn) Verdict {
 		return v
 	}
 	for _, p := range r.Plugins() {
-		g, ok := p.(BriefGate)
 		m := p.Manifest()
-		if !ok || !m.Has(hiveplugin.CapGate) || r.skipped(p.Name()) {
+		if !m.Has(hiveplugin.CapGate) || r.skipped(p.Name()) {
 			continue
 		}
-		out, err := g.CheckBrief(ctx, r.host, in)
+		out, err := p.CheckBrief(ctx, in)
 		if err == nil {
 			switch out.Verdict {
 			case hiveplugin.VerdictPass, hiveplugin.VerdictWarn, hiveplugin.VerdictRefuse:
@@ -143,9 +142,9 @@ func (r *Registry) Emit(ctx context.Context, ev Event, warn io.Writer) []string 
 		return nil
 	}
 	ev.Protocol = hiveplugin.Protocol
-	var sinks []Plugin
+	var sinks []*Plugin
 	for _, p := range r.Plugins() {
-		if _, ok := p.(EventSink); ok && p.Manifest().Wants(ev.Event) {
+		if p.Manifest().Wants(ev.Event) {
 			sinks = append(sinks, p)
 		}
 	}
@@ -158,7 +157,7 @@ func (r *Registry) Emit(ctx context.Context, ev Event, warn io.Writer) []string 
 	var wg sync.WaitGroup
 	for i, p := range sinks {
 		wg.Go(func() {
-			out, err := p.(EventSink).Handle(ctx, r.host, ev)
+			out, err := p.Handle(ctx, ev)
 			notes[i], warnings[i], errs[i] = strings.Join(strings.Fields(out.Note), " "), strings.TrimRight(out.Warning, "\n"), err
 		})
 	}
@@ -192,11 +191,10 @@ func (r *Registry) Text(ctx context.Context, tc TextCtx) []string {
 	tc.Protocol = hiveplugin.Protocol
 	var out []string
 	for _, p := range r.Plugins() {
-		s, ok := p.(TextSource)
-		if !ok || !p.Manifest().Fills(tc.Slot) {
+		if !p.Manifest().Fills(tc.Slot) {
 			continue
 		}
-		t, err := s.Text(ctx, r.host, tc)
+		t, err := p.Text(ctx, tc)
 		if err != nil {
 			continue
 		}

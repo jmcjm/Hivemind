@@ -30,11 +30,10 @@ import (
 )
 
 type host struct {
-	plugin.Host // an external plugin never asks it for anything
-	cfg         *config.Config
-	m           paths.Machine
-	front       paths.Front
-	reg         *plugin.Registry
+	cfg   *config.Config
+	m     paths.Machine
+	front paths.Front
+	reg   *plugin.Registry
 }
 
 func main() {
@@ -50,7 +49,7 @@ func main() {
 	h := &host{cfg: cfg, m: paths.NewMachine(cfg)}
 	h.front = h.m.Front(os.Getenv("HIVE_FRONT"))
 	exe, _ := os.Executable()
-	h.reg = plugin.Load(cfg, h, exe)
+	h.reg = plugin.Load(cfg, exe)
 	ctx := context.Background()
 	switch {
 	case args[0] == "task" && len(args) == 3:
@@ -95,9 +94,7 @@ func fail(code int, format string, a ...any) {
 func (h *host) command(args []string) {
 	root := &cobra.Command{Use: "host", SilenceErrors: true, SilenceUsage: true}
 	for _, p := range h.reg.Plugins() {
-		if c, ok := p.(plugin.Commander); ok {
-			root.AddCommand(c.Commands(h)...)
-		}
+		root.AddCommand(p.Commands()...)
 	}
 	root.SetArgs(args)
 	var code plugin.ExitCode

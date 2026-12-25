@@ -40,7 +40,7 @@ func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent,
 			return engine.DroneEvent{}, false, err
 		}
 	}
-	ev := engine.DroneEvent{SessionID: p.SessionID, Transcript: p.TranscriptPath}
+	ev := engine.DroneEvent{SessionID: p.SessionID}
 	switch k {
 	case engine.HookTurn:
 		ev.Kind = engine.TurnEnded

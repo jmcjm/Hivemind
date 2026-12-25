@@ -18,10 +18,9 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// Exec is an external plugin: the executable hive-<name>, spoken to through exec protocol v1.
-// It implements every capability interface; the registry calls one only when the manifest
-// declares the capability.
-type Exec struct {
+// Plugin is the executable hive-<name>, spoken to through exec protocol v1. The registry asks it only for what
+// its manifest declares.
+type Plugin struct {
 	name     string
 	path     string
 	manifest Manifest
@@ -30,13 +29,10 @@ type Exec struct {
 }
 
 // Name is the plugin's name.
-func (x *Exec) Name() string { return x.name }
-
-// Path is the executable.
-func (x *Exec) Path() string { return x.path }
+func (p *Plugin) Name() string { return p.name }
 
 // Manifest is what the plugin declared.
-func (x *Exec) Manifest() Manifest { return x.manifest }
+func (p *Plugin) Manifest() Manifest { return p.manifest }
 
 // gracePeriod is how long a plugin has to end after SIGTERM before it is killed.
 const gracePeriod = 2 * time.Second
@@ -92,16 +88,16 @@ func processEnv(extra []string) []string {
 }
 
 // call runs `hive-<name> hive-plugin <op> [arg]` with req as JSON on stdin and returns stdout.
-func (x *Exec) call(ctx context.Context, timeout time.Duration, op, arg string, req any) ([]byte, error) {
+func (p *Plugin) call(ctx context.Context, timeout time.Duration, op, arg string, req any) ([]byte, error) {
 	in := []byte("{}")
 	if req != nil {
 		b, err := json.Marshal(req, json.Deterministic(true))
 		if err != nil {
-			return nil, &OpError{Plugin: x.name, Op: op, Err: err}
+			return nil, &OpError{Plugin: p.name, Op: op, Err: err}
 		}
 		in = b
 	}
-	return runOp(ctx, x.path, x.name, timeout, x.env, op, arg, in)
+	return runOp(ctx, p.path, p.name, timeout, p.env, op, arg, in)
 }
 
 func runOp(ctx context.Context, path, name string, timeout time.Duration, env []string, op, arg string, in []byte) ([]byte, error) {
@@ -158,34 +154,34 @@ func readManifest(ctx context.Context, name, path string, env []string) (Manifes
 }
 
 // CheckBrief runs the brief-check op.
-func (x *Exec) CheckBrief(ctx context.Context, _ Host, in BriefIn) (BriefOut, error) {
-	out, err := x.call(ctx, timeoutOf(x.manifest.Timeouts.Gate, gateTimeout, gateTimeout), hiveplugin.OpBriefCheck, "", in)
+func (p *Plugin) CheckBrief(ctx context.Context, in BriefIn) (BriefOut, error) {
+	out, err := p.call(ctx, timeoutOf(p.manifest.Timeouts.Gate, gateTimeout, gateTimeout), hiveplugin.OpBriefCheck, "", in)
 	if err != nil {
 		return BriefOut{}, err
 	}
 	var v BriefOut
-	if err := decode(x.name, hiveplugin.OpBriefCheck, out, &v); err != nil {
+	if err := decode(p.name, hiveplugin.OpBriefCheck, out, &v); err != nil {
 		return BriefOut{}, err
 	}
 	return v, nil
 }
 
 // Handle runs the event op.
-func (x *Exec) Handle(ctx context.Context, _ Host, ev Event) (EventOut, error) {
-	out, err := x.call(ctx, timeoutOf(x.manifest.Timeouts.Event, eventTimeout, eventCap), hiveplugin.OpEvent, "", ev)
+func (p *Plugin) Handle(ctx context.Context, ev Event) (EventOut, error) {
+	out, err := p.call(ctx, timeoutOf(p.manifest.Timeouts.Event, eventTimeout, eventCap), hiveplugin.OpEvent, "", ev)
 	if err != nil {
 		return EventOut{}, err
 	}
 	var v EventOut
-	if err := decode(x.name, hiveplugin.OpEvent, out, &v); err != nil {
+	if err := decode(p.name, hiveplugin.OpEvent, out, &v); err != nil {
 		return EventOut{}, err
 	}
 	return v, nil
 }
 
 // Text runs the text op; the reply is raw text.
-func (x *Exec) Text(ctx context.Context, _ Host, tc TextCtx) (string, error) {
-	out, err := x.call(ctx, timeoutOf(x.manifest.Timeouts.Text, textTimeout, textCap), hiveplugin.OpText, tc.Slot, tc)
+func (p *Plugin) Text(ctx context.Context, tc TextCtx) (string, error) {
+	out, err := p.call(ctx, timeoutOf(p.manifest.Timeouts.Text, textTimeout, textCap), hiveplugin.OpText, tc.Slot, tc)
 	if err != nil {
 		return "", err
 	}
@@ -194,13 +190,13 @@ func (x *Exec) Text(ctx context.Context, _ Host, tc TextCtx) (string, error) {
 
 // RunJob runs the job op with the job's output going where hive's goes (the journal, under
 // systemd). Its exit status is the job's result. The caller bounds ctx by the job's timeout.
-func (x *Exec) RunJob(ctx context.Context, _ Host, job string) error {
-	return x.runJob(ctx, job, os.Stdout, os.Stderr)
+func (p *Plugin) RunJob(ctx context.Context, job string) error {
+	return p.runJob(ctx, job, os.Stdout, os.Stderr)
 }
 
-func (x *Exec) runJob(ctx context.Context, job string, stdout, stderr io.Writer) error {
+func (p *Plugin) runJob(ctx context.Context, job string, stdout, stderr io.Writer) error {
 	b, _ := json.Marshal(hiveplugin.JobRequest{Protocol: hiveplugin.Protocol, Job: job})
-	cmd := command(ctx, x.path, processEnv(append(x.env, "HIVE_JOB="+job)), "hive-plugin", hiveplugin.OpJob, job)
+	cmd := command(ctx, p.path, processEnv(append(p.env, "HIVE_JOB="+job)), "hive-plugin", hiveplugin.OpJob, job)
 	cmd.Stdin = bytes.NewReader(b)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	return cmd.Run()
@@ -209,10 +205,10 @@ func (x *Exec) runJob(ctx context.Context, job string, stdout, stderr io.Writer)
 // Commands are the plugin's commands: each runs the executable with the arguments as typed,
 // stdio passed through, and exits with its status. Tab completion is forwarded as cobra's
 // __complete request.
-func (x *Exec) Commands(Host) []*cobra.Command {
+func (p *Plugin) Commands() []*cobra.Command {
 	var out []*cobra.Command
-	for _, name := range x.manifest.CommandNames() {
-		out = append(out, PassThrough(name, x.path, x.name, x.env, "plugin "+x.name))
+	for _, name := range p.manifest.CommandNames() {
+		out = append(out, PassThrough(name, p.path, p.name, p.env, "plugin "+p.name))
 	}
 	return out
 }

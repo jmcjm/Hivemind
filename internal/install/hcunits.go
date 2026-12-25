@@ -69,7 +69,7 @@ func (r *run) hcUnits() error {
 			foreign[base] = true
 			continue
 		}
-		c, err := putFile(path, []byte(u.Content), 0o644)
+		c, err := putFile(path, []byte(u.Content))
 		if err != nil {
 			return err
 		}

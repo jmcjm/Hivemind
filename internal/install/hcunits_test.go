@@ -54,7 +54,7 @@ esac`)
 		os.WriteFile(filepath.Join(hd, "hive.conf"), []byte(conf), 0o644)
 		cfg, _ := config.LoadEnv(func(k string) (string, bool) { v, ok := env[k]; return v, ok })
 		err := RunHC(t.Context(), Options{Home: b.home, HCDir: swarm, Exe: b.hive,
-			Completion: map[string][]byte{"bash": nil, "zsh": nil}, Plugins: plugin.Load(cfg, nil, "hc-hive"),
+			Completion: map[string][]byte{"bash": nil, "zsh": nil}, Plugins: plugin.Load(cfg, "hc-hive"),
 			Systemctl: filepath.Join(b.bin, "systemctl"), Zsh: filepath.Join(b.bin, "no-zsh"),
 			Getenv: func(k string) string { return env[k] }, Out: &b.out, Err: &b.err})
 		if err != nil {

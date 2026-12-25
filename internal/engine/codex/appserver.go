@@ -60,8 +60,6 @@ func DialAppServer(path string, on func(method string, params []byte)) (*AppServ
 	return c, nil
 }
 
-func (c *AppServer) Close() { c.conn.Close() }
-
 // Err is why the connection ended, nil while it stands.
 func (c *AppServer) Err() error {
 	c.mu.Lock()

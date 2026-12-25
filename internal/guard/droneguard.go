@@ -2,7 +2,6 @@ package guard
 
 import (
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -20,7 +19,7 @@ import (
 // has already reported its task (report.md not older than brief.md) is not held: the warning is
 // only recorded, and its letter names the limit next to the report's status.
 //
-// The limit: meta.json "ctx_limit" ("off" or a token count), else the brief's 'Context:' line, else
+// The limit: the brief's 'Context:' line ("off" or a token count), else
 // HIVE_DRONE_WARN_TOKENS, else 600000. One warning per limit: a raised limit arms again at its
 // new value, and a context back under the limit (a /clear) arms the same limit again.
 //
@@ -53,14 +52,8 @@ func Turn(cfg *config.Config, dir string, tokens int64) string {
 	if def == "" {
 		def = "600000"
 	}
-	meta := loadObject(filepath.Join(dir, "meta.json"))
-	if meta == nil {
-		meta = pyjson.NewObject()
-	}
 	src := def
-	if v, ok := meta.Get("ctx_limit"); ok && v.Truthy() {
-		src = v.PyStr()
-	} else if text, err := os.ReadFile(filepath.Join(dir, "brief.md")); err == nil {
+	if text, err := os.ReadFile(filepath.Join(dir, "brief.md")); err == nil {
 		if v, _, ok := brief.ContextLimit(text); ok && v != "" {
 			src = v
 		}
@@ -170,42 +163,9 @@ func numEquals(v *pyjson.Value, n int64) bool {
 	return false
 }
 
-// IsInt is isinstance(v, int) for a parsed JSON value: an integer literal, or a boolean.
-func IsInt(v *pyjson.Value) (int64, bool) {
-	switch v.Kind {
-	case pyjson.Number:
-		if strings.ContainsAny(v.Num, ".eE") {
-			return 0, false
-		}
-		i, err := strconv.ParseInt(v.Num, 10, 64)
-		return i, err == nil
-	case pyjson.True:
-		return 1, true
-	case pyjson.False:
-		return 0, true
-	}
-	return 0, false
-}
-
 func boolValue(b bool) *pyjson.Value {
 	if b {
 		return &pyjson.Value{Kind: pyjson.True}
 	}
 	return &pyjson.Value{Kind: pyjson.False}
-}
-
-// IntOf is int(v or 0) for a stored token count.
-func IntOf(v *pyjson.Value, ok bool) int64 {
-	if !ok || !v.Truthy() {
-		return 0
-	}
-	if v.Kind == pyjson.Number {
-		if i, err := strconv.ParseInt(v.Num, 10, 64); err == nil {
-			return i
-		}
-		if f, err := strconv.ParseFloat(v.Num, 64); err == nil && !math.IsInf(f, 0) && !math.IsNaN(f) {
-			return int64(f)
-		}
-	}
-	return pyInt(v)
 }

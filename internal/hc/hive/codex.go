@@ -63,7 +63,7 @@ func (codexEngine) check(e *Env, name string, o *TaskOptions, running bool) erro
 }
 
 func (codexEngine) ready(e *Env, name string, o TaskOptions) error {
-	spec := e.codexSpec(e.agentNamed(name), &Session{Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: codexEngine{}.settings(e)}, "")
+	spec := e.codexSpec(e.agentNamed(name), &Session{Model: o.Model, Cwd: cwdOr(o.Cwd), Settings: codexEngine{}.settings(e)})
 	if err := e.codexReady(spec); err != nil {
 		return Die("task: %v — nothing started", err)
 	}
@@ -172,7 +172,7 @@ func (codexEngine) revive(e *Env, s *Session, o ReviveOptions) (launch, error) {
 		}
 		s.Account = label
 	}
-	if err := e.codexReady(e.codexSpec(e.agentNamed(s.Name), s, "")); err != nil {
+	if err := e.codexReady(e.codexSpec(e.agentNamed(s.Name), s)); err != nil {
 		return launch{}, Die("revive: %v — nothing changed", err)
 	}
 	return e.codexLaunch(s), nil
@@ -195,7 +195,7 @@ func (codexEngine) coordCheck(e *Env, o *LaunchOptions) error {
 		fmt.Fprintln(e.Out, "coord-start: --remote-control is ignored: only Claude Code has it")
 		o.RemoteControl = ""
 	}
-	spec := e.codexSpec(e.agentNamed("coord"), &Session{Model: o.Model, Cwd: e.coordHome(), Settings: e.settingsNow(codexCoordSettings)}, "")
+	spec := e.codexSpec(e.agentNamed("coord"), &Session{Model: o.Model, Cwd: e.coordHome(), Settings: e.settingsNow(codexCoordSettings)})
 	if err := e.codexReady(spec); err != nil {
 		return Die("coord-start: %v — nothing started", err)
 	}
@@ -242,17 +242,16 @@ func (codexEngine) transcript(e *Env) func(string) (int64, int64, bool) {
 }
 
 func (codexEngine) ownerRules(e *Env, s *Session) []string {
-	return engine.RuleFiles(e.codexSpec(e.agentNamed("coord"), s, ""), "HIVE_CODEX_RULES")
+	return engine.RuleFiles(e.codexSpec(e.agentNamed("coord"), s), "HIVE_CODEX_RULES")
 }
 
 // codexSpec is what today's engine builds the settings of agent a, s on record, from.
-func (e *Env) codexSpec(a agent, s *Session, accountDir string) engine.LaunchSpec {
+func (e *Env) codexSpec(a agent, s *Session) engine.LaunchSpec {
 	conf := e.setting(s)
 	spec := engine.LaunchSpec{
 		Drone: a.name, Front: e.Front.Label(), HiveDir: e.Machine.Dir, DroneDir: a.dir, Coordinator: a.coord,
-		Cwd: s.Cwd, SessionID: s.SessionID, Resume: s.SessionID != "", Model: s.Model, Home: e.Machine.Home, HiveBin: e.Exe,
-		Account: normalAccount(s.Account), AccountDir: accountDir, SystemPrompt: a.prompt(e),
-		Conf: conf,
+		Cwd: s.Cwd, SessionID: s.SessionID, Model: s.Model, Home: e.Machine.Home, HiveBin: e.Exe,
+		SystemPrompt: a.prompt(e), Conf: conf,
 	}
 	if a.coord {
 		spec.Conf = func(key string) (string, bool) {
@@ -268,10 +267,11 @@ func (e *Env) codexSpec(a agent, s *Session, accountDir string) engine.LaunchSpe
 	return spec
 }
 
-// codexArgv is the TUI's command line on the app-server at socket: today's engine's, with the
-// profile's settings given as overrides, and the prompt of a new thread last.
+// codexArgv is the TUI's command line on the app-server at socket, whose settings, YOLO mode and hooks are the
+// server's own: what the TUI is told is what concerns itself, the model and the thread, and the prompt of a new
+// thread last.
 func codexArgv(spec engine.LaunchSpec, socket, prompt string) ([]string, error) {
-	l, err := codex.Engine{}.Launch(spec)
+	args, err := codex.Engine{}.Args(spec)
 	if err != nil {
 		return nil, err
 	}
@@ -279,11 +279,7 @@ func codexArgv(spec engine.LaunchSpec, socket, prompt string) ([]string, error) 
 	for _, c := range codex.TUIOverrides(spec) {
 		argv = append(argv, "-c", c)
 	}
-	// The server has the profile's settings, YOLO mode and the hooks' trust: what is left of
-	// today's command line is the model and the thread.
-	if i := slices.Index(l.Argv, "-p"); i >= 0 {
-		argv = append(argv, l.Argv[i+2:]...)
-	}
+	argv = append(argv, args...)
 	if prompt != "" {
 		argv = append(argv, prompt)
 	}
@@ -316,7 +312,7 @@ func (codexEngine) run(e *Env, a agent, s *Session) error {
 		return Die("%s: %v", launcherCmd, err)
 	}
 	socket := filepath.Join(sockets, "codex.sock")
-	spec := e.codexSpec(a, s, home)
+	spec := e.codexSpec(a, s)
 	line := &codexLine{e: e, agent: a, socket: socket, settings: codex.ThreadSettingsOf(spec)}
 	if a.coord {
 		var brief strings.Builder

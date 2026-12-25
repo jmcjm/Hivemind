@@ -250,7 +250,7 @@ func (v *value) write(w *writer) {
 	case kTrue:
 		w.raw("true")
 	case kString:
-		w.raw(jsonString(v.str, false))
+		w.raw(jsonString(v.str))
 	case kNumber:
 		n := v.num
 		w.raw(numLit(&n))

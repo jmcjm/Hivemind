@@ -21,7 +21,6 @@ import (
 	"github.com/jmcjm/Hivemind/internal/hc/hive"
 	"github.com/jmcjm/Hivemind/internal/install"
 	"github.com/jmcjm/Hivemind/internal/plugin"
-	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
 // Set by a release build: -ldflags "-X main.version=<tag>".
@@ -508,11 +507,7 @@ func addPluginCommands(root *cobra.Command, args []string) []string {
 	os.Setenv("HIVE_FRONT", e.Front.Label())
 	reg := e.Plugins()
 	for _, p := range reg.Plugins() {
-		cm, ok := p.(plugin.Commander)
-		if !ok || !p.Manifest().Has(hiveplugin.CapCommand) {
-			continue
-		}
-		for _, c := range cm.Commands(reg.Host()) {
+		for _, c := range p.Commands() {
 			if c.Name() == w {
 				root.AddCommand(c)
 				return args[at:]

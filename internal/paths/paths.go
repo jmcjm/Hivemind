@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
-	"strings"
 
 	"github.com/jmcjm/Hivemind/internal/config"
 )
@@ -116,28 +115,13 @@ func (m Machine) FrontNames() []string {
 	return append(names, named...)
 }
 
-// FrontOfPane returns the front whose coordinator is registered in pane (its coord.pane holds
-// that pane id). ok is false for an empty pane or when no front has it.
-func (m Machine) FrontOfPane(pane string) (front string, ok bool) {
-	if pane == "" {
-		return "", false
-	}
-	for _, f := range m.FrontNames() {
-		data, err := os.ReadFile(filepath.Join(m.FrontDir(f), "coord.pane"))
-		if err == nil && strings.TrimRight(string(data), "\n") == pane {
-			return Normalize(f), true
-		}
-	}
-	return "", false
-}
-
 // HasPanes reports whether today's hive keeps a swarm here: a front with a registered coordinator
 // pane or a remote coordinator, or a drone whose meta.json names its pane. hc-hive writes none.
 func (m Machine) HasPanes() bool {
 	for _, name := range m.FrontNames() {
 		f := m.Front(name)
-		for _, p := range []string{f.CoordPane, f.CoordRemote} {
-			if _, err := os.Stat(p); err == nil {
+		for _, n := range []string{"coord.pane", "coord.remote"} {
+			if _, err := os.Stat(filepath.Join(f.Dir, n)); err == nil {
 				return true
 			}
 		}
@@ -174,23 +158,11 @@ type Front struct {
 	Name string // "" for the default front
 	Dir  string // HIVE_DIR, or HIVE_DIR/fronts/<name>
 
-	Drones       string // Dir/drones
-	Mail         string // Dir/mail
-	MailArchive  string // Dir/mail/.archive
-	CoordPane    string // Dir/coord.pane
-	CoordRemote  string // Dir/coord.remote
-	CoordSession string // Dir/coord.session
-	Description  string // Dir/description
-	Archive      string // Dir/archive
-
-	WatchBeat  string // Dir/.watch-coord: heartbeat of the live watcher
-	WatchOwner string // Dir/.watch-coord.pid: PID of the watcher armed last
-	WatchLast  string // Dir/.watch-coord.last: touched as a watcher stops
-	WatchFor   string // Dir/.watch-coord.for: PID of the Claude Code the watcher listens for
-	WatchTold  string // Dir/.watch-coord.told: letters already announced
-	WatchLock  string // Dir/.watch-lock
-	WakeLock   string // Dir/.wake-lock
-	SweepLock  string // Dir/.sweep-lock
+	Drones      string // Dir/drones
+	Mail        string // Dir/mail
+	MailArchive string // Dir/mail/.archive
+	Description string // Dir/description
+	Archive     string // Dir/archive
 }
 
 // Front returns the paths of the named front ("" or "default" for the default one).
@@ -198,24 +170,13 @@ func (m Machine) Front(name string) Front {
 	name = Normalize(name)
 	d := m.FrontDir(name)
 	return Front{
-		Name:         name,
-		Dir:          d,
-		Drones:       filepath.Join(d, "drones"),
-		Mail:         filepath.Join(d, "mail"),
-		MailArchive:  filepath.Join(d, "mail", ".archive"),
-		CoordPane:    filepath.Join(d, "coord.pane"),
-		CoordRemote:  filepath.Join(d, "coord.remote"),
-		CoordSession: filepath.Join(d, "coord.session"),
-		Description:  filepath.Join(d, "description"),
-		Archive:      filepath.Join(d, "archive"),
-		WatchBeat:    filepath.Join(d, ".watch-coord"),
-		WatchOwner:   filepath.Join(d, ".watch-coord.pid"),
-		WatchLast:    filepath.Join(d, ".watch-coord.last"),
-		WatchFor:     filepath.Join(d, ".watch-coord.for"),
-		WatchTold:    filepath.Join(d, ".watch-coord.told"),
-		WatchLock:    filepath.Join(d, ".watch-lock"),
-		WakeLock:     filepath.Join(d, ".wake-lock"),
-		SweepLock:    filepath.Join(d, ".sweep-lock"),
+		Name:        name,
+		Dir:         d,
+		Drones:      filepath.Join(d, "drones"),
+		Mail:        filepath.Join(d, "mail"),
+		MailArchive: filepath.Join(d, "mail", ".archive"),
+		Description: filepath.Join(d, "description"),
+		Archive:     filepath.Join(d, "archive"),
 	}
 }
 
@@ -227,14 +188,3 @@ func (f Front) DroneDir(name string) string { return filepath.Join(f.Drones, nam
 
 // Mailbox is Mail/<who>.
 func (f Front) Mailbox(who string) string { return filepath.Join(f.Mail, who) }
-
-// WakeMarker is Dir/.wake-<drone>. A drone named "lock" (no longer spawned, but one may exist
-// from before) gets Dir/.wake-lock.drone instead: Dir/.wake-lock is the senders' shared flock, and
-// a marker there would suppress the drone's wake-ups and be unlinked by its inbox under a lock
-// another sender holds.
-func (f Front) WakeMarker(drone string) string {
-	if drone == "lock" {
-		return filepath.Join(f.Dir, ".wake-lock.drone")
-	}
-	return filepath.Join(f.Dir, ".wake-"+drone)
-}

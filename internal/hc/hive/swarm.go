@@ -19,7 +19,6 @@ import (
 	"github.com/jmcjm/Hivemind/internal/accounts"
 	"github.com/jmcjm/Hivemind/internal/brief"
 	"github.com/jmcjm/Hivemind/internal/drone"
-	"github.com/jmcjm/Hivemind/internal/engine/claude"
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 	"github.com/jmcjm/Hivemind/internal/lock"
 	"github.com/jmcjm/Hivemind/internal/mail"
@@ -118,11 +117,17 @@ func (e *Env) findCoord() (c *Session, t core.Terminal, absent, err error) {
 	return c, t, nil, nil
 }
 
+// efforts are the levels Claude Code's --effort takes.
+var efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
 // effort is the reasoning effort setting key names, "" for none, refused when Claude Code would
 // not take it.
 func (e *Env) effort(key string) (string, error) {
 	v := e.Cfg.String(key, "")
-	return v, claude.CheckEffort(key, v)
+	if v != "" && !slices.Contains(efforts, v) {
+		return v, fmt.Errorf("%s='%s' is not a reasoning effort — %s (empty leaves it to Claude Code)", key, v, strings.Join(efforts, ", "))
+	}
+	return v, nil
 }
 
 // CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of

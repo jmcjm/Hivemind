@@ -163,16 +163,16 @@ func (r *run) systemctl(args ...string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
-// putFile writes data to path with mode when path does not already hold exactly that (a regular
-// file with those bytes and that mode), through a temporary file and a rename. changed reports a write.
-func putFile(path string, data []byte, mode os.FileMode) (changed bool, err error) {
+// putFile writes data to path, mode 0644, when path does not already hold exactly that (a regular file with
+// those bytes and that mode), through a temporary file and a rename. changed reports a write.
+func putFile(path string, data []byte) (changed bool, err error) {
 	fi, statErr := os.Lstat(path)
 	if statErr == nil && fi.Mode().IsRegular() {
-		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) && fi.Mode().Perm() == mode {
+		if old, err := os.ReadFile(path); err == nil && bytes.Equal(old, data) && fi.Mode().Perm() == 0o644 {
 			return false, nil
 		}
 	}
-	if err := tmpfile.Write(path, "."+filepath.Base(path)+".", data, mode); err != nil {
+	if err := tmpfile.Write(path, "."+filepath.Base(path)+".", data, 0o644); err != nil {
 		return false, err
 	}
 	return true, nil

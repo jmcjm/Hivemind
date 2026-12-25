@@ -45,7 +45,8 @@ const LockTimeout = 10 * time.Second
 // Gate runs the gate commands of one caller.
 type Gate struct {
 	Machine paths.Machine
-	// Who is the caller as the log names it: the drone, coord, or <front>:coord.
+	// Who is the caller as the log names it: the drone, or its front's coordinator. Two coordinators under one
+	// name would release each other's windows.
 	Who string
 	// Capacity is HIVE_GATE_CAPACITY as given, "" for the default 2. A value that is not a
 	// whole number never refuses an entry and never reads as full, as in the bash version.
@@ -57,18 +58,6 @@ type Gate struct {
 	Locate func() paths.Machine
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-}
-
-// Who names the caller: HIVE_DRONE when set, else coord, or <front>:coord for a named front. Two
-// coordinators both logged as plain coord would release each other's windows.
-func Who(drone, front string) string {
-	switch {
-	case drone != "":
-		return drone
-	case front != "":
-		return front + ":coord"
-	}
-	return "coord"
 }
 
 // In reports whether dir holds a gate.

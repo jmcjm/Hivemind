@@ -30,34 +30,6 @@ func Slot(hiveDir, name string) (string, bool) {
 	return strings.TrimRight(string(b), "\n"), true
 }
 
-// DroneProtocol is the swarm protocol a drone gets as its system prompt, multi-line; an engine
-// that passes it on the command line flattens it. front is the front's name, "" for the default
-// front. extra (the drone.system_prompt slot) follows after a blank line.
-func DroneProtocol(name, droneDir, front, extra string) string {
-	fronted := ""
-	if front != "" {
-		fronted = " You belong to front '" + front + "': 'coord' is that front's coordinator. Other fronts have coordinators of their own, reachable as '<front>:coord' — write to them only when your brief says so."
-	}
-	s := "You are drone '" + name + "' in a swarm of agents run by a coordinator (another Claude Code)." + fronted + `
-The human does NOT read your terminal — only what you write to files and send counts.
-
-Task report: write it to ` + droneDir + `/report.md (the brief gives the format). Without a report the task does not count.
-
-Swarm mail (the 'hive' command, it is in PATH):
-- send: hive send <recipient> '<subject>' --body '<text>'   (recipient: coord | drone name | all)
-- read: hive inbox        (your mailbox; consumes messages)
-- swarm: hive status      (who is alive and what they are working on)
-When you see 'HIVE-MAIL' in your prompt — immediately run 'hive inbox' and handle its contents.
-To talk to another drone use ONLY 'hive send'. Do not use 'hive say' or 'herdr' —
-those are coordinator channels and you would corrupt the queue with them.
-
-Report questions and blockers via 'hive send coord' — do not wait idly, nobody watches your panel.`
-	if extra != "" {
-		s += "\n\n" + extra
-	}
-	return s
-}
-
 // ReportProtocol is the block appended to every brief, after a blank line: where the report goes
 // and its format. custom (the brief.report_protocol slot) replaces the built-in block.
 func ReportProtocol(droneDir, custom string) string {

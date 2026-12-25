@@ -2,7 +2,7 @@ package mail
 
 import "strings"
 
-// Address is a recipient of `hive send`: coord, a drone, all, or one of those in another front
+// Address is a recipient of `hc-hive send`: coord, a drone, all, or one of those in another front
 // written <front>:<name>.
 type Address struct {
 	// Front is the front named before the first colon; Explicit tells "" from no front at all.
@@ -18,12 +18,4 @@ func ParseAddress(t string) Address {
 		return Address{Front: front, Explicit: true, Name: name}
 	}
 	return Address{Name: t}
-}
-
-// String is the address as written.
-func (a Address) String() string {
-	if a.Explicit {
-		return a.Front + ":" + a.Name
-	}
-	return a.Name
 }

@@ -331,7 +331,7 @@ func (e *Env) strandedMail() {
 			told[l] = l != ""
 		}
 		var keep, items []string
-		for _, en := range mail.Classify(mail.List(box), false) {
+		for _, en := range mail.Classify(mail.List(box)) {
 			b := filepath.Base(en.Path)
 			fi, err := os.Stat(en.Path)
 			if err != nil {

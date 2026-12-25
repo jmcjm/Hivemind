@@ -170,7 +170,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 		}
 		var fresh []mail.Entry
 		told := toldIn(box) // each time: codexLine.ended takes letters off it
-		for _, en := range mail.Classify(mail.List(box), false) {
+		for _, en := range mail.Classify(mail.List(box)) {
 			if en.Loud && !told[filepath.Base(en.Path)] {
 				fresh = append(fresh, en)
 			}
@@ -181,7 +181,7 @@ func (e *Env) ear(owner int, box string, forget, coord bool, stderr io.Writer) i
 			toldMu.Lock()
 			fresh, told = fresh[:0], toldIn(box)
 			var keep []string
-			for _, en := range mail.Classify(mail.List(box), false) {
+			for _, en := range mail.Classify(mail.List(box)) {
 				b := filepath.Base(en.Path)
 				keep = append(keep, b) // only letters still in the box stay in the told list
 				if en.Loud && !told[b] {
@@ -217,7 +217,7 @@ func (e *Env) unreadLine(box string) string {
 		return ""
 	}
 	n, oldest := 0, now
-	for _, en := range mail.Classify(mail.List(box), false) {
+	for _, en := range mail.Classify(mail.List(box)) {
 		if fi, err := os.Stat(en.Path); en.Loud && err == nil {
 			n++
 			if fi.ModTime().Before(oldest) {
