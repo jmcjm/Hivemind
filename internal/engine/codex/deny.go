@@ -9,7 +9,7 @@ import (
 // DefaultDeny are the shell commands a codex drone is refused outright, a seatbelt under the
 // brief's boundaries: pushing, editing pull requests and the destructive git commands (the same
 // list as opencode's). Patterns are globs ('*' is any text); HIVE_CODEX_DENY adds more (comma
-// list). The PreToolUse hook (hive hook drone-deny) applies them; it fires in YOLO mode too.
+// list). The PreToolUse hook (hc-hive hook drone-deny) applies them; it fires in YOLO mode too.
 var DefaultDeny = []string{"git push*", "gh pr *", "gh api*", "git reset --hard*", "git clean -f*", "git checkout --*"}
 
 // Denied is the first pattern that matches command, "" when none does. A pattern matches where a

@@ -9,11 +9,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/pytext"
 )
 
-// The bash hive ran this engine as embedded Python. The helpers below reproduce the few Python
-// string behaviours its output depends on, so that messages, the table and the cache file come
-// out the same from either implementation.
-
-// The Python str helpers live in internal/pytext; these names keep the engine's code short.
+// This engine began as embedded Python. The helpers below reproduce the few Python string behaviours that its
+// messages, the table and the cache file depend on. The str helpers live in internal/pytext; these names keep the engine's code short.
 
 func pyStrip(s string) string        { return pytext.Strip(s) }
 func pyRStrip(s string) string       { return pytext.RStrip(s) }
@@ -59,19 +56,6 @@ func pyRepr(s string) string {
 	}
 	b.WriteByte(q)
 	return b.String()
-}
-
-// shlexQuote is shlex.quote().
-func shlexQuote(s string) string {
-	if s == "" {
-		return "''"
-	}
-	for _, r := range s {
-		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("@%+=:,./-_", r)) {
-			return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
-		}
-	}
-	return s
 }
 
 // pyLen is len() of a str: code points, not bytes.

@@ -12,13 +12,13 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// GateBudget is how long hive task waits for ClickUp, the start writes included, before it counts
+// GateBudget is how long hc-hive task waits for ClickUp, the start writes included, before it counts
 // ClickUp as down: a network that drops packets must not hold the coordinator for minutes.
 const GateBudget = 10 * time.Second
 
-// gateRecord is what the brief check hands the task.assigned event of the same hive task: the
-// two run in separate processes, and the start writes must not be made before hive installed the
-// brief (a check it passes can still be refused by hive's own boundary check). It lives in
+// gateRecord is what the brief check hands the task.assigned event of the same hc-hive task: the
+// two run in separate processes, and the start writes must not be made before hc-hive installed the
+// brief (a check it passes can still be refused by hc-hive's own boundary check). It lives in
 // $HIVE_DIR/clickup/gate/<front>.<drone>.json until the event takes it.
 type gateRecord struct {
 	Drone    string `json:"drone"`
@@ -33,7 +33,7 @@ type gateRecord struct {
 	At       int64  `json:"at"`        // unix s: when the gate passed
 }
 
-// gateRecordMaxAge: a record older than this is not the current hive task's.
+// gateRecordMaxAge: a record older than this is not the current hc-hive task's.
 const gateRecordMaxAge = 5 * time.Minute
 
 func (p *Plugin) gateRecordPath(front, drone string) string {
@@ -76,26 +76,26 @@ func untracked() hiveplugin.BriefVerdict {
 	return hiveplugin.BriefVerdict{Verdict: hiveplugin.VerdictPass, Meta: map[string]string{"clickup_task": "", "modules": "", "impact": ""}}
 }
 
-// CheckBrief is the gate on hive task: may the drone start on the task its brief names? The brief
+// CheckBrief is the gate on hc-hive task: may the drone start on the task its brief names? The brief
 // names its task ('ClickUp: <id>'), the modules it works in ('Modules:') and the ones it affects
 // ('Impact:'). The task must exist, be open, belong to the drone's front, have one area and collide
 // with no task in progress, unless a 'Collision checked: <id> — <reason>' line says why the work
 // does not clash. ClickUp being down lets the brief through with a warning (an outage must not
 // stop the swarm): collisions are then counted on the cache as it is and on the drones at work.
-// ClickUp gets GateBudget for the whole of hive task: the token, the task, the cache catch-up (only
+// ClickUp gets GateBudget for the whole of hc-hive task: the token, the task, the cache catch-up (only
 // the tasks changed since the last refresh), a look at each task it collides with, and the start
 // writes (task.assigned). A read-only brief is checked for all of it but the collisions.
 // HIVE_NO_CLICKUP=1 lets a brief through on purpose (a helper with nothing to track).
 func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hiveplugin.BriefVerdict, error) {
 	refuse := func(format string, a ...any) (hiveplugin.BriefVerdict, error) {
-		return hiveplugin.BriefVerdict{Verdict: hiveplugin.VerdictRefuse, Message: fmt.Sprintf(commands(format), a...)}, nil
+		return hiveplugin.BriefVerdict{Verdict: hiveplugin.VerdictRefuse, Message: fmt.Sprintf(format, a...)}, nil
 	}
 	if !Enabled(p.HiveDir) || p.Getenv("HIVE_NO_CLICKUP") == "1" {
 		return untracked(), nil
 	}
 	id := BriefTask(in.Brief)
 	if id == "" {
-		return refuse("brief has no 'ClickUp: <task id>' line — find or create the task (hive ct find / hive ct new) and add the line (HIVE_NO_CLICKUP=1 to skip on purpose)")
+		return refuse("brief has no 'ClickUp: <task id>' line — find or create the task (hc-hive ct find / hc-hive ct new) and add the line (HIVE_NO_CLICKUP=1 to skip on purpose)")
 	}
 	cfg, err := LoadConfig(p.HiveDir)
 	if err != nil {
@@ -134,7 +134,7 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 	case OK:
 		rec.Up, rec.TaskJSON = true, string(raw)
 	case NotFound:
-		return refuse("ClickUp task %s does not exist — find the right one: hive ct find <words>", id)
+		return refuse("ClickUp task %s does not exist — find the right one: hc-hive ct find <words>", id)
 	case Refused:
 		return refuse("ClickUp refused to show task %s: %v", id, err)
 	default:
@@ -146,16 +146,16 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 	}
 	if rec.Up {
 		if task.Closed(cfg) {
-			return refuse("ClickUp task %s is closed (%s) — reopen it (hive ct set %s --status <s>) or create a new one (hive ct new)", id, task.StatusLow(), id)
+			return refuse("ClickUp task %s is closed (%s) — reopen it (hc-hive ct set %s --status <s>) or create a new one (hc-hive ct new)", id, task.StatusLow(), id)
 		}
 		if fronts := strings.Join(task.Kind(cfg, "front"), ","); fronts != mine {
 			if fronts == "" {
 				fronts = "no front"
 			}
-			return refuse("ClickUp task %s belongs to %s, not to %s — take it over on purpose: hive ct set %s --front %s", id, fronts, mine, id, front)
+			return refuse("ClickUp task %s belongs to %s, not to %s — take it over on purpose: hc-hive ct set %s --front %s", id, fronts, mine, id, front)
 		}
 		if n := len(task.Kind(cfg, "area")); n != 1 {
-			return refuse("ClickUp task %s has %d areas, it needs exactly one — hive ct set %s --area <area>", id, n, id)
+			return refuse("ClickUp task %s has %d areas, it needs exactly one — hc-hive ct set %s --area <area>", id, n, id)
 		}
 	}
 	pass := func(msgs ...string) (hiveplugin.BriefVerdict, error) {
@@ -190,7 +190,7 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 		}
 	}
 	// The drones at work are the one source of collisions that does not lag behind ClickUp: a
-	// failed 'hive state' is never passed over in silence. With the cache not caught up as well
+	// failed 'hc-hive state' is never passed over in silence. With the cache not caught up as well
 	// (ClickUp down), nothing current is left to count collisions on, so the brief waits.
 	var claims []Claim
 	sw, err := p.State(ctx)
@@ -198,13 +198,13 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 		claims = Claims(sw, front, in.Drone)
 	} else {
 		if !current {
-			msg := fmt.Sprintf("the drones at work cannot be read (hive state: %v) and the cache is not caught up with ClickUp — collisions cannot be counted; try again", err)
+			msg := fmt.Sprintf("the drones at work cannot be read (hc-hive state: %v) and the cache is not caught up with ClickUp — collisions cannot be counted; try again", err)
 			if warn != "" {
 				msg += "\nwarning: " + warn
 			}
 			return refuse("%s", msg)
 		}
-		warn = fmt.Sprintf("the drones at work cannot be read (hive state: %v) — collisions counted on ClickUp's tasks only", err)
+		warn = fmt.Sprintf("the drones at work cannot be read (hc-hive state: %v) — collisions counted on ClickUp's tasks only", err)
 	}
 	col := cfg.Collisions(r.Rows(), claims, id, h.Want(), false)
 	var gone []string
@@ -240,10 +240,10 @@ func (p *Plugin) CheckBrief(ctx context.Context, in hiveplugin.BriefCheck) (hive
 	return pass(warn, infoText)
 }
 
-// reportProtocol is what the brief's reporting protocol gains with ClickUp: the sections hive
+// reportProtocol is what the brief's reporting protocol gains with ClickUp: the sections hc-hive
 // applies to the task the moment the report is written.
 func reportProtocol(cfg *Config, id string) string {
-	return fmt.Sprintf(commands(`With ClickUp tracking the report carries two more sections:
+	return fmt.Sprintf(`With ClickUp tracking the report carries two more sections:
 
     ## ClickUp
     task: %[1]s
@@ -256,13 +256,13 @@ func reportProtocol(cfg *Config, id string) string {
      with status: %[2]s>
 
 The ClickUp section is mandatory. Never write to ClickUp yourself: the moment the report is written,
-hive applies it to the task (comment, PRs, status). Your only ClickUp commands are 'hive ct show',
-'hive ct find', 'hive ct check' and 'hive ct new'.
-Before you start, read the task's history — its description and latest comments: 'hive ct show %[1]s'.
+hc-hive applies it to the task (comment, PRs, status). Your only ClickUp commands are 'hc-hive ct show',
+'hc-hive ct find', 'hc-hive ct check' and 'hc-hive ct new'.
+Before you start, read the task's history — its description and latest comments: 'hc-hive ct show %[1]s'.
 Name a new branch '%[1]s-<short-slug>'.
 If you find you must change a module outside the brief's 'Modules:' line, first run
-'hive ct check --module <module> --task %[1]s'. On a collision stop and tell the coordinator
-('hive send coord') before you commit anything in that module.
+'hc-hive ct check --module <module> --task %[1]s'. On a collision stop and tell the coordinator
+('hc-hive send coord') before you commit anything in that module.
 A small step that turns up along the way is not a new task: name it under '## Issues' in the report,
-and the coordinator adds it to the checklist of the task's epic ('hive ct todo').`), id, cfg.First("status_done"))
+and the coordinator adds it to the checklist of the task's epic ('hc-hive ct todo').`, id, cfg.First("status_done"))
 }

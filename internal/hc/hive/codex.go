@@ -28,13 +28,12 @@ import (
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 )
 
-// codexEngine is codex, on today's hive's engine for it: instructions, deny hook, turn events,
-// context guard and accounts are the same. Its own here is the launcher (codexRun): codex's TUI
-// runs on an app-server of the drone's own, through which letters reach the thread without a key
+// codexEngine is codex. Package codex has its settings, deny list, events and accounts; here is the launcher (run):
+// codex's TUI runs on an app-server of the drone's own, through which letters reach the thread without a key
 // typed into the prompt.
 type codexEngine struct{}
 
-// codexSettings are the hive settings a codex drone is started with, recorded like opencodeSettings;
+// codexSettings are the hc-hive settings a codex drone is started with, recorded like opencodeSettings;
 // its deny hook gets them from the launcher. The context limit is no such setting: the hook reads it
 // at each turn's end, as for a Claude Code drone.
 var codexSettings = []string{"HIVE_CODEX_DENY", "HIVE_CODEX_RULES", "HIVE_CODEX_EFFORT", "HIVE_DRONE_DISALLOWED_TOOLS"}
@@ -84,13 +83,13 @@ func (e *Env) codexReady(spec engine.LaunchSpec) error {
 	return codex.Engine{}.Check(ctx)
 }
 
-// account is today's hive's choice for a codex drone: --account, else HIVE_CODEX_ACCOUNT, else
+// account is where a codex drone starts: --account, else HIVE_CODEX_ACCOUNT, else
 // the codex account of accounts.conf with room, else codex's own ~/.codex.
 func (codexEngine) account(e *Env, name string, o TaskOptions) (string, string, error) {
 	account := cmp.Or(o.Account, e.SharedCfg.String("HIVE_CODEX_ACCOUNT", ""))
 	acc := e.accountsEngine()
 	if account == "" && acc.Exists() {
-		if conf, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil && conf.HasEngine(accounts.EngineCodex) {
+		if conf, err := accounts.LoadConf(acc.Conf); err == nil && conf.HasEngine(accounts.EngineCodex) {
 			n, why, err := acc.PickFor(accounts.EngineCodex, "", "")
 			if err != nil {
 				if _, print := accounts.ExitCode(err); print {
@@ -111,7 +110,7 @@ func (e *Env) codexAccount(cmd, account string, force bool) (label, dir string, 
 	acc := e.accountsEngine()
 	if !force && acc.Exists() {
 		// Only an account listed for codex has measurements to check.
-		if conf, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil {
+		if conf, err := accounts.LoadConf(acc.Conf); err == nil {
 			if a, ok := conf.Find(label); ok && a.Engine == accounts.EngineCodex {
 				if err := acc.RefreshFor(false, accounts.EngineCodex); err != nil {
 					fmt.Fprintln(e.Err, "hc-hive: accounts: checking on the measurements already stored")
@@ -245,7 +244,7 @@ func (codexEngine) ownerRules(e *Env, s *Session) []string {
 	return engine.RuleFiles(e.codexSpec(e.agentNamed("coord"), s), "HIVE_CODEX_RULES")
 }
 
-// codexSpec is what today's engine builds the settings of agent a, s on record, from.
+// codexSpec is what package codex builds the settings of agent a, s on record, from.
 func (e *Env) codexSpec(a agent, s *Session) engine.LaunchSpec {
 	conf := e.setting(s)
 	spec := engine.LaunchSpec{

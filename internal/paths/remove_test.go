@@ -95,7 +95,4 @@ func TestRemoveAllRefusesWhatHoldsTheSwarm(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(web.Dir, "drones")); err != nil {
 		t.Error("removing a link to a front removed the front")
 	}
-	if err := m.RemovePath(filepath.Join(m.Tmp, "..")); !errors.Is(err, ErrProtected) {
-		t.Errorf("RemovePath(tmp/..) = %v, want ErrProtected", err)
-	}
 }

@@ -52,7 +52,7 @@ func (p Problem) Error() string { return "plugin " + p.Name + ": " + p.Err.Error
 // is a machine without plugins.
 type Registry struct {
 	cfg *config.Config
-	// hiveBin is the hive binary a plugin calls back (HIVE_BIN).
+	// hiveBin is the hc-hive binary a plugin calls back (HIVE_BIN).
 	hiveBin string
 
 	once     sync.Once
@@ -113,7 +113,7 @@ func validName(n string) bool {
 	return true
 }
 
-// Env is what every plugin process gets on top of hive's environment.
+// Env is what every plugin process gets on top of hc-hive's environment.
 func (r *Registry) env(name string) []string {
 	return []string{"HIVE_DIR=" + r.cfg.Dir, "HIVE_BIN=" + r.hiveBin, "HIVE_PLUGIN=" + name,
 		fmt.Sprintf("HIVE_PLUGIN_PROTOCOL=%d", hiveplugin.Protocol)}

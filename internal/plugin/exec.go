@@ -24,7 +24,7 @@ type Plugin struct {
 	name     string
 	path     string
 	manifest Manifest
-	// env is what every run of the plugin gets on top of hive's own environment.
+	// env is what every run of the plugin gets on top of hc-hive's own environment.
 	env []string
 }
 
@@ -70,7 +70,7 @@ func command(ctx context.Context, path string, env []string, args ...string) *ex
 	return cmd
 }
 
-// processEnv is hive's environment with the plugin's variables set.
+// processEnv is hc-hive's environment with the plugin's variables set.
 func processEnv(extra []string) []string {
 	keys := map[string]bool{}
 	for _, kv := range extra {
@@ -145,7 +145,7 @@ func readManifest(ctx context.Context, name, path string, env []string) (Manifes
 		return Manifest{}, err
 	}
 	if m.Protocol != hiveplugin.Protocol {
-		return Manifest{}, fmt.Errorf("%s speaks plugin protocol %d, this hive speaks %d", name, m.Protocol, hiveplugin.Protocol)
+		return Manifest{}, fmt.Errorf("%s speaks plugin protocol %d, this hc-hive speaks %d", name, m.Protocol, hiveplugin.Protocol)
 	}
 	if m.Name != name {
 		return Manifest{}, fmt.Errorf("%s names itself %q in its manifest", path, m.Name)
@@ -188,7 +188,7 @@ func (p *Plugin) Text(ctx context.Context, tc TextCtx) (string, error) {
 	return string(out), nil
 }
 
-// RunJob runs the job op with the job's output going where hive's goes (the journal, under
+// RunJob runs the job op with the job's output going where hc-hive's goes (the journal, under
 // systemd). Its exit status is the job's result. The caller bounds ctx by the job's timeout.
 func (p *Plugin) RunJob(ctx context.Context, job string) error {
 	return p.runJob(ctx, job, os.Stdout, os.Stderr)
@@ -218,7 +218,7 @@ type ExitCode int
 
 func (e ExitCode) Error() string { return fmt.Sprintf("exit status %d", int(e)) }
 
-// PassThrough is the command `hive <name> args…` that runs path: with args as they are when name
+// PassThrough is the command `hc-hive <name> args…` that runs path: with args as they are when name
 // is the plugin's own name, with name in front of them otherwise.
 func PassThrough(name, path, plugin string, env []string, short string) *cobra.Command {
 	argv := func(args []string) []string {

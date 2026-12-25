@@ -32,7 +32,7 @@ func pluginRun(t *testing.T, script []any) (dir string, summary map[string]any) 
 		t.Skip("this node lacks module.registerHooks or TypeScript stripping: the plugin harness needs both")
 	}
 	d := t.TempDir()
-	if _, err := opencode.InstallPlugin(d); err != nil {
+	if err := opencode.InstallPlugin(d); err != nil {
 		t.Fatal(err)
 	}
 	os.MkdirAll(filepath.Join(d, "drones", "oc1"), 0o755)

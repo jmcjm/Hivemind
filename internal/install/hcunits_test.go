@@ -10,7 +10,7 @@ import (
 	"github.com/jmcjm/Hivemind/internal/plugin"
 )
 
-// hc-hive install on a machine that also has today's hive: the enabled plugin's jobs get units, a
+// hc-hive install on a machine that also has a classic hive: the enabled plugin's jobs get units, a
 // second install changes nothing, a plugin that breaks keeps its timers, a disabled one loses them,
 // and no file hc-hive did not write is touched. Where the user's systemd does not read this HOME's
 // units, or there is none, nothing is written or switched.
@@ -36,7 +36,7 @@ esac`)
 	os.WriteFile(echo, src, 0o755)
 	os.MkdirAll(dir, 0o755)
 	theirs := map[string]string{
-		"hive-echo-tick.timer":    "# hive plugin job echo tick\n[Timer]\n", // today's hive's
+		"hive-echo-tick.timer":    "# hive plugin job echo tick\n[Timer]\n", // a classic hive's
 		"hc-hive-own.timer":       "[Timer]\nOnCalendar=daily\n",            // the user's
 		"hc-hive-echo-tick.timer": "[Timer]\nOnCalendar=yearly\n",           // the user's, under a name of ours
 	}

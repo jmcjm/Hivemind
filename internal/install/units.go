@@ -15,8 +15,8 @@ func unitPath(home, path string) string {
 }
 
 // unitHiveDir is the Environment= line that pins a service to the swarm in hiveDir. Without it a
-// service started by systemd reads $HOME/.herdr-hive, whatever HIVE_DIR the installer ran with:
-// hive clean would then work on another swarm than the one whose hive.conf was checked.
+// service started by systemd reads the default one, whatever HIVE_DIR the installer ran with:
+// hc-hive clean would then work on another swarm than the one whose hive.conf was checked.
 func unitHiveDir(home, hiveDir string) string {
 	if rel, err := filepath.Rel(home, hiveDir); err == nil && rel != "." && !strings.HasPrefix(rel, "..") {
 		return `Environment="HIVE_DIR=%h/` + unitQuote(filepath.ToSlash(rel)) + "\"\n"
@@ -27,6 +27,6 @@ func unitHiveDir(home, hiveDir string) string {
 // unitQuote escapes v for a double-quoted Environment= value.
 var unitQuote = strings.NewReplacer(`\`, `\\`, `"`, `\"`, `%`, `%%`).Replace
 
-// unitPATH: systemd user sessions get a bare PATH; hive and herdr usually live outside it
+// unitPATH: systemd user sessions get a bare PATH; hc-hive and herdr usually live outside it
 // (~/.local/bin, linuxbrew).
 const unitPATH = "Environment=PATH=%h/.local/bin:/home/linuxbrew/.linuxbrew/bin:/usr/local/bin:/usr/bin:/bin\n"

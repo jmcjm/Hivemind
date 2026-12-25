@@ -22,7 +22,6 @@ type TableOptions struct {
 	Pinned string // HIVE_ACCOUNT
 	Home   string // where the accounts' configs live, for the e-mail column
 	Now    int64
-	Prog   string // the program its hints name
 }
 
 type cell struct {
@@ -155,13 +154,13 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 		rows = append(rows, row)
 	}
 	if len(measured) == 0 {
-		fmt.Fprintf(w, "usage: never measured — run: %s accounts --refresh\n", o.Prog)
+		fmt.Fprintf(w, "usage: never measured — run: hc-hive accounts --refresh\n")
 	} else {
 		oldest := float64(now) - minOf(measured)
 		line := "usage from " + age(oldest) + " ago"
 		if oldest > float64(c.MaxAge*60) {
-			line += fmt.Sprintf(" — STALE (max_age %d min): a spawn re-measures before it picks; "+
-				"refresh now: %s accounts --refresh", c.MaxAge, o.Prog)
+			line += fmt.Sprintf(" — STALE (max_age %d min): a new drone re-measures before it picks; "+
+				"refresh now: hc-hive accounts --refresh", c.MaxAge)
 		}
 		fmt.Fprintln(w, line)
 	}
@@ -194,16 +193,16 @@ func Table(w io.Writer, c *Conf, cache *Cache, o TableOptions) {
 	}
 	switch {
 	case o.Pinned != "":
-		line := "HIVE_ACCOUNT=" + o.Pinned + " is set: spawn uses it and the automatic selection is off"
+		line := "HIVE_ACCOUNT=" + o.Pinned + " is set: a new drone runs on it and the automatic selection is off"
 		if _, ok := c.Find(o.Pinned); !ok {
 			line += " (" + o.Pinned + " is not in accounts.conf)"
 		}
 		fmt.Fprintln(w, line)
 	case len(ranked) == 0 && c.HasEngine(EngineClaude):
-		fmt.Fprintln(w, "no account is selectable: a spawn without --account is refused until a limit resets")
+		fmt.Fprintln(w, "no account is selectable: a new drone without --account is refused until a limit resets")
 	}
 	if withCodex && len(codexRanked) == 0 {
-		fmt.Fprintln(w, "no codex account is selectable: a codex spawn without --account is refused until a limit resets")
+		fmt.Fprintln(w, "no codex account is selectable: a codex drone without --account is refused until a limit resets")
 	}
 }
 

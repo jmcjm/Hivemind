@@ -1,4 +1,4 @@
-// Package clickup is hive's ClickUp task tracking, run as the external plugin hive-clickup
+// Package clickup is hc-hive's ClickUp task tracking, run as the external plugin hive-clickup
 // (cmd/hive-clickup, exec protocol v1). It is the Go form of the bash skill/clickup.sh and
 // skill/clickup-sync.sh, and it keeps their files: $HIVE_DIR/clickup/config, taxonomy.tsv,
 // registry.tsv, sync.state and the rest are read and written in the same formats, so the bash and

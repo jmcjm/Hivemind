@@ -20,7 +20,7 @@ import (
 //   - failed: no codex hook reports a failed turn (Stop does not fire after one); a payload with
 //     {message} is read for completeness.
 //
-// Subagent hooks are separate events hive does not subscribe to.
+// Subagent hooks are separate events hc-hive does not subscribe to.
 func (Engine) ParseEvent(k engine.HookKind, stdin io.Reader) (engine.DroneEvent, bool, error) {
 	var p struct {
 		SessionID      string `json:"session_id"`

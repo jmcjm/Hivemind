@@ -80,7 +80,7 @@ world() {  # a clean HOME, HIVE_DIR and stand-in state: accounts default, alpha,
 conf() { cat > "$HIVE_DIR/accounts.conf"; }
 # cache <name>:<age s>:<session %|->:<session reset in s|->:<week %>:<week reset in s|-> ...
 # A session '-' is a measurement of a panel without a session limit (session fields null).
-# A reset ahead gets RESET_SLACK seconds on top: hive reads the clock after the cache is written, and a
+# A reset ahead gets RESET_SLACK seconds on top: hc-hive reads the clock after the cache is written, and a
 # reset 7200 s ahead must render as 'in 2h00m', not as 'in 1h59m' when a second ticks in between.
 RESET_SLACK=30
 cache() {
@@ -172,7 +172,14 @@ eq "an accounts.conf that is not text: fails"    1 "$RC"
 has "an accounts.conf that is not text: says so" "$HIVE_DIR/accounts.conf cannot be read" "$ERR"
 hasnt "an accounts.conf that is not text: no Python traceback" "Traceback" "$ERR"
 
-# the shipped example must stay a config hive accepts
+# anything called accounts.conf is a config to judge: a directory there is broken, not absent
+rm "$HIVE_DIR/accounts.conf"; mkdir "$HIVE_DIR/accounts.conf"
+run "$HIVE" accounts
+eq "accounts.conf is a directory: fails"         1 "$RC"
+has "accounts.conf is a directory: says so"      "$HIVE_DIR/accounts.conf cannot be read" "$ERR"
+rmdir "$HIVE_DIR/accounts.conf"
+
+# the shipped example must stay a config hc-hive accepts
 account_home alt alt@example.com
 cp "$ROOT/skill/accounts.conf.example" "$HIVE_DIR/accounts.conf"
 run "$HIVE" accounts
@@ -263,7 +270,7 @@ fi
 
 HIVE_ACCOUNT=beta run "$HIVE" accounts
 like "HIVE_ACCOUNT: the pinned account is the SELECTED one" 'SELECTED \(HIVE_ACCOUNT\)$' "$(row beta)"
-has "HIVE_ACCOUNT: the table says the selection is off" "HIVE_ACCOUNT=beta is set: spawn uses it and the automatic selection is off" "$OUT"
+has "HIVE_ACCOUNT: the table says the selection is off" "HIVE_ACCOUNT=beta is set: a new drone runs on it and the automatic selection is off" "$OUT"
 
 # a cache somebody edited by hand: valid JSON, wrong types
 printf '{"accounts":{"alpha":{"measured_at":"yesterday","session_pct":"12","week_pct":5},"beta":["x"],"gamma":{"measured_at":%s,"session_pct":10,"session_reset":"soon","week_pct":20,"week_reset":null},"delta":7}}' \
@@ -337,7 +344,7 @@ has "nothing selectable: each account with its state" "alpha: over threshold: we
 like "nothing selectable: when a full account gets room" 'beta: UNAVAILABLE: week 100% — room again [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2}' "$ERR"
 has "nothing selectable: the way out"            "force an account with --account NAME" "$ERR"
 run "$HIVE" accounts
-has "nothing selectable: the table says it too"  "no account is selectable: a spawn without --account is refused" "$OUT"
+has "nothing selectable: the table says it too"  "no account is selectable: a new drone without --account is refused" "$OUT"
 hasnt "nothing selectable: nothing is marked"    "SELECTED" "$OUT"
 
 conf <<'EOF'
@@ -401,7 +408,7 @@ like "refusal: the default account at exactly its 60%" 'default: over threshold:
 like "refusal: names the account that gets room first" 'First to get room: alpha, [A-Z][a-z]{2} [0-9]{2} [0-9]{2}:[0-9]{2} \(in 2h00m\)\.' "$ERR"
 has "refusal: the way out"                       "Wait for that reset, or force an account with --account NAME." "$ERR"
 run "$HIVE" accounts
-has "every ceiling reached: the table says a spawn is refused" "no account is selectable: a spawn without --account is refused" "$OUT"
+has "every ceiling reached: the table says a new drone is refused" "no account is selectable: a new drone without --account is refused" "$OUT"
 hasnt "every ceiling reached: nothing is marked SELECTED" "SELECTED" "$OUT"
 like "every ceiling reached: the table shows the ceiling and what hit it" '^beta +claude +2 +week 80% hard .* 85% .* over threshold: week \(hard\)$' "$(row beta)"
 
@@ -447,8 +454,8 @@ like "alpha measured: 24% / 91%, resets shown"   "^alpha .* 24% +[A-Z][a-z]{2} [
 like "beta measured: session 100%"               'UNAVAILABLE: session 100%$' "$(row beta)"
 like "default measured: unknown reset wording shown as printed" "^default .* 0% +- +28% +tomorrow at noon +${FABLE}available <- SELECTED\$" "$(row default)"
 like "ghost: not logged in = UNAVAILABLE"        "^ghost .* - +- +- +- +UNAVAILABLE: account 'ghost' is not logged in" "$(row ghost)"
-# The measurement runs in a directory of hive's own, and that is the only directory it pre-trusts.
-eq "refresh: every session runs in hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
+# The measurement runs in a directory of hc-hive's own, and that is the only directory it pre-trusts.
+eq "refresh: every session runs in hc-hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
 eq "refresh: that directory is private"          700 "$(stat -c %a "$HIVE_DIR/usage-cwd")"
 eq "refresh: it is pre-trusted for a named account" True "$(trusted alpha "$HIVE_DIR/usage-cwd")"
 eq "refresh: it is pre-trusted for the default account" True "$(trusted default "$HIVE_DIR/usage-cwd")"
@@ -458,13 +465,13 @@ like "pick after refresh: the only account with room" '^default — prio 3' "$OU
 eq "pick on a fresh cache measures nothing"      3 "$(sessions)"
 
 n=$(sessions)
-# Its job: one account measured on demand, in hive's own directory, the others left alone.
+# Its job: one account measured on demand, in hc-hive's own directory, the others left alone.
 run "$HIVE" accounts --refresh alpha
 eq "refresh one account: exit 0"               0 "$RC"
 has "refresh one account: says what it measures" "accounts: measuring alpha — " "$ERR"
 eq "refresh one account: one session"          $((n + 1)) "$(sessions)"
 eq "refresh one account: its session is killed" "$(sessions)" "$(kills)"
-eq "refresh one account: in hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
+eq "refresh one account: in hc-hive's own measurement directory" "$HIVE_DIR/usage-cwd" "$(session_dirs)"
 like "refresh one account: the table follows"  "^alpha .* 24% .* 91% .* over threshold: week\$" "$(row alpha)"
 # An account accounts.conf does not list, or lists disabled,
 # measured on demand, shown on a line of its own, never picked.
@@ -532,18 +539,18 @@ printf 'something else entirely\n 5%% used\n' > "$FAKE_PANELS/beta.txt"
 run "$HIVE" accounts --refresh beta
 has "refresh one account, unreadable panel: the status names the kept panel" "raw panel kept in $HIVE_DIR/usage-panel-beta.txt" "$(row beta)"
 
-# sessions a SIGKILLed hive left behind: no trap ran, so the next measurement sweeps them
+# sessions a SIGKILLed hc-hive left behind: no trap ran, so the next measurement sweeps them
 ( exit 0 ) & dead=$!; wait "$dead"
-echo alpha > "$FAKE_TMUX_DIR/hive-usage-$dead-alpha.account"    # its hive is gone
-echo beta  > "$FAKE_TMUX_DIR/hive-usage-$$-beta.account"        # its hive is alive (this script's pid)
+echo alpha > "$FAKE_TMUX_DIR/hive-usage-$dead-alpha.account"    # its hc-hive is gone
+echo beta  > "$FAKE_TMUX_DIR/hive-usage-$$-beta.account"        # its hc-hive is alive (this script's pid)
 echo alpha > "$FAKE_TMUX_DIR/hive-usage-$dead.account"          # the naming of older versions
-echo alpha > "$FAKE_TMUX_DIR/hive-usage-$$.account"             # the same naming, its hive alive
-echo alpha > "$FAKE_TMUX_DIR/hive-usage-notes.account"          # somebody's own session: no pid, not hive's
+echo alpha > "$FAKE_TMUX_DIR/hive-usage-$$.account"             # the same naming, its hc-hive alive
+echo alpha > "$FAKE_TMUX_DIR/hive-usage-notes.account"          # somebody's own session: no pid, not hc-hive's
 run "$HIVE" accounts --refresh
-eq "a session orphaned by a dead hive is swept"  1 "$(grep -c -- "^kill hive-usage-$dead-alpha\$" "$FAKE_TMUX_DIR/log")"
-eq "a session of a live hive is left alone"      0 "$(grep -c -- "^kill hive-usage-$$-beta\$" "$FAKE_TMUX_DIR/log")"
+eq "a session orphaned by a dead hc-hive is swept"  1 "$(grep -c -- "^kill hive-usage-$dead-alpha\$" "$FAKE_TMUX_DIR/log")"
+eq "a session of a live hc-hive is left alone"      0 "$(grep -c -- "^kill hive-usage-$$-beta\$" "$FAKE_TMUX_DIR/log")"
 eq "an orphan with the old naming is swept too"  1 "$(grep -c -- "^kill hive-usage-$dead\$" "$FAKE_TMUX_DIR/log")"
-eq "the old naming of a live hive is left alone" 0 "$(grep -c -- "^kill hive-usage-$$\$" "$FAKE_TMUX_DIR/log")"
+eq "the old naming of a live hc-hive is left alone" 0 "$(grep -c -- "^kill hive-usage-$$\$" "$FAKE_TMUX_DIR/log")"
 eq "a session that only looks alike is left alone" 0 "$(grep -c -- "^kill hive-usage-notes\$" "$FAKE_TMUX_DIR/log")"
 
 fi # part 2
@@ -695,9 +702,9 @@ victim=$!
 for _ in $(seq 1 50); do [ "$(sessions)" = 3 ] && break; sleep 0.1; done
 kill -TERM -- "-$victim" 2>/dev/null; wait "$victim" 2>/dev/null
 for _ in $(seq 1 30); do [ "$(kills)" = 3 ] && break; sleep 0.1; done
-eq "a hive killed mid-measurement started three sessions" 3 "$(sessions)"
-eq "a hive killed mid-measurement leaves no session behind" 3 "$(kills)"
-eq "a hive killed mid-measurement leaves no temp files"  0 "$(find "$T/tmp" -mindepth 1 | wc -l)"
+eq "a hc-hive killed mid-measurement started three sessions" 3 "$(sessions)"
+eq "a hc-hive killed mid-measurement leaves no session behind" 3 "$(kills)"
+eq "a hc-hive killed mid-measurement leaves no temp files"  0 "$(find "$T/tmp" -mindepth 1 | wc -l)"
 
 fi # part 3
 if part 1; then

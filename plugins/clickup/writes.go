@@ -9,7 +9,7 @@ import (
 // InvalidStatus is the outcome of a status its list does not have.
 const InvalidStatus = 4
 
-// Comment is a ClickUp comment, the fields hive reads.
+// Comment is a ClickUp comment, the fields hc-hive reads.
 type Comment struct {
 	ID   Str    `json:"id"`
 	Text string `json:"comment_text"`

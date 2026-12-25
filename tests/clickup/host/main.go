@@ -86,7 +86,7 @@ func main() {
 }
 
 func fail(code int, format string, a ...any) {
-	fmt.Fprintf(os.Stderr, "hive: "+format+"\n", a...)
+	fmt.Fprintf(os.Stderr, "hc-hive: "+format+"\n", a...)
 	os.Exit(code)
 }
 

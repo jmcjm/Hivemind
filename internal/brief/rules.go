@@ -1,6 +1,6 @@
 // Package brief prepares what a drone is given: the boundary blocks a brief names ('Rules:'), the
 // reporting protocol and footer appended to every brief, the drone's swarm protocol (its system
-// prompt), and the few lines hive reads back out of briefs and reports.
+// prompt), and the few lines hc-hive reads back out of briefs and reports.
 package brief
 
 import (

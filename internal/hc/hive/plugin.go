@@ -16,10 +16,8 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// The plugins are today's: external hive-<name> executables speaking pkg/hiveplugin, enabled by
-// HIVE_PLUGINS in $HIVE_DIR/hive.conf. hc-hive runs them through the shared registry with
-// HIVE_DIR=~/.hc-hive and HIVE_BIN=hc-hive, so their callbacks (`$HIVE_BIN state --json`,
-// `$HIVE_BIN --front F send …`) reach hc-hive, and they need no change.
+// The plugins are executables called hive-<name> that speak pkg/hiveplugin, enabled by HIVE_PLUGINS in
+// $HIVE_DIR/hive.conf. They call back with `$HIVE_BIN state --json` and `$HIVE_BIN --front F send …`.
 
 // Plugins is the registry of the enabled plugins, loaded on first use.
 func (e *Env) Plugins() *plugin.Registry {
@@ -57,14 +55,14 @@ func (e *Env) pluginText(name, drone string) []string {
 	return e.Plugins().Text(ctx, plugin.TextCtx{Slot: name, Drone: drone, Front: e.Front.Label()})
 }
 
-// ownKeys are the meta.json keys hc-hive writes and reads besides today's hive's (plugin.CoreKey):
+// ownKeys are the meta.json keys hc-hive writes and reads besides those of plugin.CoreKey:
 // a plugin setting "terminal" would send every later task to another terminal.
 var ownKeys = map[string]bool{"role": true, "terminal": true, "core_id": true, "argv": true, "started": true, "task": true, "prompt": true,
 	"settings": true, "prompt_id": true, "briefed": true, "machine": true, "machine_id": true, "start_id": true, "revived": true, "former": true}
 
 func coreKey(k string) bool { return ownKeys[k] || plugin.CoreKey(k) }
 
-// State is the swarm as `hive state --json` gives it, filled from the core: a drone's status is
+// State is the swarm as `hc-hive state --json` gives it, filled from the core: a drone's status is
 // the state its Claude Code reports (idle, working, blocked, done), dead when its terminal does
 // not run, unknown when it is on a machine that does not answer. HerdrReachable keeps its name from the protocol and means "the core answered": when it
 // did not, every drone reads as dead and a plugin must not act on that.
@@ -140,7 +138,7 @@ func state(t core.Terminal) string {
 	return t.Status.State
 }
 
-// followUpLimit bounds the plugins' handling of one event, as today's hive does.
+// followUpLimit bounds the plugins' handling of one event.
 const followUpLimit = 120 * time.Second
 
 func firstLine(p string) string {

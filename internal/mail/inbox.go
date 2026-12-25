@@ -35,7 +35,7 @@ func RenderInbox(w io.Writer, paths []string, archive string) (shown []string, e
 			if archive != "" {
 				where = filepath.Join(archive, filepath.Base(p))
 			}
-			fmt.Fprintf(&b, "── ?  unreadable letter: %s — not a letter hive can read; look at the file itself: %s\n", filepath.Base(p), where)
+			fmt.Fprintf(&b, "── ?  unreadable letter: %s — not a letter hc-hive can read; look at the file itself: %s\n", filepath.Base(p), where)
 		} else {
 			get := func(name, def string) string {
 				if v, ok := e.Get(name); ok {

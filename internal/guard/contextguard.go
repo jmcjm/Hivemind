@@ -91,7 +91,7 @@ func Coord(ctx context.Context, e *Env) int {
 	if v, set := e.Cfg.Get("HIVE_COORD_GUARD_NOTIFY"); !set || v != "0" {
 		nctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(nctx, "notify-send", "-a", "hive", "Coordinator context ~"+k+"k",
+		cmd := exec.CommandContext(nctx, "notify-send", "-a", "hc-hive", "Coordinator context ~"+k+"k",
 			"Auto-compaction is near; the coordinator was asked to save its state.")
 		cmd.Run()
 	}

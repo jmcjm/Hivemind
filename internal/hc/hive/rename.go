@@ -38,8 +38,8 @@ func (e *Env) nameFree(name, except string) error {
 			return fmt.Errorf("%s is there already", p)
 		}
 	}
-	if dir, ok := e.tuiDrone(name); ok {
-		return fmt.Errorf("drone name %s is taken by today's hive (%s)", name, dir)
+	if dir, ok := e.classicDrone(name); ok {
+		return fmt.Errorf("drone name %s is taken by the classic hive (%s)", name, dir)
 	}
 	ctx, cancel := e.ctx()
 	defer cancel()

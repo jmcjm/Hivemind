@@ -37,5 +37,5 @@ func (e *Env) SendTargets() []string {
 	return out
 }
 
-// AccountNames are the accounts --account takes: the ones of today's hive, on the shared files.
+// AccountNames are the accounts --account takes.
 func (e *Env) AccountNames() []string { return accounts.Names(e.Shared) }

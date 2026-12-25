@@ -43,7 +43,7 @@ func ConfigFile(home, name string) string {
 // AccountDir returns the config dir of a named account, "" for the default one. It refuses an
 // account that is not logged in or never finished onboarding: a drone would hang on the login or
 // onboarding screen, which the startup bootstrap does not answer. The error's text is the
-// message bash printed after "hive: ".
+// message bash printed after "hc-hive: ".
 func AccountDir(home, name string) (string, error) {
 	if IsDefault(name) {
 		return "", nil
@@ -145,7 +145,7 @@ func EnsureTrusted(home, configDir, cwd string) {
 	if trusts(readJSON(cfg), cwd) {
 		return
 	}
-	// One hive at a time: two that find Claude Code's lock abandoned would take it from each other.
+	// One hc-hive at a time: two that find Claude Code's lock abandoned would take it from each other.
 	if unlock, err := lock.Flock(filepath.Join(dir, ".hive-trust.lock"), lockWait); err == nil {
 		defer unlock()
 	}

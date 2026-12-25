@@ -113,7 +113,7 @@ func (c *Config) ReadHeader(brief string) (Header, error) {
 	return h, nil
 }
 
-// ReadOnly reports whether the brief's boundary blocks (rules, as hive parsed them) name a block
+// ReadOnly reports whether the brief's boundary blocks (rules, as hc-hive parsed them) name a block
 // of read_only_rules (an analysis, a review): its drone changes no code, so it collides with nobody.
 func (c *Config) ReadOnly(rules []string) bool {
 	ro := c.List("read_only_rules")

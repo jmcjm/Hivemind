@@ -15,7 +15,7 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// The task subcommands of 'hive ct', ported from skill/clickup.sh (ct_find … ct_ack). Output,
+// The task subcommands of 'hc-hive ct', ported from skill/clickup.sh (ct_find … ct_ack). Output,
 // exit codes, the order of writes and the API calls follow the bash version: the test suite
 // counts requests and reads their bodies.
 
@@ -62,7 +62,7 @@ func cttReadFile(path string) (string, bool) {
 	return strings.TrimRight(string(b), "\n"), true
 }
 
-// cttState is the swarm as hive state gives it; nil where hive is not around.
+// cttState is the swarm as hc-hive state gives it; nil where hc-hive is not around.
 func (e *ctEnv) cttState() *hiveplugin.Swarm {
 	if e.p == nil || e.p.State == nil {
 		return nil
@@ -120,7 +120,7 @@ func ctFind(e *ctEnv, args []string) error {
 		}
 	}
 	if len(words) == 0 {
-		return e.die("usage: hive ct find <words> [--module M] [--area A] [--front F] [--closed]")
+		return e.die("usage: hc-hive ct find <words> [--module M] [--area A] [--front F] [--closed]")
 	}
 	if _, err := e.c.RegistryReady(RegistryTTL, e.err); err != nil {
 		return e.die("%v", err)
@@ -216,7 +216,7 @@ func ctNew(e *ctEnv, args []string) error {
 		i++
 	}
 	if area == "" || mods == "" || name == "" {
-		return e.die(`usage: hive ct new --area A --module M[,M] --name "..." --desc FILE|--desc-text TEXT [--type T] [--parent ID] [--status S] [--not-dup ID,...]`)
+		return e.die(`usage: hc-hive ct new --area A --module M[,M] --name "..." --desc FILE|--desc-text TEXT [--type T] [--parent ID] [--status S] [--not-dup ID,...]`)
 	}
 	desc, err := e.cttDesc(descf, desct)
 	if err != nil {
@@ -302,7 +302,7 @@ func ctNew(e *ctEnv, args []string) error {
 	}
 	fmt.Fprintf(e.out, "new: %s %s\n", id, made.URL)
 	if epic := e.cfg.EpicOf(area); parent == "" && epic != "" {
-		fmt.Fprintf(e.out, commands("hint: the epic of %s is %s — hive ct set %s --parent %s\n"), e.cfg.Short("area", area), epic, id, epic)
+		fmt.Fprintf(e.out, "hint: the epic of %s is %s — hc-hive ct set %s --parent %s\n", e.cfg.Short("area", area), epic, id, epic)
 	}
 	e.c.Refresh()
 	return nil
@@ -314,7 +314,7 @@ const collisionNote = "🤖 collision checked:"
 
 func ctShow(e *ctEnv, args []string) error {
 	if len(args) == 0 || args[0] == "" {
-		return e.die("usage: hive ct show <id>")
+		return e.die("usage: hc-hive ct show <id>")
 	}
 	id := args[0]
 	if err := e.need(); err != nil {
@@ -453,7 +453,7 @@ func (e *ctEnv) cttModuleChanges(v string) (add, del []string, err error) {
 
 func ctSet(e *ctEnv, args []string) error {
 	if len(args) == 0 || args[0] == "" {
-		return e.die("usage: hive ct set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text TEXT] [--area A] [--module +M,-M] [--type T|none] [--parent ID] [--front F]")
+		return e.die("usage: hc-hive ct set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text TEXT] [--area A] [--module +M,-M] [--type T|none] [--parent ID] [--front F]")
 	}
 	id, args := args[0], args[1:]
 	var status, comment, area, typ, parent, front, descf, desct string
@@ -554,7 +554,7 @@ func ctSet(e *ctEnv, args []string) error {
 		fmt.Fprintf(e.out, "set: %s parent %s\n", id, parent)
 	}
 	if front != "" {
-		if err := e.c.SetFront(t, front, "hive ct set by front "+e.front); err != nil {
+		if err := e.c.SetFront(t, front, "hc-hive ct set by front "+e.front); err != nil {
 			return e.cttFail(err, "front not set")
 		}
 		fmt.Fprintf(e.out, "set: %s front %s\n", id, front)
@@ -638,7 +638,7 @@ func ctCheck(e *ctEnv, args []string) error {
 		i++
 	}
 	if mods == "" {
-		return e.die("usage: hive ct check --module M[,M] [--impact M[,M]] [--task ID]")
+		return e.die("usage: hc-hive ct check --module M[,M] [--impact M[,M]] [--task ID]")
 	}
 	// A max age of 0 makes every call with a token a full refresh, as the bash cu_registry_ready 0
 	// did (spec flag F6): the tests pin that request count.
@@ -718,7 +718,7 @@ func ctApply(e *ctEnv, args []string) error {
 	}
 	data, err := os.ReadFile(file)
 	if file == "" || err != nil {
-		return e.die("usage: hive ct apply <file.tsv> [--yes]")
+		return e.die("usage: hc-hive ct apply <file.tsv> [--yes]")
 	}
 	if err := e.need(); err != nil {
 		return err
@@ -903,7 +903,7 @@ func ctStale(e *ctEnv, args []string) error {
 			yes = true
 		case "":
 		default:
-			return e.die("usage: hive ct stale [--yes]")
+			return e.die("usage: hc-hive ct stale [--yes]")
 		}
 	}
 	s1, s2 := e.cfg.List("stale_testing"), e.cfg.List("stale_hold")
@@ -1082,14 +1082,14 @@ func ctStale(e *ctEnv, args []string) error {
 			fmt.Fprintf(e.out, "FAILED %s status\n", k.id)
 			continue
 		}
-		text := fmt.Sprintf("🤖 hive ct stale, rule %d: '%s' with no movement since %s (over %d days)", k.rule, k.status, since, days)
+		text := fmt.Sprintf("🤖 hc-hive ct stale, rule %d: '%s' with no movement since %s (over %d days)", k.rule, k.status, since, days)
 		if k.rule == 2 {
 			text += ", named by no drone's brief"
 		}
 		text += " → '" + to + "'."
 		if err := e.c.CommentOnce(k.id, text, ""); err != nil {
 			e.say("%v", err)
-			fmt.Fprintf(e.out, commands("FAILED %s comment — add it with: hive ct set %s --comment '%s'\n"), k.id, k.id, strings.ReplaceAll(text, "'", `'\''`))
+			fmt.Fprintf(e.out, "FAILED %s comment — add it with: hc-hive ct set %s --comment '%s'\n", k.id, k.id, strings.ReplaceAll(text, "'", `'\''`))
 		}
 	}
 	dry := ""
@@ -1174,7 +1174,7 @@ func ctTodo(e *ctEnv, args []string) error {
 	item = cttTrim(item)
 	name = cttTrim(or(name, e.cfg.Get("checklist")))
 	if id == "" || item == "" || name == "" {
-		return e.die(`usage: hive ct todo <id> "<item>" [--checklist NAME]`)
+		return e.die(`usage: hc-hive ct todo <id> "<item>" [--checklist NAME]`)
 	}
 	if err := e.need(); err != nil {
 		return err
@@ -1222,7 +1222,7 @@ func ctSync(e *ctEnv, args []string) error {
 	dry := false
 	for _, a := range args {
 		if a != "--dry-run" {
-			return e.die("usage: hive ct sync [--dry-run]")
+			return e.die("usage: hc-hive ct sync [--dry-run]")
 		}
 		dry = true
 	}
@@ -1272,7 +1272,7 @@ func ctAck(e *ctEnv, args []string) error {
 		name = args[i]
 	}
 	if name == "" || strings.ReplaceAll(reason, " ", "") == "" {
-		return e.die(`usage: hive ct ack <drone> --manual "<what you did by hand>"`)
+		return e.die(`usage: hc-hive ct ack <drone> --manual "<what you did by hand>"`)
 	}
 	// The key is built the way the sync builds it from its glob, so the two always agree whatever
 	// spelling HIVE_DIR has (spec flag F10).

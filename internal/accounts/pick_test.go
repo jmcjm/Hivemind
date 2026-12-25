@@ -35,6 +35,10 @@ func TestPickForARevivedDrone(t *testing.T) {
 		{"past an account that does not see the transcript", "beta", strings.Replace(three, "alpha ", "blind ", 1),
 			[]string{"blind:60:0:-:0:432000", "beta:60:100:3600:0:432000", "default:60:0:-:0:432000"},
 			"default", "blind does not see session s1"},
+		{"the only one with room does not see the transcript: refused", "beta", strings.Replace(three, "alpha ", "blind ", 1),
+			[]string{"blind:60:0:-:0:432000", "beta:60:100:3600:0:432000", "default:60:100:3600:0:432000"}, "", ""},
+		{"one that accounts.conf does not list stays", "alpha", strings.Replace(three, "alpha ", "blind ", 1),
+			[]string{"blind:60:0:-:0:432000", "beta:60:0:-:0:432000", "default:60:0:-:0:432000"}, "alpha", "alpha is not in accounts.conf"},
 		{"no account has room: refused", "beta", three,
 			[]string{"alpha:60:100:3600:0:432000", "beta:60:100:3600:0:432000", "default:60:100:3600:0:432000"}, "", ""},
 	}
@@ -64,7 +68,7 @@ func TestPickForARevivedDrone(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			e := New(cfg, paths.NewMachine(cfg), "", io.Discard)
+			e := New(cfg, paths.NewMachine(cfg), io.Discard)
 			e.Now = func() time.Time { return time.Unix(now, 0) }
 			if err := cacheOf(t, c.cache...).Save(e.Cache); err != nil {
 				t.Fatal(err)

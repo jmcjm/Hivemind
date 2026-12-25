@@ -14,14 +14,10 @@ import (
 	"github.com/jmcjm/Hivemind/internal/hc/core"
 )
 
-// accountsEngine is today's hive's accounts machinery on the shared files: accounts.conf, the
-// usage cache and its lock, and the directory /usage is measured in. Limits belong to a Claude
-// account, not to a hive, so both hives read and refresh one cache.
-func (e *Env) accountsEngine() *accounts.Engine {
-	acc := accounts.New(e.SharedCfg, e.Shared, "", e.Err)
-	acc.Prog = "hc-hive"
-	return acc
-}
+// accountsEngine is the accounts machinery on the machine's files: accounts.conf, the usage cache and its lock, and
+// the directory /usage is measured in. Limits belong to an account, not to a swarm, so every swarm of the machine
+// reads and refreshes one cache.
+func (e *Env) accountsEngine() *accounts.Engine { return accounts.New(e.SharedCfg, e.Shared, e.Err) }
 
 // Accounts is the accounts command: the table, a measurement, or the pick.
 func (e *Env) Accounts(c accounts.Command) error {
@@ -36,8 +32,8 @@ func (e *Env) Accounts(c accounts.Command) error {
 }
 
 // pickAccount resolves the account a new drone starts on and returns its label and config dir
-// ("" for the default account, which runs with no CLAUDE_CONFIG_DIR at all). The rules are
-// today's hive's: --account wins, then HIVE_ACCOUNT; with neither and an accounts.conf the drone
+// ("" for the default account, which runs with no CLAUDE_CONFIG_DIR at all). The rules:
+// --account wins, then HIVE_ACCOUNT; with neither and an accounts.conf the drone
 // lands on the account with room; a named account without room is refused unless forced.
 func (e *Env) pickAccount(name string, o TaskOptions) (label, dir string, err error) {
 	acc := e.accountsEngine()
@@ -61,7 +57,7 @@ func (e *Env) pickAccount(name string, o TaskOptions) (label, dir string, err er
 	// A drone started on a full account takes its brief and then sits on the usage-limit screen
 	// until the reset, looking alive. A broken accounts.conf says nothing about room.
 	if !picked && !o.Force && acc.Exists() {
-		if _, err := accounts.LoadConf(acc.Conf, acc.Example); err == nil {
+		if _, err := accounts.LoadConf(acc.Conf); err == nil {
 			if err := acc.RefreshFor(false, accounts.EngineClaude); err != nil {
 				fmt.Fprintln(e.Err, "hc-hive: accounts: checking on the measurements already stored")
 			}
@@ -222,9 +218,9 @@ func normalAccount(a string) string {
 	return a
 }
 
-// tuiDrone reports where today's hive has a drone of this name (its drone directory), so an
+// classicDrone reports where a classic hive has a drone of this name (its drone directory), so an
 // hc-hive drone never shares a name with one: the shared gate log tells windows apart by name only.
-func (e *Env) tuiDrone(name string) (string, bool) {
+func (e *Env) classicDrone(name string) (string, bool) {
 	if filepath.Clean(e.Classic.Dir) == filepath.Clean(e.Machine.Dir) {
 		return "", false
 	}

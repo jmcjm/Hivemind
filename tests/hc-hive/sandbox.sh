@@ -68,7 +68,7 @@ sb_seed() {
     "${SB_KEY: -20}" >"$2"
 }
 
-# sb_account <name>: a named Claude account, ~/.claude-<name>, that hive takes as logged in.
+# sb_account <name>: a named Claude account, ~/.claude-<name>, that hc-hive takes as logged in.
 sb_account() {
   local d=$SB/home/.claude-$1
   mkdir -p "$d"
@@ -82,7 +82,7 @@ sb_ask_bypass() {
   sed -i 's/"bypassPermissionsModeAccepted":true,//' "$1/.claude.json"
 }
 
-sb_root() { # sb_root <root> <bin-dir> <hc-hive>: a machine's HOME, programs and hive directories
+sb_root() { # sb_root <root> <bin-dir> <hc-hive>: a machine's HOME, programs and data directories
   mkdir -p "$1/bin" "$1/home/.config/herdr-core" "$1/claude" "$1/work" "$1/hc-hive" "$1/herdr-hive/rules"
   ln -s "$2/hc" "$1/bin/hc"
   ln -s "$2/claude" "$1/bin/claude"

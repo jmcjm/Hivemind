@@ -306,7 +306,7 @@ func (e *Env) end(ctx context.Context, name, terminal string) error {
 }
 
 // watchSince is when the front was first watched (unix ms): a drone that ended before that, on a
-// hive from before the watch, is old news and sends no letter.
+// hc-hive from before the watch, is old news and sends no letter.
 func (e *Env) watchSince() int64 {
 	p := filepath.Join(e.Front.Dir, ".watch-since")
 	if n, err := strconv.ParseInt(strings.TrimSpace(string(mustRead(p))), 10, 64); err == nil {

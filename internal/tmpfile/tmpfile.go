@@ -1,5 +1,5 @@
 // Package tmpfile creates temporary files the way mktemp(1) names them, for the atomic writes
-// whose temporary names other code (and the bash hive) knows: .tmp.XXXXXX in a mailbox,
+// whose temporary names other code knows: .tmp.XXXXXX in a mailbox,
 // meta.json.XXXXXX next to a drone's meta.
 package tmpfile
 

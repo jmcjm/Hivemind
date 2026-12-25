@@ -1,8 +1,7 @@
 // Package pyjson reads and writes the swarm's small JSON files (letters, meta.json) the way the
-// bash hive's helpers did, so that a file written by either implementation reads the same in the
-// other and comes out byte for byte the same when rewritten.
+// first hive, a bash program, did, so that a file of any version comes out byte for byte the same when rewritten.
 //
-// The bash hive wrote them through two tools: Python's json module (letters: indent=1,
+// It wrote them through two tools: Python's json module (letters: indent=1,
 // ensure_ascii=False; a new meta.json: indent=1, ensure_ascii=True) and jq (meta_set: jq's
 // default layout). Both keep an object's members in file order; a name that appears twice keeps
 // its first place and its last value. Value keeps exactly that.

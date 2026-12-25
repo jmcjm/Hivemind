@@ -36,9 +36,6 @@ const (
 	LockWait = 5 // the gate lock was not obtained within 10 s
 )
 
-// UsageLine is printed for an unknown subcommand.
-const UsageLine = "usage: hive gate enter|release|status|queue|force-release [description]"
-
 // LockTimeout is how long enter, release and queue changes wait for .gate-lock.
 const LockTimeout = 10 * time.Second
 
@@ -52,8 +49,6 @@ type Gate struct {
 	// whole number never refuses an entry and never reads as full, as in the bash version.
 	Capacity string
 	Out, Err io.Writer
-	// Prog is the program the hints name; "hive" when empty.
-	Prog string
 	// Locate, when set, finds the gate's files again: they can move while a call waits for the lock.
 	Locate func() paths.Machine
 	// Now is the clock; time.Now when nil.
@@ -96,13 +91,6 @@ func (g *Gate) room(n int) bool {
 }
 
 func blank(s string) bool { return strings.TrimFunc(s, unicode.IsSpace) == "" }
-
-func (g *Gate) prog() string {
-	if g.Prog == "" {
-		return "hive"
-	}
-	return g.Prog
-}
 
 func (g *Gate) lock() (func(), int) {
 	for {
@@ -157,7 +145,7 @@ func oneLine(s string) string {
 func (g *Gate) Enter(desc string) int {
 	if blank(desc) {
 		fmt.Fprintln(g.Err, "gate: ENTER WITHOUT A DESCRIPTION — not recording.")
-		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: "+g.prog()+" gate enter '<desc, ~N min>'")
+		fmt.Fprintln(g.Err, "      Whoever enters deliberately says WHAT FOR and HOW LONG: hc-hive gate enter '<desc, ~N min>'")
 		fmt.Fprintln(g.Err, "      If you did not invoke this on purpose: check for BACKTICKS in echo messages.")
 		return Usage
 	}
@@ -178,7 +166,7 @@ func (g *Gate) Enter(desc string) int {
 				fmt.Fprintln(g.Err, "  "+l)
 			}
 			fmt.Fprintln(g.Err, "      You do not enter. Wait for a NAMED release or write to the coordinator.")
-			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): "+g.prog()+" gate force-release <drone> '<reason>'")
+			fmt.Fprintln(g.Err, "      If a window is DEAD (its drone is gone): hc-hive gate force-release <drone> '<reason>'")
 			return Refused
 		}
 		if len(open) >= 1 {
@@ -431,7 +419,7 @@ func (g *Gate) printQueue(w io.Writer) {
 		case last[n] == "ENTER":
 			fmt.Fprintf(w, "%2d. %s  <- IN THE WINDOW NOW (not waiting)\n", i, n)
 		case released[n]:
-			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: %s gate queue pop)\n", i, n, g.prog())
+			fmt.Fprintf(w, "%2d. %s  (ALREADY HAD A WINDOW — pop it: hc-hive gate queue pop)\n", i, n)
 		default:
 			fmt.Fprintf(w, "%2d. %s  (waiting)\n", i, n)
 		}

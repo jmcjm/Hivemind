@@ -19,7 +19,7 @@ import (
 const DefaultLabel = "default"
 
 // HCHiveMarker is the file hc-hive keeps in its data directory. hc-hive passes that directory to
-// its sessions as HIVE_DIR, so a hive command run there would otherwise act on hc-hive's data.
+// its sessions as HIVE_DIR, so a hc-hive command run there would otherwise act on hc-hive's data.
 const HCHiveMarker = ".hc-hive-dir"
 
 // HCHiveRoleEnv is set in every session hc-hive starts (coordinator or drone).
@@ -115,7 +115,7 @@ func (m Machine) FrontNames() []string {
 	return append(names, named...)
 }
 
-// HasPanes reports whether today's hive keeps a swarm here: a front with a registered coordinator
+// HasPanes reports whether a classic hive keeps a swarm here: a front with a registered coordinator
 // pane or a remote coordinator, or a drone whose meta.json names its pane. hc-hive writes none.
 func (m Machine) HasPanes() bool {
 	for _, name := range m.FrontNames() {

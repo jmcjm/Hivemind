@@ -9,8 +9,8 @@ import (
 )
 
 // os.RemoveAll has none of GNU rm's guards: it removes "." or ".." or a parent directory as
-// readily as anything else. Every removal of the swarm's own data (clean, prune, kill, sweep)
-// goes through Machine.RemoveAll, which takes the entry as a directory plus one name and refuses
+// readily as anything else. Every removal of clean's goes
+// through Machine.RemoveAll, which takes the entry as a directory plus one name and refuses
 // what must never go.
 
 // ErrProtected is returned for a removal RemoveAll refuses.
@@ -67,14 +67,6 @@ func (m Machine) RemoveAll(dir, name string) error {
 		return fmt.Errorf("%w: %s", ErrProtected, p)
 	}
 	return os.RemoveAll(p)
-}
-
-// RemovePath is RemoveAll for a full path: its last element is the name.
-func (m Machine) RemovePath(p string) error {
-	if p == "" {
-		return fmt.Errorf("%w: empty path", ErrProtected)
-	}
-	return m.RemoveAll(filepath.Dir(p), filepath.Base(p))
 }
 
 // forms are p cleaned and absolute, and p with the links of its parent directories resolved. The

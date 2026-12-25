@@ -9,7 +9,7 @@ import (
 )
 
 // Text slots: files under $HIVE_DIR/text/ that a machine sets to change what drones are told,
-// without patching hive. Plugins contribute to the same slots (internal/plugin).
+// without patching hc-hive. Plugins contribute to the same slots (internal/plugin).
 const (
 	// SlotSystemPrompt is appended to the drone's swarm protocol (its system prompt).
 	SlotSystemPrompt = "drone.system_prompt"
@@ -84,7 +84,7 @@ func ContextLine(brief []byte) (string, bool) {
 	return "", false
 }
 
-// CtxTokens is a context limit as hive stores it: "off", or a token count from 600000, 600k or 1m.
+// CtxTokens is a context limit as hc-hive stores it: "off", or a token count from 600000, 600k or 1m.
 func CtxTokens(v string) (string, bool) {
 	v = strings.ToLower(v)
 	if v == "off" {

@@ -89,7 +89,7 @@ func TestPluginGate(t *testing.T) {
 		{"refuse", "echo: refuse", "", "", "hc-hive: brief refused: echo refuses this brief\n"},
 		{"a hung gate runs out of its time", "echo: hang", "ECHO_GATE_TIMEOUT=1s", "",
 			"brief refused: plugin echo could not check the brief: echo brief-check: no answer in time (HIVE_SKIP_GATES=echo tasks without it)\n"},
-		{"a gate cannot set hc-hive's own meta keys", "echo: hijack", "", "", "meta key name belongs to "},
+		{"a gate cannot set hc-hive's own meta keys", "echo: hijack", "", "", "meta key name belongs to hc-hive — ignored"},
 		{"an unreadable answer", "echo: garbage", "", "", "brief refused: plugin echo could not check the brief: echo brief-check: unreadable reply"},
 		{"gate_failure warn", "echo: garbage", "ECHO_GATE_FAILURE=warn", "", "task: warning — plugin echo did not check the brief: echo brief-check: unreadable reply"},
 		{"a plugin that does not load", "", "", "HIVE_PLUGINS=echo,nope", "brief refused: plugin nope did not load, and it may be a brief gate: "},

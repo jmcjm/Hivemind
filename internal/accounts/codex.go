@@ -42,7 +42,7 @@ func ListedCodexDir(name string) (dir string, ok bool) {
 	if err != nil {
 		return "", false
 	}
-	c, err := LoadConf(paths.NewMachine(cfg).AccountsConf, "")
+	c, err := LoadConf(paths.NewMachine(cfg).AccountsConf)
 	if err != nil {
 		return "", false
 	}
@@ -82,7 +82,7 @@ func (e *Engine) measureCodex(a Account, timeout int) outcome {
 	}
 	r, ok := usageReader(EngineCodex)
 	if !ok {
-		return outcome{code: 1, why: "this hive has no codex engine"}
+		return outcome{code: 1, why: "hc-hive has no codex engine"}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(timeout)*time.Second)
 	defer cancel()

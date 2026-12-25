@@ -15,7 +15,7 @@ import (
 	"github.com/jmcjm/Hivemind/pkg/hiveplugin"
 )
 
-// JobError is a job run that did not succeed; Code is the exit status hive plugin run ends with.
+// JobError is a job run that did not succeed; Code is the exit status hc-hive plugin run ends with.
 type JobError struct {
 	Code int
 	Msg  string
@@ -127,10 +127,10 @@ func (r *Registry) JobUnits(st UnitStyle) []Unit {
 			}
 			unit := st.Prefix + p.Name() + "-" + j.Name
 			head := st.Mark + p.Name() + " " + j.Name + "\n"
-			svc := head + "[Unit]\nDescription=hive plugin " + p.Name() + ": job " + j.Name + "\n\n" +
+			svc := head + "[Unit]\nDescription=hc-hive plugin " + p.Name() + ": job " + j.Name + "\n\n" +
 				"[Service]\nType=oneshot\n" + st.Env +
 				"ExecStart=" + st.Exe + " plugin run " + p.Name() + " " + j.Name + "\n"
-			tmr := head + "[Unit]\nDescription=hive plugin " + p.Name() + ": job " + j.Name + " on its calendar\n\n[Timer]\n"
+			tmr := head + "[Unit]\nDescription=hc-hive plugin " + p.Name() + ": job " + j.Name + " on its calendar\n\n[Timer]\n"
 			for _, c := range cal {
 				tmr += "OnCalendar=" + c + "\n"
 			}

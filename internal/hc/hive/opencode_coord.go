@@ -52,7 +52,7 @@ func (opencodeEngine) coordCheck(e *Env, o *LaunchOptions) error {
 		return Die("coord-start: %v — nothing started", err)
 	}
 	for _, w := range (opencode.Engine{}).Warnings(spec) {
-		if !strings.HasPrefix(w, "herdr's opencode integration") { // the TUI hive's status source
+		if !strings.HasPrefix(w, "herdr's opencode integration") { // the TUI hc-hive's status source
 			fmt.Fprintf(e.Err, "coord-start: warning — %s\n", w)
 		}
 	}

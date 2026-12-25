@@ -22,19 +22,19 @@ type Plugin struct {
 	Stdout  io.Writer
 	Stderr  io.Writer
 	Getenv  func(string) string
-	// State reads the swarm (hive state --json); Send mails through hive send.
+	// State reads the swarm (hc-hive state --json); Send mails through hc-hive send.
 	State func(ctx context.Context) (*hiveplugin.Swarm, error)
 	Send  func(ctx context.Context, from, front, to, subject, body string) error
 	// NewClient makes the API client (tests shorten its waits).
 	NewClient func(cfg *Config) *Client
 }
 
-// New is the plugin as hive runs it: the environment hive gives every op, hive state and hive send
+// New is the plugin as hc-hive runs it: the environment hc-hive gives every op, hc-hive state and hc-hive send
 // through HIVE_BIN.
 func New() *Plugin {
 	dir := os.Getenv("HIVE_DIR")
 	if dir == "" {
-		dir = filepath.Join(os.Getenv("HOME"), ".herdr-hive")
+		dir = filepath.Join(os.Getenv("HOME"), ".hc-hive")
 	}
 	return &Plugin{
 		HiveDir: dir, Stdout: os.Stdout, Stderr: os.Stderr, Getenv: os.Getenv,
@@ -69,7 +69,7 @@ func Manifest() hiveplugin.Manifest {
 		Events:       []string{hiveplugin.EventTaskAssigned, hiveplugin.EventTurnEnded, hiveplugin.EventDroneMoved, hiveplugin.EventDroneRenamed},
 		TextSlots:    []string{hiveplugin.SlotCreed},
 		MailLabels:   map[string]string{"CLICKUP": "CLICKUP", "DECISION": "DECISION"},
-		// The gate has GateBudget for ClickUp and a moment for the token and hive state; a turn's
+		// The gate has GateBudget for ClickUp and a moment for the token and hc-hive state; a turn's
 		// sync waits for the lock the way drone-ping's timeout 120 let it.
 		Timeouts: hiveplugin.Timeouts{Gate: "15s", Event: "120s"},
 	}
@@ -164,7 +164,7 @@ func (p *Plugin) Handle(ctx context.Context, ev hiveplugin.Event) (out hiveplugi
 			return out, nil
 		}
 		if err := p.moveTask(task, ev.Drone.Name, from, to); err != nil {
-			fmt.Fprintf(&warn, commands("move: warning — ClickUp task %s still belongs to front %s: hive --front %s ct set %s --front %s\n"), task, from, to, task, to)
+			fmt.Fprintf(&warn, "move: warning — ClickUp task %s still belongs to front %s: hc-hive --front %s ct set %s --front %s\n", task, from, to, task, to)
 		}
 	case hiveplugin.EventDroneRenamed:
 		if old, _ := ev.Data["old"].(string); old != "" {
@@ -261,7 +261,7 @@ func (p *Plugin) moveTask(task, drone, from, to string) error {
 	if err != nil {
 		return err
 	}
-	return c.SetFront(t, tag, fmt.Sprintf(commands("hive move %s (front %s -> %s)"), drone, from, to))
+	return c.SetFront(t, tag, fmt.Sprintf("hc-hive move %s (front %s -> %s)", drone, from, to))
 }
 
 // turnSync runs the sync once a drone ended a turn and returns the outcome it recorded for the

@@ -24,9 +24,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/tmpfile"
 )
 
-// opencodeEngine is opencode, on today's hive's engine for it: the per-drone config
-// (instructions, deny list, model) and the server plugin that reports turn ends are the same.
-// Its own here are the launcher (AgentRun), which reports the way back to the core, and the TUI
+// opencodeEngine is opencode. Package opencode has the per-drone config (instructions, deny list, model) and
+// the server plugin that reports turn ends; here are the launcher (AgentRun), which reports the way back to the core, and the TUI
 // plugin (opencode/drone), which hands over the brief and the letters.
 type opencodeEngine struct{}
 
@@ -36,7 +35,7 @@ const tuiPluginDir = "engines/opencode/hc-hive-drone"
 //go:embed opencode
 var hcPlugins embed.FS
 
-// opencodeSettings are the hive settings an opencode drone's config is made of. The drone's task
+// opencodeSettings are the hc-hive settings an opencode drone's config is made of. The drone's task
 // resolves and records them (Session.Settings); the launcher runs in the core's environment and a
 // revive in yet another one, so neither looks at its own.
 var opencodeSettings = []string{"HIVE_OPENCODE_DENY", "HIVE_OPENCODE_RULES", "HIVE_DRONE_DISALLOWED_TOOLS"}
@@ -185,8 +184,6 @@ func (e *Env) opencodeReady(spec engine.LaunchSpec) error {
 	}
 	ctx, cancel := e.ctx()
 	defer cancel()
-	// The engine finds its plugin through HIVE_DIR, whose default is today's hive's.
-	os.Setenv("HIVE_DIR", e.Machine.Dir)
 	return opencode.Engine{}.Check(ctx)
 }
 
@@ -214,7 +211,7 @@ func (e *Env) launcher(name string, s *Session, where string) launch {
 	return launch{argv: s.Argv, where: where}
 }
 
-// opencodeSpec is what today's engine builds the config of agent a, s on record, from.
+// opencodeSpec is what package opencode builds the config of agent a, s on record, from.
 func (e *Env) opencodeSpec(a agent, s *Session) engine.LaunchSpec {
 	conf := e.setting(s)
 	if a.coord { // no deny list, no tool taken away
@@ -239,7 +236,7 @@ func (e *Env) opencodeSpec(a agent, s *Session) engine.LaunchSpec {
 // installPlugins writes the plugins under HIVE_DIR, like the settings files of Claude Code
 // drones: on every start, so they are always this binary's.
 func (e *Env) installPlugins() error {
-	if _, err := opencode.InstallPlugin(e.Machine.Dir); err != nil {
+	if err := opencode.InstallPlugin(e.Machine.Dir); err != nil {
 		return err
 	}
 	// Each plugin finds hook.ts beside it.

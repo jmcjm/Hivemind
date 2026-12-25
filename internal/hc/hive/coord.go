@@ -50,8 +50,7 @@ func (e *Env) creed() string {
 	return withSlot(strings.TrimRight(coordCreed, "\n"), more)
 }
 
-// coordSettings are the coordinator's settings beside its hooks, as today's coord-settings.json
-// has them. The window is also set in env: a CLAUDE_CODE_AUTO_COMPACT_WINDOW inherited from the
+// coordSettings are the coordinator's settings beside its hooks. The window is also set in env: a CLAUDE_CODE_AUTO_COMPACT_WINDOW inherited from the
 // core's environment beats the autoCompactWindow key, the settings' env beats both. Idle
 // compaction waits for the guard's threshold, so the state is saved before any compaction.
 func coordSettings() map[string]any {
@@ -77,8 +76,8 @@ func (e *Env) coordPrompt() (string, error) {
 }
 
 // siteDirs are where the owner's style files are looked for: the front's coordinator home in
-// hc-hive, then in today's hive, then the default front's in the same order, so one copy serves
-// both hives and a front's own file beats the common one.
+// hc-hive, then in the classic hive's directory, then the default front's in the same order: a front's own file beats
+// the common one.
 func (e *Env) siteDirs() []string {
 	var out []string
 	seen := map[string]bool{}
@@ -164,7 +163,7 @@ func writeHookJSON(w io.Writer, v any) {
 }
 
 // contextGuard is the Stop hook that asks for the state to be saved once per epoch before
-// auto-compaction: today's coord-context-guard, with its state in the front's directory.
+// auto-compaction, with its state in the front's directory.
 func (e *Env) contextGuard(stdin io.Reader, stdout io.Writer) int {
 	cfg, err := config.LoadEnv(func(k string) (string, bool) {
 		if k == "HIVE_DIR" {
@@ -332,9 +331,9 @@ func regularFile(p string) bool {
 	return err == nil && fi.Mode().IsRegular()
 }
 
-// markDir leaves hc-hive's marker in its data directory, by which today's hive refuses to act on
-// it when an hc-hive session passes it on as HIVE_DIR. Never in a directory of today's hive, which
-// a HIVE_DIR exported for today's hive would otherwise make hc-hive's: the shared one, or any
+// markDir leaves hc-hive's marker in its data directory, by which a classic hive refuses to act on
+// it when an hc-hive session passes it on as HIVE_DIR. Never in a directory of a classic hive, which
+// a HIVE_DIR exported for that one would otherwise make hc-hive's: the shared one, or any
 // other that holds a swarm of herdr panes.
 func (e *Env) markDir() {
 	fi, err := os.Stat(e.Machine.Dir)

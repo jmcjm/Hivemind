@@ -27,7 +27,7 @@ const testedHC = "0.1.23"
 const panelRecord = ".hc-hive-install"
 
 // RunHC is `hc-hive install`: the binary as ~/.local/bin/hc-hive, with the one it replaces kept as
-// hc-hive.prev, bash and zsh completion, the hive panel of the Herdr app where the app is set up,
+// hc-hive.prev, bash and zsh completion, the hc-hive panel of the Herdr app where the app is set up,
 // ~/.hc-hive if there is none, and the systemd units (hcunits.go). It reads Home, HiveDir, HCDir,
 // Exe, AfterBinary, Plugins, Completion, Systemctl, Zsh, Getenv, Out and Err.
 //

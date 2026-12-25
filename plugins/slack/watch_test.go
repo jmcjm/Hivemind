@@ -216,7 +216,7 @@ func TestNothingToWatch(t *testing.T) {
 	e.eq(fi.Mode().Perm(), os.FileMode(0o700), "state directory mode")
 }
 
-// The plugin as hive runs it: the manifest, the job, the command and the text, through the exec
+// The plugin as hc-hive runs it: the manifest, the job, the command and the text, through the exec
 // protocol.
 func TestExecProtocol(t *testing.T) {
 	e := newEnv(t)
@@ -251,7 +251,7 @@ func TestExecProtocol(t *testing.T) {
 	}
 	e.replay(`{"results":[{"key":"D1","ok":true,"messages":[{"user":"U2","ts":"` + e.ts(-5) + `","text":"hi"}]}]}`)
 	if rc, out, _ := serve("watch", "--dry-run"); rc != 0 || out != "SLACK: Bob hi\n["+localMinute(fts(e.ts(-5)))+"] U2 — channel D1, ts "+e.ts(-5)+"\nhi\n---\n" {
-		t.Fatalf("hive slack watch --dry-run: rc %d %q", rc, out)
+		t.Fatalf("hc-hive slack watch --dry-run: rc %d %q", rc, out)
 	}
 	if rc, _, _ := serve("bogus"); rc != 2 {
 		t.Fatalf("unknown command: rc %d", rc)

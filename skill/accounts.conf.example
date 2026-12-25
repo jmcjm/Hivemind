@@ -27,7 +27,7 @@
 #
 # The accounts below are examples — replace them with your own.
 
-max_age = 10                                        # minutes a /usage measurement stays good for a spawn
+max_age = 10                                        # minutes a /usage measurement stays good for a new drone
 
 account alt      prio=1  week_threshold=80          # ~/.claude-alt: taken first, up to 80% of its week
 account default  prio=2  week_threshold=60  hard    # ~/.claude: the human works here — never past 60%

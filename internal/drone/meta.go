@@ -14,7 +14,7 @@ import (
 )
 
 // Meta is a drone's meta.json. Every member is kept, in file order, including the ones this
-// version of hive does not know (plugins' keys, keys of a newer hive), and written back with it.
+// version of hc-hive does not know (plugins' keys, keys of a newer hc-hive), and written back with it.
 //
 // hc-hive's own keys are the members of its Session; clickup_task, modules and impact are ClickUp's.
 type Meta struct {

@@ -53,10 +53,10 @@ func (e *ctEnv) frontTag() (string, error) {
 	return t, nil
 }
 
-// Command runs `hive ct …`: args are hive-clickup's arguments, "ct" first.
+// Command runs `hc-hive ct …`: args are hive-clickup's arguments, "ct" first.
 func (p *Plugin) Command(ctx context.Context, args []string) int {
 	if len(args) == 0 || args[0] != "ct" {
-		fmt.Fprintln(p.Stderr, commands("usage: hive ct <command> … (hive ct help)"))
+		fmt.Fprintln(p.Stderr, "usage: hc-hive ct <command> … (hc-hive ct help)")
 		return 2
 	}
 	args = args[1:]
@@ -97,7 +97,7 @@ func (p *Plugin) Command(ctx context.Context, args []string) int {
 	} else {
 		tpl = "## " + strings.ReplaceAll(tpl, "|", " / ## ")
 	}
-	fmt.Fprintf(p.Stdout, commands(ctHelp), filepath.Join(p.HiveDir, "clickup"), tpl)
+	fmt.Fprintf(p.Stdout, ctHelp, filepath.Join(p.HiveDir, "clickup"), tpl)
 	if sub == "" || sub == "help" || sub == "-h" || sub == "--help" {
 		return 0
 	}
@@ -107,37 +107,37 @@ func (p *Plugin) Command(ctx context.Context, args []string) int {
 // ctCommands are the ct subcommands; each gets its arguments after the subcommand's name.
 var ctCommands = map[string]func(e *ctEnv, args []string) error{}
 
-const ctHelp = `hive ct — the swarm's ClickUp tasks (configured in config and taxonomy.tsv in %s).
+const ctHelp = `hc-hive ct — the swarm's ClickUp tasks (configured in config and taxonomy.tsv in %s).
 Every task has one front, one area and at least one module.
-  hive ct find <words> [--module M] [--area A] [--front F] [--closed]   candidates by name
-  hive ct new --area A --module M[,M] --name "..." --desc FILE|--desc-text TEXT [--type T] [--parent ID]
+  hc-hive ct find <words> [--module M] [--area A] [--front F] [--closed]   candidates by name
+  hc-hive ct new --area A --module M[,M] --name "..." --desc FILE|--desc-text TEXT [--type T] [--parent ID]
               [--status S] [--not-dup ID,...]   create in the caller's front; refuses while similar
                                       tasks exist and without a description, written in sections:
                                       %s
-  hive ct show <id>                   status, tags, parent, subtasks, PRs, description, latest comments
-  hive ct set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text TEXT] [--area A]
+  hc-hive ct show <id>                   status, tags, parent, subtasks, PRs, description, latest comments
+  hc-hive ct set <id> [--status S] [--comment TEXT|@FILE] [--desc FILE|--desc-text TEXT] [--area A]
               [--module +M,-M] [--type T|none] [--parent ID] [--front F]   --desc replaces the
                                       description; --front hands the task to another front
-  hive ct check --module M[,M] [--impact M[,M]] [--task ID]   collisions with tasks in progress
-  hive ct apply <file.tsv> [--yes]    bulk changes (id, front, area, modules, parent, current status,
+  hc-hive ct check --module M[,M] [--impact M[,M]] [--task ID]   collisions with tasks in progress
+  hc-hive ct apply <file.tsv> [--yes]    bulk changes (id, front, area, modules, parent, current status,
                                       new status, comment); a dry run unless --yes
-  hive ct stale [--yes]               tasks left lying in testing or on hold (rules in the config);
+  hc-hive ct stale [--yes]               tasks left lying in testing or on hold (rules in the config);
                                       a dry run unless --yes, a person's task only listed
-  hive ct todo <id> "<item>" [--checklist NAME]   an item on the task's checklist (created if missing)
-  hive ct sync                       refresh the cache, create the taxonomy's missing tags
-  hive ct sync --dry-run             every write clickup-sync would make now (ClickUp requests,
+  hc-hive ct todo <id> "<item>" [--checklist NAME]   an item on the task's checklist (created if missing)
+  hc-hive ct sync                       refresh the cache, create the taxonomy's missing tags
+  hc-hive ct sync --dry-run             every write clickup-sync would make now (ClickUp requests,
                                       letters, state file lines), printed; nothing is written
-  hive ct ack <drone> --manual "<reason>"   a report clickup-sync could not apply, settled by hand
-  hive ct decision new --name "<question>" [--task ID] [--desc FILE] [--front F]
+  hc-hive ct ack <drone> --manual "<reason>"   a report clickup-sync could not apply, settled by hand
+  hc-hive ct decision new --name "<question>" [--task ID] [--desc FILE] [--front F]
                                       a decision the owner is asked for, on the decision list,
-                                      numbered D-<n> by hive
-  hive ct decision answer <D-n|id> --comment TEXT|@FILE   the answer, noted on the linked task too
+                                      numbered D-<n> by hc-hive
+  hc-hive ct decision answer <D-n|id> --comment TEXT|@FILE   the answer, noted on the linked task too
                                       (from waiting or info)
-  hive ct decision info <D-n|id> [--add TEXT|@FILE] [--desc FILE]   what the owner asked to add to a
+  hc-hive ct decision info <D-n|id> [--add TEXT|@FILE] [--desc FILE]   what the owner asked to add to a
                                       decision in info, appended to its description as a section
                                       (--comment: the old name of --add); --desc replaces the
                                       description; one line of a comment; back to waiting
-  hive ct decision list [--front F|--all] [--open|--info]   the caller's front's decisions, oldest first;
+  hc-hive ct decision list [--front F|--all] [--open|--info]   the caller's front's decisions, oldest first;
                                       --open waiting and info, --info only those the owner wants more on
-  hive ct decision number [--yes]     numbers the decisions without a number; a dry run unless --yes
+  hc-hive ct decision number [--yes]     numbers the decisions without a number; a dry run unless --yes
 `

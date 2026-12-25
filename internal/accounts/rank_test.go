@@ -60,7 +60,7 @@ account default  prio=2  week_threshold=80  hard
 `
 
 // The selection cases of tests/accounts: the first account of the ranking with its reason, as
-// `hive accounts --pick` prints it ("<name> — <reason>"), or the refusal when nothing is selectable.
+// `hc-hive accounts --pick` prints it ("<name> — <reason>"), or the refusal when nothing is selectable.
 func TestRank(t *testing.T) {
 	cases := []struct {
 		name    string

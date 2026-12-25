@@ -30,7 +30,7 @@ type TurnHolder interface {
 }
 
 // UsageReader is an engine whose accounts report their limits themselves (codex: its app-server),
-// without a model turn. hive accounts measures an account of that engine through it.
+// without a model turn. hc-hive accounts measures an account of that engine through it.
 type UsageReader interface {
 	// Usage reads the limits of the account whose directory is accountDir. An account the engine
 	// is logged out of is an error that wraps ErrLoggedOut; any other error leaves the account blind.
@@ -82,7 +82,7 @@ type LaunchSpec struct {
 	HiveBin string
 	// Coordinator marks the start of a swarm's coordinator, not of a drone.
 	Coordinator bool
-	// Conf reads a hive setting (hive.conf, environment wins); nil reads nothing.
+	// Conf reads a hc-hive setting (hive.conf, environment wins); nil reads nothing.
 	Conf func(key string) (string, bool)
 }
 
@@ -103,7 +103,7 @@ func DisallowedTools(conf func(key string) (string, bool)) []string {
 	return out
 }
 
-// Setting is the spec's hive setting key, ok false when unset or when the spec carries no Conf.
+// Setting is the spec's hc-hive setting key, ok false when unset or when the spec carries no Conf.
 func (s LaunchSpec) Setting(key string) (string, bool) {
 	if s.Conf == nil {
 		return "", false

@@ -26,7 +26,7 @@ func (s *Str) UnmarshalJSON(b []byte) error {
 	return nil
 }
 
-// Task is a ClickUp task, the fields hive reads.
+// Task is a ClickUp task, the fields hc-hive reads.
 type Task struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`

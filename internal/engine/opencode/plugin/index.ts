@@ -1,26 +1,26 @@
 // hive-drone: the opencode plugin of an opencode drone. It turns the drone's session events into
-// the signals a Claude Code drone sends from its hook settings, and hands each one to the hive
-// core as `hive hook drone-event <turn|decision|failed|session-start> --engine opencode` with a
-// JSON payload on stdin: {"message", "session_id", "subagent", "tokens"}. opencode, not hive, makes
+// the signals a Claude Code drone sends from its hook settings, and hands each one to
+// hc-hive as `hc-hive hook drone-event <turn|decision|failed|session-start> --engine opencode` with a
+// JSON payload on stdin: {"message", "session_id", "subagent", "tokens"}. opencode, not hc-hive, makes
 // the drone's session; session-start reports its id once, the first time the root session shows,
 // and the core records it in meta.json for revive. The core builds the subject, reads the
 // report, honours .mute and sends the letter; nothing of the swarm protocol lives here.
 //
-// hive install writes this file from the hive binary into $HIVE_DIR/engines/opencode/hive-drone/,
-// and spawn lists that directory in the drone's OPENCODE_CONFIG_CONTENT. Outside a drone
+// hc-hive writes this file into $HIVE_DIR/engines/opencode/hive-drone/ before each start of an opencode
+// drone, and lists that directory in the drone's OPENCODE_CONFIG_CONTENT. Outside a drone
 // (HIVE_DRONE unset) the plugin does nothing. The drone's model comes from the same config: on
 // opencode 2.5 a new session takes the configured model over the one the TUI remembers, so the
 // plugin does not pin it.
 import { Plugin } from "@opencode/plugin"
 import { spawn } from "node:child_process"
 
-// The path of the hive that spawned the drone; the pane's PATH is the herdr server's.
-const hive = process.env.HIVE_BIN || "hive"
+// The path of the hc-hive that started the drone.
+const hive = process.env.HIVE_BIN || "hc-hive"
 
 type Tokens = { input: number; output: number; reasoning: number; cache: { read: number; write: number } }
 type Kind = "turn" | "decision" | "failed" | "session-start"
 
-// signal runs the core entry and never waits for it: a slow hive must not hold back the next event.
+// signal runs the core entry and never waits for it: a slow hc-hive must not hold back the next event.
 const signal = (kind: Kind, payload: { message: string; session_id: string; subagent: boolean; tokens?: Tokens }) => {
   try {
     const child = spawn(hive, ["hook", "drone-event", kind, "--engine", "opencode"], {
@@ -31,7 +31,7 @@ const signal = (kind: Kind, payload: { message: string; session_id: string; suba
     child.stdin.on("error", () => {})
     child.stdin.end(JSON.stringify(payload))
   } catch {
-    // a missing hive must not take the session down
+    // a missing hc-hive must not take the session down
   }
 }
 

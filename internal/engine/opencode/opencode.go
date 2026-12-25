@@ -9,9 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -42,9 +40,7 @@ var LatestVerified = [2]int{2, 5}
 
 var versionRE = regexp.MustCompile(`(\d+)\.(\d+)\.(\d+)`)
 
-// Check needs opencode on PATH in a version that has the flags the launch uses, and the hive-drone
-// plugin installed in the version this hive ships: without the plugin a drone runs but never
-// mails the coordinator.
+// Check needs opencode on PATH in a version that has the flags the launch uses.
 func (Engine) Check(ctx context.Context) error {
 	v, text, err := version(ctx)
 	if err != nil {
@@ -53,16 +49,7 @@ func (Engine) Check(ctx context.Context) error {
 	if cmp(v, MinVersion) < 0 {
 		return fmt.Errorf("opencode %s is too old for a drone — %d.%d.%d or newer is needed", text, MinVersion[0], MinVersion[1], MinVersion[2])
 	}
-	return checkPlugin(hiveDir())
-}
-
-// hiveDir is HIVE_DIR as the hive config reads it: the environment's value, or $HOME/.herdr-hive.
-func hiveDir() string {
-	if d := os.Getenv("HIVE_DIR"); d != "" {
-		return d
-	}
-	home, _ := os.UserHomeDir()
-	return filepath.Join(home, ".herdr-hive")
+	return nil
 }
 
 // version is `opencode --version` as numbers and as printed.
@@ -105,7 +92,7 @@ func newerWarning(ctx context.Context) string {
 	if err != nil || cmp(v, [3]int{LatestVerified[0], LatestVerified[1], 1 << 30}) <= 0 {
 		return ""
 	}
-	return fmt.Sprintf("opencode %s is newer than the %d.%d line hive was verified on — if the drone sends no letters or hive says it to a half-typed prompt, its events or input box changed", text, LatestVerified[0], LatestVerified[1])
+	return fmt.Sprintf("opencode %s is newer than the %d.%d line hc-hive was verified on — if the drone sends no letters, its events changed", text, LatestVerified[0], LatestVerified[1])
 }
 
 // modelRE is <providerID>/<modelID>, split at the first '/': the model id may hold more of them

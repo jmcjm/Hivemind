@@ -9,10 +9,8 @@ import (
 
 // ReplaceBinary installs the executable src at dst without ever writing into dst: src is copied
 // to a temporary file next to dst, made executable, synced, and renamed over dst. A process
-// running the old dst (a long hive watch) keeps the old inode and runs on; the next start gets
-// the new file. Writing into a running executable would fail with ETXTBSY anyway, and for the
-// bash hive, read lazily by its interpreter, an in-place write would make a running watcher go
-// on at a byte offset in the new text.
+// running the old dst (an ear that listens) keeps the old inode and runs on; the next start gets the new
+// file. Writing into a running executable would fail with ETXTBSY anyway.
 //
 // Nothing happens when src is dst itself (through symlinks) or when dst already holds the same
 // bytes with an executable mode; changed reports whether dst was replaced.

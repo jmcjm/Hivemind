@@ -1,5 +1,5 @@
 #!/bin/sh
-# hive-echo — the test plugin of hive's plugin API. It speaks exec protocol v1
+# hive-echo — the test plugin of hc-hive's plugin protocol. It speaks exec protocol v1
 # (docs/plugin-protocol.md) and exercises every capability: command, gate, event, job, text.
 # Its name is its file name without "hive-", so a copy named hive-stray is plugin "stray".
 #
@@ -9,7 +9,7 @@
 #   brief contains "echo: warn"    → verdict warn
 #   brief contains "echo: hang"    → no answer (sleeps), for the gate's time budget
 #   brief contains "echo: garbage" → a reply that is not JSON
-#   brief contains "echo: hijack"  → pass, with meta keys that belong to hive
+#   brief contains "echo: hijack"  → pass, with meta keys that belong to hc-hive
 #   anything else                  → pass, meta echo_task + echo_rules, a report section
 #   ECHO_GATE_TIMEOUT              → the gate timeout its manifest declares (default 5s)
 #   ECHO_GATE_FAILURE              → gate_failure in its manifest (default: unset, refuse)
@@ -47,8 +47,8 @@ manifest)
  "commands":["$name","$name-x"],
  "jobs":[{"name":"tick","calendar":["*:0/5","Mon *-*-* 07:00"],"timeout":"30s"},
          {"name":"sleepy","calendar":["daily"],"timeout":"1s"}],
- "events":["drone.spawned","task.assigned","drone.turn_ended","drone.decision","drone.moved","drone.killed","drone.renamed","mail.read"],
- "text_slots":["drone.system_prompt","drone.disallowed_tools","brief.report_protocol","brief.footer","coord.creed","coord.compact_brief","skill.doc"],
+ "events":["drone.spawned","task.assigned","drone.turn_ended","drone.moved","drone.renamed"],
+ "text_slots":["drone.system_prompt","brief.report_protocol","brief.footer","coord.creed","coord.compact_brief","skill.doc"],
  "mail_labels":{"ECHO:":"ECHO"},
  "timeouts":{"gate":"${ECHO_GATE_TIMEOUT:-5s}","event":"5s","text":"2s"}$failure}
 EOF
@@ -83,10 +83,7 @@ job)
   esac
   ;;
 text)
-  case $arg in
-    drone.disallowed_tools) echo "EchoTool,OtherTool" ;;
-    *) printf 'ECHO TEXT %s\n' "$arg" ;;
-  esac
+  printf 'ECHO TEXT %s\n' "$arg"
   ;;
 *)
   echo "$name: unknown op $op" >&2

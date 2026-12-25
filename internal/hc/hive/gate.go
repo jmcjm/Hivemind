@@ -12,12 +12,12 @@ import (
 func (e *Env) Gate() *gate.Gate {
 	cp, _ := e.SharedCfg.Get("HIVE_GATE_CAPACITY")
 	os.MkdirAll(e.Shared.Dir, 0o777) // the lock is a file in it; never makes the classic directory again
-	return &gate.Gate{Machine: e.Shared, Who: e.gateWho(), Capacity: cp, Out: e.Out, Err: e.Err, Now: e.Now, Prog: "hc-hive",
+	return &gate.Gate{Machine: e.Shared, Who: e.gateWho(), Capacity: cp, Out: e.Out, Err: e.Err, Now: e.Now,
 		Locate: func() paths.Machine { return gatePaths(e.Shared, e.Classic.Dir) }}
 }
 
 // gateWho is the caller as the gate log names it: the drone, else the coordinator as hc-coord,
-// so it never releases the window of today's coordinator, logged as coord.
+// so it never releases the window of a classic hive's coordinator, logged as coord.
 func (e *Env) gateWho() string {
 	if d := e.Getenv("HIVE_DRONE"); d != "" {
 		return d

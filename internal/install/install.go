@@ -1,5 +1,5 @@
 // Package install puts hc-hive on a machine: `hc-hive install` (RunHC), with the takeover of what a classic
-// hive left there (TakeOver).
+// hc-hive left there (TakeOver).
 //
 // Every write goes through a temporary file and a rename and happens only when the content differs, so a
 // second run changes nothing.

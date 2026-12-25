@@ -383,7 +383,7 @@ func (e *Env) turnLetter(name string, failed bool, why string) {
 	}
 }
 
-// keepReport copies drone name's report to the place HIVE_REPORT_ARCHIVE names ({hive}, {front} and
+// keepReport copies drone name's report to the place HIVE_REPORT_ARCHIVE names ({hc-hive}, {front} and
 // {drone} in it are filled in), where it outlives the drone's directory, and returns what the letter
 // about the report has to add: nothing, or why there is no copy.
 func (e *Env) keepReport(name string) string {
@@ -453,7 +453,7 @@ func (e *Env) withPluginNotes(name, subject string) string {
 
 // withContextNote names the context limit in a turn letter once the guard has warned: the held
 // turn's handoff ("context limit 600k (context ~612k): handoff (report: BLOCKED)"), or beside the
-// report of a drone that had reported before the limit. As today's hive's drone letters say it.
+// report of a drone that had reported before the limit.
 func withContextNote(dir, subject string) string {
 	var st struct {
 		Tokens   int64 `json:"tokens"`

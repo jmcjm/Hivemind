@@ -71,10 +71,9 @@ func (s *Sessions) KillAll() {
 	wg.Wait()
 }
 
-// OnSignal makes TERM, INT and HUP kill the open sessions, run cleanup (may be nil) and end the
-// process with 128+signal, as the bash hive's EXIT traps did. Sessions orphaned by SIGKILL are
-// collected by Sweep at the next measurement. The returned function stops the handling.
-func (s *Sessions) OnSignal(cleanup func()) (stop func()) {
+// OnSignal makes TERM, INT and HUP kill the open sessions and end the process with
+// 128+signal. Sessions orphaned by SIGKILL are collected by Sweep at the next measurement. The returned function stops the handling.
+func (s *Sessions) OnSignal() (stop func()) {
 	ch := make(chan os.Signal, 1)
 	signal.Notify(ch, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	quit := make(chan struct{})
@@ -82,9 +81,6 @@ func (s *Sessions) OnSignal(cleanup func()) (stop func()) {
 		select {
 		case sig := <-ch:
 			s.KillAll()
-			if cleanup != nil {
-				cleanup()
-			}
 			os.Exit(128 + int(sig.(syscall.Signal)))
 		case <-quit:
 		}
@@ -105,7 +101,7 @@ func SessionName(pid int, label string) string {
 	return "hive-usage-" + strconv.Itoa(pid) + "-" + label
 }
 
-// Options tune Capture. The zero value is what hive uses.
+// Options tune Capture. The zero value is what hc-hive uses.
 type Options struct {
 	Poll   time.Duration // between two looks at the screen; default 1 s
 	Settle time.Duration // after the prompt shows, before /usage is typed; default 2 s
@@ -141,7 +137,7 @@ func Capture(sessions *Sessions, t Target, timeout int, cwd string, o Options) R
 	// 120 rows: the limit sections sit under the plugin list, and a longer list must not push them
 	// off the captured screen.
 	if errs, err := run("new-session", "-d", "-s", ses, "-x", "200", "-y", "120", "-c", cwd,
-		"env -u CLAUDECODE -u HIVE_DRONE -u HERDR_HIVE_ROLE -u HERDR_PANE_ID "+accEnv+" claude"); err != nil {
+		"env -u CLAUDECODE -u HIVE_DRONE "+accEnv+" claude"); err != nil {
 		res.Errs = append(res.Errs, errs...)
 		res.Code = 1
 		return res
@@ -152,7 +148,7 @@ func Capture(sessions *Sessions, t Target, timeout int, cwd string, o Options) R
 		out := capture(target)
 		switch {
 		case strings.Contains(out, "Yes, I trust this folder"):
-			return failf(1, "hive: usage: %s is not a trusted folder for account '%s'", cwd, t.Label)
+			return failf(1, "hc-hive: usage: %s is not a trusted folder for account '%s'", cwd, t.Label)
 		case strings.Contains(out, "Select login method"):
 			// A credentials file with a dead token: Claude Code opens on the login selector, whose
 			// cursor is the same ❯ as the prompt. Typing /usage into it would start a login.
@@ -160,7 +156,7 @@ func Capture(sessions *Sessions, t Target, timeout int, cwd string, o Options) R
 			if t.ConfigDir != "" {
 				env = "CLAUDE_CONFIG_DIR=" + t.ConfigDir + " "
 			}
-			return failf(3, "hive: account '%s' is logged out (Claude Code opens on the login screen) — run: %sclaude   (then /login)", t.Label, env)
+			return failf(3, "hc-hive: account '%s' is logged out (Claude Code opens on the login screen) — run: %sclaude   (then /login)", t.Label, env)
 		}
 		if strings.Contains(out, "❯") {
 			break
@@ -168,7 +164,7 @@ func Capture(sessions *Sessions, t Target, timeout int, cwd string, o Options) R
 		time.Sleep(o.Poll)
 	}
 	if i >= timeout {
-		return failf(1, "hive: usage: claude did not start in %ds", timeout)
+		return failf(1, "hc-hive: usage: claude did not start in %ds", timeout)
 	}
 	time.Sleep(o.Settle)
 	errs, _ := run("send-keys", "-t", target, "/usage")
@@ -193,7 +189,7 @@ func Capture(sessions *Sessions, t Target, timeout int, cwd string, o Options) R
 		time.Sleep(o.Poll)
 	}
 	if i >= timeout {
-		return failf(1, "hive: usage: no /usage panel in %ds", timeout)
+		return failf(1, "hc-hive: usage: no /usage panel in %ds", timeout)
 	}
 	res.Panel = out + "\n"
 	return res
@@ -222,10 +218,10 @@ func run(args ...string) ([]string, error) {
 
 var sweepRE = regexp.MustCompile(`^hive-usage-([0-9]+)(-[a-z0-9_-]+)?$`)
 
-// Sweep kills the measurement sessions of hive processes that no longer exist. A hive killed by
+// Sweep kills the measurement sessions of hc-hive processes that no longer exist. A hc-hive killed by
 // SIGKILL runs no clean-up, and its throwaway Claude Code sessions would sit in tmux for good. The
 // pid in the session name says whose it is; the session of a live process is a measurement in
-// progress. A name without an account is how hive named its session before accounts
+// progress. A name without an account is how hc-hive named its session before accounts
 // existed.
 func Sweep() {
 	out, err := exec.Command("tmux", "list-sessions", "-F", "#{session_name}").Output()

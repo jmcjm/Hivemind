@@ -40,7 +40,7 @@ type droneEngine interface {
 	ready(e *Env, name string, o TaskOptions) error
 	// account is where a new drone starts: the account's label and its config dir.
 	account(e *Env, name string, o TaskOptions) (label, dir string, err error)
-	// settings are the hive settings an agent takes only when it starts, as this task finds them;
+	// settings are the hc-hive settings an agent takes only when it starts, as this task finds them;
 	// nil for an engine without any. They are recorded and hold for every later start.
 	settings(e *Env) map[string]string
 	// start prepares a new drone's files and returns its terminal's command and environment. It
@@ -51,7 +51,7 @@ type droneEngine interface {
 	revive(e *Env, s *Session, o ReviveOptions) (launch, error)
 	// waitsForBrief reports whether s is not on record as having taken its brief.
 	waitsForBrief(s *Session) bool
-	// events is today's engine that reads the agent's hook events (droneEvent), nil for none, and
+	// events is what reads the agent's hook events (droneEvent), nil for none, and
 	// whether the session they name is the drone's: the agent makes its id, not task.
 	events() (eng engine.Engine, namesSession bool)
 }

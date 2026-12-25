@@ -131,7 +131,7 @@ func (r *Registry) write(rows []Row, began time.Time) error {
 	return err
 }
 
-// noteWrite brings a task's row up to date with a write hive just made, so that 'ct find' does not
+// noteWrite brings a task's row up to date with a write hc-hive just made, so that 'ct find' does not
 // show the old value until the cache is next refreshed. The cache keeps its time: the next catch-up
 // still asks ClickUp for everything changed since. The rows and the time come from one opening, as
 // in Catchup. A dry run wrote nothing; without a cache, or without the task in it, there is nothing
@@ -390,6 +390,6 @@ func PrintRows(w io.Writer, rows []Row) {
 // say writes a diagnostic line, prefixed as every one of the plugin's.
 func say(w io.Writer, format string, a ...any) {
 	if w != nil {
-		fmt.Fprintf(w, "clickup: "+commands(format)+"\n", a...)
+		fmt.Fprintf(w, "clickup: "+format+"\n", a...)
 	}
 }

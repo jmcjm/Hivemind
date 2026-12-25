@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"strings"
 	"syscall"
 )
@@ -19,7 +18,7 @@ import (
 // used only when the manifest declares the matching capability.
 type Plugin struct {
 	Manifest Manifest
-	// Command runs `hive <command> args…`: args are the plugin's argv after its name (git style).
+	// Command runs `hc-hive <command> args…`: args are the plugin's argv after its name (git style).
 	// It returns the exit status.
 	Command func(ctx context.Context, args []string) int
 	// CheckBrief answers a brief check.
@@ -36,7 +35,7 @@ type Plugin struct {
 //
 //	func main() { os.Exit(hiveplugin.Serve(p)) }
 //
-// The context it hands on ends on SIGTERM or SIGINT: hive sends SIGTERM when an op runs out of
+// The context it hands on ends on SIGTERM or SIGINT: hc-hive sends SIGTERM when an op runs out of
 // time.
 func Serve(p Plugin) int {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
@@ -48,7 +47,7 @@ func Serve(p Plugin) int {
 func ServeArgs(ctx context.Context, p Plugin, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || args[0] != "hive-plugin" {
 		if p.Command == nil {
-			fmt.Fprintf(stderr, "hive-%s: a hive plugin — hive runs it\n", p.Manifest.Name)
+			fmt.Fprintf(stderr, "hive-%s: a plugin of hc-hive, which runs it\n", p.Manifest.Name)
 			return 2
 		}
 		return p.Command(ctx, args)
@@ -135,25 +134,15 @@ func ServeArgs(ctx context.Context, p Plugin, args []string, stdin io.Reader, st
 	return fail(errors.New("unknown op"))
 }
 
-// hiveBin is the hive binary a plugin calls back: HIVE_BIN, which hive sets for every op, else
-// hive on PATH.
+// hiveBin is the program a plugin calls back: HIVE_BIN, which hc-hive sets for every op, else hc-hive on PATH.
 func hiveBin() string {
 	if b := os.Getenv("HIVE_BIN"); b != "" {
 		return b
 	}
-	return "hive"
+	return "hc-hive"
 }
 
-// Program is the name of the program that runs the plugin, for the commands a plugin names in its
-// texts: "hc-hive" or "hive".
-func Program() string {
-	if filepath.Base(hiveBin()) == "hc-hive" {
-		return "hc-hive"
-	}
-	return "hive"
-}
-
-// Send mails to through `hive send`, as sender from, in front (empty: the default front, or
+// Send mails to through `hc-hive send`, as sender from, in front (empty: the default front, or
 // HIVE_FRONT). It returns an error when the letter was not delivered to every target: a plugin
 // advances its own markers only after a nil error.
 func Send(ctx context.Context, from, front, to, subject, body string) error {
@@ -167,23 +156,23 @@ func Send(ctx context.Context, from, front, to, subject, body string) error {
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("hive send %s: %v: %s", to, err, strings.TrimSpace(errb.String()))
+		return fmt.Errorf("hc-hive send %s: %v: %s", to, err, strings.TrimSpace(errb.String()))
 	}
 	return nil
 }
 
-// State reads the swarm through `hive state --json`.
+// State reads the swarm through `hc-hive state --json`.
 func State(ctx context.Context) (Swarm, error) {
 	cmd := exec.CommandContext(ctx, hiveBin(), "state", "--json")
 	var errb bytes.Buffer
 	cmd.Stderr = &errb
 	out, err := cmd.Output()
 	if err != nil {
-		return Swarm{}, fmt.Errorf("hive state: %v: %s", err, strings.TrimSpace(errb.String()))
+		return Swarm{}, fmt.Errorf("hc-hive state: %v: %s", err, strings.TrimSpace(errb.String()))
 	}
 	var s Swarm
 	if err := json.Unmarshal(out, &s); err != nil {
-		return Swarm{}, fmt.Errorf("hive state: %v", err)
+		return Swarm{}, fmt.Errorf("hc-hive state: %v", err)
 	}
 	return s, nil
 }

@@ -42,7 +42,7 @@ func coordProtocol(front string) string {
 Swarm mail reaches you as a 'HIVE-MAIL' line from hc-hive, not from the human; nothing is typed into your prompt, which belongs to the human.
 On HIVE-MAIL run 'hc-hive inbox', answer waiting drones first ('hc-hive send <drone> <subject> --body <text>'), then report to the human.
 A drone is started or given a new task with 'hc-hive task <name> <brief>' (a brief needs its boundaries); its report is <drone dir>/report.md.
-A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code, '--engine codex [--model <slug>]' on codex (its accounts are codex's own). The heavy-build gate is 'hc-hive gate status|queue', one queue with today's hive.
+A new drone lands on the Claude account with room in accounts.conf; '--account NAME' names one; '--engine opencode --model <provider>/<model>' starts it on opencode instead of Claude Code, '--engine codex [--model <slug>]' on codex (its accounts are codex's own). The heavy-build gate is 'hc-hive gate status|queue'.
 A drone on another machine of this core (hc machine ls): 'hc-hive task <name> <brief> --on <machine> --cwd <directory there>'. It sees only that machine's files: bring a repo with 'hc exec --on <machine> git clone …', a file with 'hc file write --on <machine> <path>'. Its report and letters come here as any other's; hc knows it as <machine>/<name>.
 Everything else is plain hc: 'hc ls --label hive.front=` + front + `' (your drones, nested under you), 'hc read <name>', 'hc kill <name>'. Never 'hc send' or 'hc keys' to a drone: write a letter.
 A drone that ends without a report sends you a 'died' letter; one whose agent died alone is revived by itself. 'hc-hive revive <name> [--account NAME]' brings a drone back in its conversation (after hc kill, or onto another account).
@@ -68,7 +68,7 @@ Swarm mail (the 'hc-hive' command, it is in PATH):
 - swarm: hc ls               (who is alive and what they are working on)
 When you see 'HIVE-MAIL' — immediately run 'hc-hive inbox' and handle its contents.
 Report questions and blockers via 'hc-hive send coord' — do not wait idly, nobody watches your terminal.
-Full test gates and heavy builds: 'hc-hive gate enter '<what, ~N min>'' and 'hc-hive gate release' (one queue with today's hive; where a brief says 'hive gate', use 'hc-hive gate').`
+Full test gates and heavy builds: 'hc-hive gate enter '<what, ~N min>'' and 'hc-hive gate release'.`
 }
 
 // taskPrompt is the one line that points a drone at its brief.
@@ -130,7 +130,7 @@ func (e *Env) effort(key string) (string, error) {
 	return v, nil
 }
 
-// CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of
+// CoordStart starts the front's coordinator in a terminal of its own, placed in a "hc-hive" space of
 // the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
 // alone. One that was lost (its terminal fell back to a bare shell, because the core does not
 // resume a program lost within 10 s of its start, or ended other than by hc kill) comes back in
@@ -597,8 +597,8 @@ func mustRead(p string) []byte {
 // Task gives drone name a brief: the one command that makes and feeds drones. A drone that does
 // not run is started with the brief as the positional prompt of its command line, as a child of
 // the coordinator; a running one gets a task letter, which its ear turns into a wake-up. Either
-// way nothing is typed into a prompt. A brief without boundaries is refused as today's hive
-// refuses it, before anything changes.
+// way nothing is typed into a prompt. A brief without boundaries is refused before
+// anything changes.
 func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	if why := nameProblem(name); why != "" {
 		return Die("task: invalid drone name %q: %s — nothing changed", name, why)
@@ -606,8 +606,8 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 	if f, ok := e.droneFront(name); ok && f.Name != e.Front.Name {
 		return Die("task: drone %s belongs to front %s — drone names are unique across fronts (hc-hive --front %s task …)", name, f.Label(), f.Label())
 	}
-	if dir, ok := e.tuiDrone(name); ok {
-		return Die("task: drone name %s is taken by today's hive (%s) — the shared gate tells drones apart by name; pick another", name, dir)
+	if dir, ok := e.classicDrone(name); ok {
+		return Die("task: drone name %s is taken by the classic hive (%s) — the shared gate tells drones apart by name; pick another", name, dir)
 	}
 	text, err := readBrief(src, stdin)
 	if err != nil {
@@ -693,7 +693,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 			return err
 		}
 	}
-	// As today's hive: the site's slot file replaces the reporting protocol, the plugins' texts
+	// The site's slot file replaces the reporting protocol, the plugins' texts
 	// follow it, and the footer takes both.
 	custom, _ := brief.Slot(e.Machine.Dir, brief.SlotReportProtocol)
 	extra := append(e.pluginText(hiveplugin.SlotReportProtocol, name), verdict.ReportProtocol...)
@@ -828,7 +828,7 @@ func (e *Env) Task(name, src string, stdin io.Reader, o TaskOptions) error {
 				tracked = tracked || p[0] == "clickup_task"
 			}
 		}
-		// As today's hive: with ClickUp configured, a brief no gate tied to a task holds none, or
+		// With ClickUp configured, a brief no gate tied to a task holds none, or
 		// the turn-end sync would report this task's result to the previous task.
 		if _, err := os.Stat(filepath.Join(e.Machine.Dir, "clickup", "config")); err == nil && !tracked {
 			kv = append(kv, "clickup_task", "", "modules", "", "impact", "")

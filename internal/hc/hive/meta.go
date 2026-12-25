@@ -46,7 +46,7 @@ type Session struct {
 	// launcher builds the command line anew on every start.
 	Engine string `json:"engine,omitempty"`
 	Model  string `json:"model,omitempty"`
-	// Settings are the hive settings the agent was started with (a deny list, its rules), as its task
+	// Settings are the hc-hive settings the agent was started with (a deny list, its rules), as its task
 	// or coord-start found them in the environment or hive.conf: every later start, in whatever environment,
 	// takes them from here.
 	Settings map[string]string `json:"settings,omitempty"`

@@ -155,13 +155,13 @@ func isFresh(c *Conf, e Entry, now int64) bool {
 	return e.Measured && float64(now)-e.MeasuredAt.Float64() <= float64(c.MaxAge*60)
 }
 
-// Ranked is an account a spawn may take, with the reason the human reads.
+// Ranked is an account a new drone may take, with the reason the human reads.
 type Ranked struct {
 	Name   string
 	Reason string
 }
 
-// Rank is the accounts a spawn may take, best first. One ranking serves the pick and the table's
+// Rank is the accounts a new drone may take, best first. One ranking serves the pick and the table's
 // SELECTED mark, so the two cannot disagree on the same stored numbers.
 // Measured within max_age: under the threshold by priority, then over it and not hard, by
 // priority (last resort). Behind them the accounts without a fresh measurement (blind): by

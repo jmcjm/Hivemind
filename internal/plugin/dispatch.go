@@ -26,7 +26,7 @@ type Verdict struct {
 	ReportProtocol []string
 }
 
-// coreKeys are the meta.json keys hive itself writes and reads: where the drone lives, what it
+// coreKeys are the meta.json keys hc-hive itself writes and reads: where the drone lives, what it
 // runs, its session and its context limit. A plugin never sets them: a gate reply naming pane_id
 // would send every later say, task and kill of the drone to another pane.
 var coreKeys = map[string]bool{
@@ -35,7 +35,7 @@ var coreKeys = map[string]bool{
 	"adopted": true, "engine": true, "model": true, "effort": true, "ctx_limit": true,
 }
 
-// CoreKey reports whether meta.json key k is hive's own.
+// CoreKey reports whether meta.json key k is hc-hive's own.
 func CoreKey(k string) bool { return coreKeys[k] }
 
 // skipped: HIVE_SKIP_GATES names plugins whose gate is passed over (comma separated), for a
@@ -118,7 +118,7 @@ func (r *Registry) Gate(ctx context.Context, in BriefIn) Verdict {
 		keys := make([]string, 0, len(out.Meta))
 		for k := range out.Meta {
 			if CoreKey(k) {
-				v.Warnings = append(v.Warnings, fmt.Sprintf("plugin %s: meta key %s belongs to hive — ignored", p.Name(), k))
+				v.Warnings = append(v.Warnings, fmt.Sprintf("plugin %s: meta key %s belongs to hc-hive — ignored", p.Name(), k))
 				continue
 			}
 			keys = append(keys, k)
@@ -166,13 +166,13 @@ func (r *Registry) Emit(ctx context.Context, ev Event, warn io.Writer) []string 
 	for i, p := range sinks {
 		if errs[i] != nil {
 			if warn != nil {
-				fmt.Fprintf(warn, "hive: plugin %s: event %s: %v\n", p.Name(), ev.Event, errs[i])
+				fmt.Fprintf(warn, "hc-hive: plugin %s: event %s: %v\n", p.Name(), ev.Event, errs[i])
 			}
 			continue
 		}
 		if warn != nil && strings.TrimSpace(warnings[i]) != "" {
 			for _, l := range strings.Split(warnings[i], "\n") {
-				fmt.Fprintf(warn, "hive: plugin %s: %s\n", p.Name(), l)
+				fmt.Fprintf(warn, "hc-hive: plugin %s: %s\n", p.Name(), l)
 			}
 		}
 		if notes[i] != "" {

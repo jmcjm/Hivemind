@@ -1,4 +1,4 @@
-// Package hive is hc-hive: a swarm of Claude Code agents run by a coordinator in herdr-core (hc)
+// Package hc-hive is hc-hive: a swarm of Claude Code agents run by a coordinator in herdr-core (hc)
 // and the Herdr app.
 //
 // The coordinator runs in a terminal of its own; every drone runs in a terminal whose parent is

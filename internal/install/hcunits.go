@@ -11,8 +11,8 @@ import (
 	"github.com/jmcjm/Hivemind/internal/plugin"
 )
 
-// The names and first lines of hc-hive's units. Today's hive, which may be installed on the same
-// machine, names its own hive-* and finds them by another first line, so neither takes the other's.
+// The names and first lines of hc-hive's units. A classic hive on the same machine names its
+// own hive-* and finds them by another first line, so neither takes the other's.
 const (
 	hcUnitPrefix = "hc-hive-"
 	hcUnitMark   = "# hc-hive unit "       // + its name; the program's own

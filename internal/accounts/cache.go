@@ -59,7 +59,7 @@ func pyFloat(f float64) string { return pytext.FloatRepr(f) }
 
 // Entry is the cache's record of one account, with every field of the type the engine relies on.
 // A hand-edited field of the wrong type is dropped on load, so it ends as "no data", never as a
-// failure that refuses a spawn.
+// failure that refuses a start.
 type Entry struct {
 	// Measured is set when the entry holds a measurement: MeasuredAt and WeekPct then hold
 	// numbers, the rest may be nil. The session fields are nil when the panel had no session limit.
@@ -73,7 +73,7 @@ type Entry struct {
 	WeekText     *string
 	// Models are the weekly limits of single models (the panel's "Current week (Fable)"), in the
 	// panel's order. Information only: the ranking, the thresholds and the status never read
-	// them. Stored as "model_weeks", a field the bash hive and older Go hives ignore.
+	// them. Stored as "model_weeks", a field older versions ignore.
 	Models []ModelWeek
 
 	Error    *string // the last measurement failed, and why

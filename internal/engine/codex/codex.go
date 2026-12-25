@@ -61,7 +61,7 @@ func (Engine) Check(ctx context.Context) error {
 		return fmt.Errorf("codex %s is too old for a drone — %d.%d.%d or newer is needed", m[0], MinVersion[0], MinVersion[1], MinVersion[2])
 	}
 	if cmp(v[:2], MaxMinor[:]) > 0 && os.Getenv("HIVE_CODEX_VERSION_OK") != "1" {
-		return fmt.Errorf("codex %s is newer than the versions hive was verified on (up to %d.%d.x) — run tests/live/codex-smoke.sh, then set HIVE_CODEX_VERSION_OK=1", m[0], MaxMinor[0], MaxMinor[1])
+		return fmt.Errorf("codex %s is newer than the versions hc-hive was verified on (up to %d.%d.x) — HIVE_CODEX_VERSION_OK=1 in the environment starts it all the same", m[0], MaxMinor[0], MaxMinor[1])
 	}
 	help, err := exec.CommandContext(ctx, bin, "--help").Output()
 	if err != nil || !strings.Contains(string(help), hookTrustFlag) {

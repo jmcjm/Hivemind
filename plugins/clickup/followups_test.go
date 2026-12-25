@@ -23,7 +23,7 @@ import (
 // letter is one letter the plugin sent.
 type letter struct{ front, subject string }
 
-// followWorld is a parity world with a plugin around it: its letters are kept, hive state answers
+// followWorld is a parity world with a plugin around it: its letters are kept, hc-hive state answers
 // with state (an empty swarm by default) and its clients speak to base.
 type followWorld struct {
 	*parityWorld
@@ -115,7 +115,7 @@ func TestSyncCutShortSendsNoLetter(t *testing.T) {
 	}
 }
 
-// A failed 'hive state' is never passed over in silence: with ClickUp up the gate warns that the
+// A failed 'hc-hive state' is never passed over in silence: with ClickUp up the gate warns that the
 // drones at work were not counted; with ClickUp down as well nothing current is left to count
 // collisions on, and the brief is refused.
 func TestGateFailedStateIsNotSilent(t *testing.T) {
@@ -133,13 +133,13 @@ func TestGateFailedStateIsNotSilent(t *testing.T) {
 			if tc.down {
 				w.base = "http://127.0.0.1:1" + clickupfake.Prefix
 			}
-			w.state = func() (*hiveplugin.Swarm, error) { return nil, errors.New("hive state: exit status 1") }
+			w.state = func() (*hiveplugin.Swarm, error) { return nil, errors.New("hc-hive state: exit status 1") }
 			v, err := w.p.CheckBrief(context.Background(), hiveplugin.BriefCheck{Drone: "d1", Front: "default", Brief: brief})
 			if err != nil {
 				t.Fatal(err)
 			}
 			if v.Verdict != tc.verdict || !strings.Contains(v.Message, "the drones at work cannot be read") {
-				t.Errorf("verdict %s %q, want %s naming the failed hive state", v.Verdict, v.Message, tc.verdict)
+				t.Errorf("verdict %s %q, want %s naming the failed hc-hive state", v.Verdict, v.Message, tc.verdict)
 			}
 		})
 	}
@@ -267,7 +267,7 @@ func TestStartWritesFollowTheBriefNotAStaleMeta(t *testing.T) {
 }
 
 // A dry run prints the very writes the real run then makes, when the run's own writes change what
-// it reads later: a start record a dead 'hive task' left under its dot name, and a start and a
+// it reads later: a start record a dead 'hc-hive task' left under its dot name, and a start and a
 // report on one task (the start's status change decides the report's).
 func TestSyncDryRunMatchesRealRun(t *testing.T) {
 	startRecord := func(t *testing.T, w *followWorld, name, drone, task string, mtime time.Time) {
@@ -283,7 +283,7 @@ func TestSyncDryRunMatchesRealRun(t *testing.T) {
 		name  string
 		setup func(t *testing.T, w *followWorld)
 	}{
-		{"a dead hive task's dot record", func(t *testing.T, w *followWorld) {
+		{"a dead hc-hive task's dot record", func(t *testing.T, w *followWorld) {
 			w.task(t, "tq3", "backlog")
 			writeFile(t, filepath.Join(w.hive, "clickup", "sync.state"), "")
 			startRecord(t, w, ".start.bbbb", "d3", "tq3", time.Now().Add(-time.Hour))
