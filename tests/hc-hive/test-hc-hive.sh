@@ -586,6 +586,9 @@ check "  does not apply p1's report again from its new place" test "$(task_statu
 check "and back" cu hc-hive move p1 web
 check "a drone that does not run is only moved" grep -q 'd3 does not run' <<<"$(cu hc-hive move d3 web)"
 check "with its files" test -s "$W/drones/d3/report.md" -a ! -e "$H/drones/d3"
+wait_for 90 idle p1; wait_for 60 mailbox_empty_in "$W" p1
+check "a task without tracking, on purpose" cu env HIVE_NO_CLICKUP=1 hc-hive --front web task p1 "$SB/work/p0.md"
+check "is not reported to the task before it" test "$(json "$W/drones/p1/meta.json" 'd["clickup_task"], d["modules"]')" = "('', '')"
 for t in p1 hive-coord hive-coord-web; do wait_for 90 idle "$t"; done
 # The Slack plugin's job, with the reader's answer from a file: one new message in a conversation of front web.
 cp "$BUILD/hive-slack" "$H/plugins/bin/"
@@ -905,7 +908,7 @@ logged coord RELEASE
 
 mkdir -p "$S/drones/tuidrone"
 brief tuidrone "never" "$SB/work/tuidrone.md"
-name_refused() { ! sb hc-hive task tuidrone "$SB/work/tuidrone.md" 2>"$SB/refusal.txt" && grep -q "drone name tuidrone is taken by .*($S/drones/tuidrone)" "$SB/refusal.txt"; }
+name_refused() { ! sb hc-hive task tuidrone "$SB/work/tuidrone.md" 2>"$SB/refusal.txt" && grep -q "drone name tuidrone is taken by the classic hive ($S/drones/tuidrone)" "$SB/refusal.txt"; }
 check "a drone name of the classic hive is refused" name_refused
 check "nothing was started for it" test ! -e "$H/drones/tuidrone/meta.json"
 
@@ -1074,6 +1077,7 @@ refused() { # refused <text> <hc-hive args...>
 }
 check "a revive onto an account that does not see the session is refused" refused 'does not see session' revive dr --account alt
 check "a revive onto a full account is refused" refused 'has no room' revive dr --account spare
+check "a revive onto an account that is not there is refused" refused 'no config dir' revive dr --account nosuch
 check "the refusals left dr running where it was" same "$(term dr 'd["address"]')" "$dr_t"
 check "revive dr --account default" sb hc-hive revive dr --account default
 check "dr resumes its session on the default account" wait_for 90 back dr

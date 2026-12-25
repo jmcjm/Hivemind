@@ -99,6 +99,8 @@ func TestVerdictsAndExitCodes(t *testing.T) {
 		{"with one it closes", "coord", "", func(g *Gate) int { return g.ForceRelease("b", "it is gone") }, OK, "gate: coord CLOSED the window of drone b — it is gone"},
 		{"free again", "coord", "", (*Gate).Status, OK, "gate: FREE — you can enter (0 of 2 windows open)"},
 		{"pop", "coord", "", func(g *Gate) int { return g.Queue([]string{"pop"}) }, OK, "popped: c"},
+		{"pop again", "coord", "", func(g *Gate) int { return g.Queue([]string{"pop"}) }, OK, "popped: a"},
+		{"nobody waits", "coord", "", func(g *Gate) int { return g.Queue(nil) }, OK, "queue empty"},
 	} {
 		clock = clock.Add(time.Minute)
 		os.Chtimes(m.GateQueue, clock.Add(-2*time.Minute), clock.Add(-2*time.Minute)) // set before the releases that follow

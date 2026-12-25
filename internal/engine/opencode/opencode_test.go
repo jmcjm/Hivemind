@@ -1,10 +1,14 @@
 package opencode
 
 import (
+	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/jmcjm/Hivemind/internal/engine"
 )
 
 func TestValidModel(t *testing.T) {
@@ -14,6 +18,29 @@ func TestValidModel(t *testing.T) {
 	} {
 		if ValidModel(m) != want {
 			t.Errorf("%q: %v", m, !want)
+		}
+	}
+}
+
+// What an opencode drone's config takes from the settings: the owner's rules in their order, without a file that is
+// not there, and the tools it runs without, by opencode's names.
+func TestLaunchConfig(t *testing.T) {
+	dir := t.TempDir()
+	for _, f := range []string{"a.md", "b.md", "CLAUDE.md"} {
+		os.WriteFile(filepath.Join(dir, f), []byte(f), 0o644)
+	}
+	conf := map[string]string{"HIVE_OPENCODE_RULES": dir + "/b.md, " + dir + "/gone.md," + dir + "/a.md", "HIVE_OPENCODE_DENY": "npm publish*"}
+	l, err := Engine{}.Launch(engine.LaunchSpec{Drone: "d1", HiveDir: dir, DroneDir: "/d1", Cwd: dir, Home: "/nosuch", Model: "p/m",
+		DisallowedTools: []string{"Agent", "Task", "WebFetch", "PushNotification"},
+		Conf:            func(k string) (string, bool) { v, ok := conf[k]; return v, ok }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.ReplaceAll(l.Env["OPENCODE_CONFIG_CONTENT"], dir, "DIR")
+	for _, want := range []string{`"instructions":["/d1/protocol.md","DIR/b.md","DIR/a.md","DIR/CLAUDE.md"]`,
+		`"npm publish*":"deny"`, `},"question":"deny","task":"deny","webfetch":"deny"}`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("no %s in\n%s", want, got)
 		}
 	}
 }
