@@ -111,6 +111,7 @@ func (e *Env) Adopt(name, terminal string, force bool) error {
 		return fail(err)
 	}
 	s.Name, s.Role, s.CoreID, s.Started = name, RoleDrone, coord.CoreID, e.Now().Format(time.RFC3339)
+	o.name = name
 	command := e.withoutTools(claudeArgv(settings, s.SessionID, promptFile, o))
 	s.Argv = onAccount(command, accDir)
 	self := e.agentNamed(name)

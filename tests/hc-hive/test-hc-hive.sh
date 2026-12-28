@@ -18,9 +18,9 @@
 #      HIVE_EFFORT (drones) and HIVE_COORD_EFFORT (the coordinator). The tools of
 #      HIVE_DRONE_DISALLOWED_TOOLS are gone from a drone's requests, also after a revive and beside
 #      a --disallowedTools given after --.
-#   4. fronts: a second front's coordinator runs beside the first, in a second tab of the app's
-#      one hive space; its drones nest under it, its mail stays in its front, hc's label filter
-#      lists only its own
+#   4. fronts: a second front's coordinator runs beside the first, in a space of its
+#      own in the app, named after the front; the terminal titles name the front and the drone;
+#      its drones nest under it, its mail stays in its front, hc's label filter lists only its own
 #      terminals, drone names are unique across fronts, and a letter crosses fronts as
 #      <front>:coord.
 #   5. plugins: the ClickUp plugin against a fake ClickUp: its brief
@@ -327,7 +327,7 @@ sb hc ls --table | tee "$SB/ls.txt"
 check "both drones are children of the coordinator" test "$(sb hc ls --json | json - '",".join(t["name"] for t in d["terminals"] if t.get("parent") == "'"$COORD"'")')" = "d1,d2"
 check "drones outlive the coordinator and send it no hc notes" test "$(term d1 '(d["die_with_parent"], d["notify"])')" = "(False, False)"
 check "drones carry the hive labels" test "$(term d2 'd["labels"]["hive.role"]+" "+d["labels"]["hive.drone"]')" = "drone d2"
-check "the coordinator is placed in a tab of its own in the app's hive space, pinned" test "$(term hive-coord 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]')" = "hive hive-coord 1"
+check "the coordinator is placed in its front's space in the app, pinned" test "$(term hive-coord 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]')" = "hive-default hive-coord 1"
 check "the reports went to the coordinator as letters" test "$(grep -l 'turn ended (report: DONE)' "$H/mail/.archive/"*-d[12].json | wc -l)" -ge 2
 
 echo "=== 1b. a second task reaches the running drone by letter"
@@ -447,19 +447,29 @@ refused_with() { # refused_with <text> <command...>: fails in the sandbox and sa
   ! sb "$@" 2>"$SB/refusal.txt" && grep -q -- "$want" "$SB/refusal.txt"
 }
 check "a task for a front no coordinator made is refused" refused_with "unknown front 'web'" hc-hive --front web task w1 "$SB/work/w1.md"
+# The app, which does not know a space until a moment after its first terminal started.
+cat >"$SB/bin/herdr-app" <<EOF
+#!/bin/sh
+echo "\$*" >>"$SB/app.txt"
+[ "\$(wc -l <"$SB/app.txt")" -gt 1 ] || { echo '{"error": "no space"}'; exit 1; }
+EOF
+chmod +x "$SB/bin/herdr-app"
 check "coord-start --front web" sb hc-hive --front web coord-start
+check "its space gets the front's name once the app knows it" test "$(uniq -c "$SB/app.txt" | xargs)" = "2 do space.rename --id hive-web --name web"
+rm "$SB/bin/herdr-app"
 check "the web coordinator settles" wait_for 60 idle hive-coord-web
 check "its Remote Control name tells its front" grep -q -- "--remote-control hive-coord-web$" <<<"$(term hive-coord-web '" ".join(d["argv"])')"
 check "the default coordinator still runs, the same terminal" same "$(term hive-coord 'd["address"]')" "$COORD"
 WCOORD=$(json "$W/coord.json" 'd["terminal"]')
 check "the web coordinator has a terminal of its own" test -n "$WCOORD" -a "$WCOORD" != "$COORD"
-check "it is a second tab of the one hive space, pinned, labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]+" "+d["labels"]["hive.front"]')" = "hive hive-coord-web 1 web"
+check "it is in a space of its own, pinned, labelled with its front" test "$(term hive-coord-web 'd["labels"]["herdr.space"]+" "+d["labels"]["herdr.tab"]+" "+d["labels"]["herdr.pinned"]+" "+d["labels"]["hive.front"]')" = "hive-web hive-coord-web 1 web"
 check "a second coord-start --front web leaves it alone" grep -q "runs already in $WCOORD" <<<"$(sb hc-hive --front web coord-start)"
 check "task w1 in front web" sb hc-hive --front web task w1 "$SB/work/w1.md"
 check "w1 writes its report" wait_for 90 has_file "$W/drones/w1/report.md"
 check "the web coordinator is woken and answers w1" wait_for 90 acked_in "$W" w1
 check "w1 is woken by the answer and reads it" wait_for 60 mailbox_empty_in "$W" w1
 for t in hive-coord hive-coord-web w1; do wait_for 60 idle "$t"; done
+check "the titles tell the fronts and the drone, also after a conversation" test "$(for t in hive-coord hive-coord-web w1; do term "$t" 'd["title"]'; done | paste -sd,)" = "coord default,coord web,w1"
 check "w1 nests under the web coordinator" test "$(term w1 'd["parent"]')" = "$WCOORD"
 names_by_front() { sb hc ls --json --label "hive.front=$1" | json - '",".join(sorted(t["name"] for t in d["terminals"]))'; }
 check "hc ls by front label: the web coordinator and w1 only" test "$(names_by_front web)" = "hive-coord-web,w1"
@@ -699,6 +709,9 @@ cleared() { local s; s=$(sid_of d1) && [ "$s" != "$sid0" ] && [ -n "$(find "$SB/
 check "the clear gives d1 a new session with a transcript" wait_for 30 cleared
 sid1=$(sid_of d1)
 wait_for 30 idle d1
+# The core gives a program lost within 10 s of its start a shell, not a resume.
+d1_settled() { [ "$(ps -o etimes= -p "$(term d1 'd["pid"]')")" -gt 11 ]; }
+wait_for 20 d1_settled
 check "the core stops" sb hc server stop
 # A letter whose wake-up was told to the old process, which died before reading it.
 check "a letter for d1 while the core is down" sb hc-hive send d1 'told before' --body 'told, never read'

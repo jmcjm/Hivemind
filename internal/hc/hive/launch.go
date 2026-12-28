@@ -132,6 +132,9 @@ type LaunchOptions struct {
 	RemoteControl string
 	// Extra are Claude Code flags passed through as they are, before the prompt.
 	Extra []string
+	// name is the session's display name. Claude Code shows it as the terminal's title, which the
+	// Herdr app lists, in place of a title it makes up from the conversation.
+	name string
 	// Fresh starts a coordinator in a new conversation although its last one could be resumed.
 	Fresh bool
 	// resume continues the session claudeArgv names instead of starting it.
@@ -149,7 +152,7 @@ func claudeArgv(settings, sessionID, promptFile string, o LaunchOptions) []strin
 	if o.Effort != "" {
 		argv = append(argv, "--effort", o.Effort)
 	}
-	argv = append(argv, "--settings", settings)
+	argv = append(argv, "--name", o.name, "--settings", settings)
 	if promptFile != "" {
 		argv = append(argv, "--append-system-prompt-file", promptFile)
 	}
@@ -177,6 +180,7 @@ func launchOptions(argv []string) (o LaunchOptions) {
 	rest = rest[min(2, len(rest)):] // claude --dangerously-skip-permissions
 	o.Model = take("--model")
 	o.Effort = take("--effort")
+	take("--name")
 	take("--settings")
 	take("--append-system-prompt-file")
 	take("--session-id")

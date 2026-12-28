@@ -1,9 +1,12 @@
 package hive
 
 import (
+	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/jmcjm/Hivemind/internal/drone"
 	"github.com/jmcjm/Hivemind/internal/paths"
@@ -58,9 +61,23 @@ func (e *Env) coordHome() string {
 	return filepath.Join(e.Machine.CoordHome, e.Front.Name)
 }
 
-// space is the Herdr app space every front's coordinator is placed in, each in a tab of its own
-// named after its terminal, so the app's agent list shows all coordinators with their drones.
-const space = "hive"
+// space is the id of the Herdr app space the front's coordinator is placed in, its drones under it.
+func (e *Env) space() string { return "hive-" + e.Front.Label() }
+
+// nameSpace calls the front's space after the front in the app, which would call it after the
+// coordinator's directory. The app knows the space only a moment after its first terminal started.
+// Without the app, or with its window closed, the space keeps the directory's name.
+func (e *Env) nameSpace() {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for ctx.Err() == nil {
+		out, err := exec.CommandContext(ctx, "herdr-app", "do", "space.rename", "--id", e.space(), "--name", e.Front.Label()).CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "no space") {
+			return
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
 
 // droneFront is the front a drone of that name lives in; drone names are unique across fronts,
 // because they are also terminal names in one core.
