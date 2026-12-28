@@ -58,6 +58,8 @@ check "rename ra rb" sb hc-hive rename ra rb
 check "the drone goes on in its conversation, by its new name" test "$(place rb) $(sid rb)" = "rb $COORD rb live $session"
 check "  its files name the new place, not the old one" test ! -e "$D/ra" -a -z "$(grep -l "$D/ra/" "$D/rb/"{meta.json,brief.md,prompt.md})"
 check "  its environment too" test "$(envof rb HIVE_DRONE)" = rb
+titled() { [ "$(term "$1" 'd["title"]')" = "$1" ]; }
+check "  and its title" wait_for 30 titled rb
 check "its gate window is under the new name" grep -q ' rb ENTER tests, ~5 min' <<<"$(sb hc-hive gate status)"
 check "  and only there" test "$(sb hc-hive gate status | grep -c ' ra ENTER')" = 0
 check "so is its place in the queue" grep -qx rb "$GATE/gate.queue"

@@ -83,9 +83,10 @@ If you come from the classic `hive` for the herdr TUI: [docs/migrating.md](docs/
 hc-hive coord-start
 ```
 
-The coordinator starts in a terminal of its own; the app shows it in a `hive` space, and `hc attach hive-coord` opens it
-elsewhere. It works in `~/.hc-hive/coord/`, whose `CLAUDE.md` is yours to write. Claude Code's
-[Remote Control](docs/remote-control.md) is on, so you can also talk to it from a phone or a browser, as `hive-coord`.
+The coordinator starts in a terminal of its own; the app shows it as `coord default` in a space named after its front,
+`default`, and `hc attach hive-coord` opens it elsewhere. It works in `~/.hc-hive/coord/`, whose `CLAUDE.md` is yours to
+write. Claude Code's [Remote Control](docs/remote-control.md) is on, so you can also talk to it from a phone or a
+browser, as `hive-coord`.
 
 Ask it to delegate something, or drive the swarm yourself:
 

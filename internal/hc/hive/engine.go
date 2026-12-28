@@ -172,6 +172,7 @@ func (claudeEngine) start(e *Env, s *Session, o TaskOptions, accDir string) (lau
 		return launch{}, Die("task: cannot write the prompt of %s: %v", s.Name, err)
 	}
 	s.SessionID = newSessionID()
+	o.name = s.Name
 	s.Argv = onAccount(e.withoutTools(claudeArgv(settings, s.SessionID, promptFile, o.LaunchOptions)), accDir)
 	accounts.EnsureTrusted(e.Machine.Home, accDir, s.Cwd)
 	return launch{
@@ -267,6 +268,7 @@ func (claudeEngine) coordStart(e *Env, s *Session, o LaunchOptions, promptFile s
 	o.Model = cmp.Or(o.Model, e.Cfg.String("HIVE_COORD_MODEL", "opus"))
 	o.Effort = cmp.Or(o.Effort, e.Cfg.String("HIVE_COORD_EFFORT", ""))
 	o.RemoteControl = cmp.Or(o.RemoteControl, e.coordName())
+	o.name = "coord " + e.Front.Label()
 	s.Argv = onAccount(claudeArgv(settings, s.SessionID, promptFile, o), *s.ConfigDir)
 	accounts.EnsureTrusted(e.Machine.Home, *s.ConfigDir, s.Cwd)
 	return launch{argv: s.Argv, env: claudeEnv(*s.ConfigDir), labels: map[string]string{LabelSession: s.SessionID}}, nil

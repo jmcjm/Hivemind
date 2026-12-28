@@ -198,6 +198,9 @@ func (e *Env) relocate(r relocation) error {
 	n.Name, n.Prompt, n.Argv = r.name, moved(d.Prompt), slices.Clone(d.Argv)
 	for i := range n.Argv {
 		n.Argv[i] = moved(n.Argv[i])
+		if i > 0 && n.Argv[i-1] == "--name" && n.Argv[i] == r.old {
+			n.Argv[i] = r.name
+		}
 	}
 	if r.name != r.old {
 		n.Former = append(slices.DeleteFunc(slices.Clone(d.Former), func(f string) bool { return f == r.name || f == r.old }), r.old)

@@ -130,7 +130,7 @@ func (e *Env) effort(key string) (string, error) {
 	return v, nil
 }
 
-// CoordStart starts the front's coordinator in a terminal of its own, placed in a "hive" space of
+// CoordStart starts the front's coordinator in a terminal of its own, placed in the front's space of
 // the Herdr app and pinned to the top of its agent lists. A coordinator that runs already is left
 // alone. One that was lost (its terminal fell back to a bare shell, because the core does not
 // resume a program lost within 10 s of its start, or ended other than by hc kill) comes back in
@@ -267,7 +267,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	maps.Copy(env, l.env)
 	labels := map[string]string{
 		LabelRole: RoleCoord, LabelFront: e.Front.Label(),
-		"herdr.space": space, "herdr.tab": e.coordName(), "herdr.pinned": "1",
+		"herdr.space": e.space(), "herdr.tab": e.coordName(), "herdr.pinned": "1",
 	}
 	maps.Copy(labels, l.labels)
 	t, err := e.Core.Start(ctx, core.Run{
@@ -286,6 +286,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if err := self.write(s); err != nil {
 		return Die("coord-start: cannot record the coordinator: %v", err)
 	}
+	e.nameSpace()
 	on := ""
 	if s.Engine != "" {
 		on = " --engine " + s.Engine
@@ -307,7 +308,7 @@ func (e *Env) CoordStart(o LaunchOptions) error {
 	if s.SessionID == "" {
 		session = eng.title() + ", a session from its first message on"
 	}
-	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (%s, space %s, tab %s)\n", e.Front.Label(), t.Address, s.Cwd, session, space, e.coordName())
+	fmt.Fprintf(e.Out, "coord-start: coordinator of front %s: %s in %s (%s, space %s, tab %s)\n", e.Front.Label(), t.Address, s.Cwd, session, e.Front.Label(), e.coordName())
 	return nil
 }
 
